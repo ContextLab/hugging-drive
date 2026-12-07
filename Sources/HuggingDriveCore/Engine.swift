@@ -1,0 +1,245 @@
+import Foundation
+import Network
+
+/// What a drive is doing, in terms a person can read in a menu.
+public enum DriveState: Equatable {
+    case stopped
+    case waitingForNetwork
+    case connecting
+    case mounted
+    case reconnecting          // the mount stopped and is being brought back quietly
+
+    public var label: String {
+        switch self {
+        case .stopped: return "Not mounted"
+        case .waitingForNetwork: return "Waiting for the internet"
+        case .connecting: return "Connecting"
+        case .mounted: return "Mounted"
+        case .reconnecting: return "Reconnecting"
+        }
+    }
+}
+
+/// Uploads that have not reached the bucket yet.
+public struct UploadStatus: Equatable {
+    public var inProgress: Int
+    public var queued: Int
+    public var cacheBytes: Int64
+    public var pending: Int { inProgress + queued }
+}
+
+/// Keeps one bucket mounted: starts rclone, restarts it if it stops, waits out
+/// network outages, and never surfaces an error dialog. rclone's cache holds every
+/// write on disk until it is uploaded, including across a crash or restart.
+public final class DriveEngine {
+    public let drive: Drive
+    public let paths: DrivePaths
+    public var onStateChange: ((DriveState) -> Void)?
+    /// Seconds a write waits before upload starts (short in tests).
+    public var writeBackSeconds = 5
+
+    private let credentials: Credentials
+    private let rclone: String
+    private let queue = DispatchQueue(label: "hugging-drive.engine")
+    private let monitor = NWPathMonitor()
+    private var process: Process?
+    private var wanted = false
+    private var online = true
+    private var retryDelay: TimeInterval = 2
+    private var controlPort = 0
+    private let controlPassword = Keychain.generateRecoveryKey(groups: 4)
+    private var _state: DriveState = .stopped
+
+    public var state: DriveState { queue.sync { _state } }
+    public var mountPoint: URL { paths.mountPoint(for: drive) }
+
+    public init(drive: Drive, credentials: Credentials, paths: DrivePaths = .standard) throws {
+        guard let rclone = Shell.find("rclone") else { throw DriveError.rcloneNotInstalled }
+        self.drive = drive; self.credentials = credentials; self.paths = paths; self.rclone = rclone
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.online = path.status == .satisfied
+            if self.wanted && self.process == nil { self.attempt() }   // back online: reconnect now
+        }
+        monitor.start(queue: queue)
+    }
+
+    deinit { monitor.cancel() }
+
+    /// Mount the drive and keep it mounted until `stop()`.
+    public func start() {
+        queue.async {
+            self.wanted = true
+            self.retryDelay = 2
+            if self.process == nil { self.attempt() }
+        }
+    }
+
+    /// Unmount. Writes still waiting to upload stay in the cache and go up on the next mount.
+    public func stop() {
+        queue.sync {
+            wanted = false
+            if let process, process.isRunning {
+                process.terminate()                       // rclone unmounts on SIGTERM
+                let deadline = Date().addingTimeInterval(20)
+                while process.isRunning && Date() < deadline { usleep(100_000) }
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+            process = nil
+            forceUnmountIfStale()
+            setState(.stopped)
+        }
+    }
+
+    /// True when the mount point is a live mount (not just an empty folder).
+    public var isMounted: Bool { Self.isMountPoint(mountPoint.path) }
+
+    public static func isMountPoint(_ path: String) -> Bool {
+        var info = statfs()
+        guard statfs(path, &info) == 0 else { return false }
+        let mountedOn = withUnsafeBytes(of: &info.f_mntonname) { raw in
+            String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
+        }
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        return mountedOn == resolved || mountedOn == path || mountedOn == "/private" + path
+    }
+
+    /// Ask the running rclone how much is still waiting to upload. Nil if it is not running.
+    public func uploadStatus() -> UploadStatus? {
+        let port = queue.sync { controlPort }
+        guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)/vfs/stats") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.httpMethod = "POST"
+        let login = Data("hd:\(controlPassword)".utf8).base64EncodedString()
+        request.setValue("Basic \(login)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let semaphore = DispatchSemaphore(value: 0)
+        var status: UploadStatus?
+        URLSession(configuration: .ephemeral).dataTask(with: request) { data, _, _ in
+            if let data,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let cache = json["diskCache"] as? [String: Any] {
+                status = UploadStatus(
+                    inProgress: (cache["uploadsInProgress"] as? NSNumber)?.intValue ?? 0,
+                    queued: (cache["uploadsQueued"] as? NSNumber)?.intValue ?? 0,
+                    cacheBytes: (cache["bytesUsed"] as? NSNumber)?.int64Value ?? 0)
+            }
+            semaphore.signal()
+        }.resume()
+        semaphore.wait()
+        return status
+    }
+
+    // MARK: - Supervision (always on `queue`)
+
+    private func setState(_ new: DriveState) {
+        guard new != _state else { return }
+        _state = new
+        let callback = onStateChange
+        DispatchQueue.main.async { callback?(new) }
+    }
+
+    private func attempt() {
+        guard wanted, process == nil else { return }
+        guard online else { setState(.waitingForNetwork); return }
+        setState(_state == .stopped ? .connecting : .reconnecting)
+        forceUnmountIfStale()
+        let manager = FileManager.default
+        for directory in [mountPoint, paths.cache(for: drive), paths.logs] {
+            try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        controlPort = Self.freePort()
+
+        let launch = Process()
+        launch.executableURL = URL(fileURLWithPath: rclone)
+        launch.arguments = [
+            "nfsmount", "HD:\(drive.bucket)", mountPoint.path,
+            "-o", "locallocks",                           // disk images need file locks
+            "--volname", drive.name,
+            "--vfs-cache-mode", "full",                   // every write lands on disk first
+            "--vfs-cache-max-size", "\(drive.cacheLimitGB)G",
+            "--vfs-write-back", "\(writeBackSeconds)s",
+            "--cache-dir", paths.cache(for: drive).path,
+            "--log-file", paths.log(for: drive).path, "--log-level", "INFO",
+            "--retries", "10", "--low-level-retries", "20",
+            "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
+            "--rc-user", "hd", "--rc-pass", controlPassword,
+        ]
+        // The keys go to rclone through its environment: not on the command line
+        // (visible to every user in `ps`) and not in a file.
+        var environment = ProcessInfo.processInfo.environment
+        environment["RCLONE_CONFIG_HD_TYPE"] = "s3"
+        environment["RCLONE_CONFIG_HD_PROVIDER"] = "Other"
+        environment["RCLONE_CONFIG_HD_ENDPOINT"] = drive.resolvedEndpoint
+        environment["RCLONE_CONFIG_HD_ACCESS_KEY_ID"] = credentials.accessKey
+        environment["RCLONE_CONFIG_HD_SECRET_ACCESS_KEY"] = credentials.secretKey
+        environment["RCLONE_CONFIG_HD_REGION"] = "us-east-1"
+        environment["RCLONE_CONFIG_HD_FORCE_PATH_STYLE"] = "true"
+        environment["RCLONE_CONFIG_HD_LIST_VERSION"] = "2"
+        environment["RCLONE_CONFIG_HD_UPLOAD_CUTOFF"] = "256M"
+        environment["RCLONE_CONFIG_HD_CHUNK_SIZE"] = "256M"
+        environment["RCLONE_CONFIG"] = "/dev/null"        // ignore any personal rclone config
+        launch.environment = environment
+        launch.standardInput = FileHandle.nullDevice
+        launch.standardOutput = FileHandle.nullDevice
+        launch.standardError = FileHandle.nullDevice
+        launch.terminationHandler = { [weak self] finished in
+            self?.queue.async { self?.processEnded(finished) }
+        }
+        do { try launch.run() } catch { scheduleRetry(); return }
+        process = launch
+        waitForMount(of: launch, until: Date().addingTimeInterval(45))
+    }
+
+    private func waitForMount(of launch: Process, until deadline: Date) {
+        queue.asyncAfter(deadline: .now() + 0.5) {
+            guard self.process === launch, launch.isRunning else { return }
+            if self.isMounted {
+                self.retryDelay = 2
+                self.setState(.mounted)
+            } else if Date() < deadline {
+                self.waitForMount(of: launch, until: deadline)
+            } else {
+                launch.terminate()                        // never mounted: start over
+            }
+        }
+    }
+
+    private func processEnded(_ finished: Process) {
+        guard process === finished else { return }
+        process = nil
+        controlPort = 0
+        guard wanted else { return }
+        scheduleRetry()
+    }
+
+    private func scheduleRetry() {
+        setState(online ? .reconnecting : .waitingForNetwork)
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 60)
+        queue.asyncAfter(deadline: .now() + delay) { self.attempt() }
+    }
+
+    /// A mount whose rclone has gone leaves a dead mount point that blocks the next one.
+    private func forceUnmountIfStale() {
+        if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path]) }
+    }
+
+    private static func freePort() -> Int {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = 0
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, length) }
+        }
+        _ = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
+        }
+        return Int(UInt16(bigEndian: address.sin_port))
+    }
+}

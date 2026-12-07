@@ -1,0 +1,153 @@
+import Foundation
+
+/// Time Machine settings for a drive: an encrypted disk image stored in the bucket.
+public struct BackupImage: Codable, Equatable {
+    public var imageName: String      // file name inside the bucket, e.g. "Backup.sparsebundle"
+    public var volumeName: String     // name of the volume when the image is attached
+    public var sizeGB: Int
+    public init(imageName: String = "TimeMachine.sparsebundle", volumeName: String, sizeGB: Int) {
+        self.imageName = imageName; self.volumeName = volumeName; self.sizeGB = sizeGB
+    }
+}
+
+/// One bucket mounted as a drive. Holds no secrets; those live in the keychain.
+public struct Drive: Codable, Equatable, Identifiable {
+    public var id: String             // stable identifier, also the keychain account prefix
+    public var name: String           // what the user sees
+    public var namespace: String      // Hugging Face user or organization
+    public var bucket: String
+    public var cacheLimitGB: Int      // most local disk the drive may use for its cache
+    public var mountAtLogin: Bool
+    public var backup: BackupImage?
+    /// S3 endpoint override. Nil means the Hugging Face gateway for `namespace`.
+    public var endpoint: String?
+
+    public init(id: String = UUID().uuidString, name: String, namespace: String, bucket: String,
+                cacheLimitGB: Int = 20, mountAtLogin: Bool = true,
+                backup: BackupImage? = nil, endpoint: String? = nil) {
+        self.id = id; self.name = name; self.namespace = namespace; self.bucket = bucket
+        self.cacheLimitGB = cacheLimitGB; self.mountAtLogin = mountAtLogin
+        self.backup = backup; self.endpoint = endpoint
+    }
+
+    public var bucketID: String { "\(namespace)/\(bucket)" }
+    public var resolvedEndpoint: String { endpoint ?? "https://\(namespace.lowercased()).s3.hf.co" }
+
+    /// Split "username/bucket" (an hf:// or https:// link to a bucket also works).
+    public static func parseBucketID(_ text: String) throws -> (namespace: String, bucket: String) {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["hf://buckets/", "https://huggingface.co/buckets/", "huggingface.co/buckets/"] {
+            if value.hasPrefix(prefix) { value.removeFirst(prefix.count) }
+        }
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        guard parts.count == 2,
+              parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) })
+        else { throw DriveError.invalidBucket(text) }
+        return (parts[0], parts[1])
+    }
+}
+
+/// S3 keys for a drive, generated on huggingface.co from an access token.
+public struct Credentials: Equatable {
+    public var accessKey: String
+    public var secretKey: String
+    public init(accessKey: String, secretKey: String) {
+        self.accessKey = accessKey; self.secretKey = secretKey
+    }
+}
+
+/// Where a drive keeps things on this Mac.
+public struct DrivePaths {
+    public let root: URL          // application support
+    public let caches: URL
+    public let logs: URL
+    public let mounts: URL        // parent of the mount points
+
+    public init(root: URL, caches: URL, logs: URL, mounts: URL) {
+        self.root = root; self.caches = caches; self.logs = logs; self.mounts = mounts
+    }
+
+    public static var standard: DrivePaths {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let library = home.appendingPathComponent("Library")
+        return DrivePaths(
+            root: library.appendingPathComponent("Application Support/HuggingDrive"),
+            caches: library.appendingPathComponent("Caches/HuggingDrive"),
+            logs: library.appendingPathComponent("Logs/HuggingDrive"),
+            mounts: home.appendingPathComponent("HuggingDrive"))
+    }
+
+    public func mountPoint(for drive: Drive) -> URL { mounts.appendingPathComponent(drive.name) }
+    public func cache(for drive: Drive) -> URL { caches.appendingPathComponent(drive.id) }
+    public func log(for drive: Drive) -> URL { logs.appendingPathComponent("\(drive.id).log") }
+    public func imageURL(for drive: Drive) -> URL? {
+        drive.backup.map { mountPoint(for: drive).appendingPathComponent($0.imageName) }
+    }
+}
+
+/// The saved list of drives, and their secrets.
+public final class DriveStore {
+    public let paths: DrivePaths
+    public let keychain: Keychain
+    private var file: URL { paths.root.appendingPathComponent("drives.json") }
+
+    public init(paths: DrivePaths = .standard, keychain: Keychain = Keychain()) {
+        self.paths = paths; self.keychain = keychain
+    }
+
+    public func load() -> [Drive] {
+        guard let data = try? Data(contentsOf: file) else { return [] }
+        return (try? JSONDecoder().decode([Drive].self, from: data)) ?? []
+    }
+
+    public func save(_ drives: [Drive]) throws {
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(drives).write(to: file, options: .atomic)
+    }
+
+    public func saveCredentials(_ credentials: Credentials, for drive: Drive) throws {
+        try keychain.set(credentials.accessKey, for: "\(drive.id).access-key")
+        try keychain.set(credentials.secretKey, for: "\(drive.id).secret-key")
+    }
+
+    public func credentials(for drive: Drive) -> Credentials? {
+        guard let access = keychain.get("\(drive.id).access-key"),
+              let secret = keychain.get("\(drive.id).secret-key") else { return nil }
+        return Credentials(accessKey: access, secretKey: secret)
+    }
+
+    public func saveRecoveryKey(_ key: String, for drive: Drive) throws {
+        try keychain.set(key, for: "\(drive.id).recovery-key")
+    }
+
+    public func recoveryKey(for drive: Drive) -> String? { keychain.get("\(drive.id).recovery-key") }
+
+    /// Forget a drive's secrets. The bucket and its contents are not touched.
+    public func deleteSecrets(for drive: Drive) {
+        for suffix in ["access-key", "secret-key", "recovery-key"] {
+            keychain.delete("\(drive.id).\(suffix)")
+        }
+    }
+}
+
+public enum Privacy {
+    /// Refuse a bucket that anyone can read. Hugging Face answers an anonymous request
+    /// for a private (or missing) bucket with 401, and for a public one with 200.
+    public static func isPubliclyReadable(namespace: String, bucket: String) -> Bool {
+        guard let url = URL(string: "https://huggingface.co/api/buckets/\(namespace)/\(bucket)") else { return false }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "GET"
+        let semaphore = DispatchSemaphore(value: 0)
+        var isPublic = false
+        let session = URLSession(configuration: .ephemeral)   // no cookies, no stored credentials
+        session.dataTask(with: request) { _, response, _ in
+            isPublic = (response as? HTTPURLResponse)?.statusCode == 200
+            semaphore.signal()
+        }.resume()
+        semaphore.wait()
+        return isPublic
+    }
+}

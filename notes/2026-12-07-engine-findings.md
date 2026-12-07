@@ -1,0 +1,55 @@
+# 2026-12-07: engine findings and design
+
+Goal (user): a native macOS app that mounts a PRIVATE Hugging Face Storage Bucket as a
+drive and sets it up as a Time Machine destination (or restore source). Credentials in the
+keychain, automount at login, no error popups, quiet recovery when the network returns.
+Copying the whole backup locally is not acceptable (would halve usable disk).
+
+## What was tested (all real, on macOS 27.2.1 arm64)
+
+### hf-mount 0.15.0 (Hugging Face's own mount tool): NOT safe as the write path
+- Mounts a bucket over a local NFS server without sudo. `hdiutil create` on it fails
+  (error 513: extended attributes return EPERM); an image created locally and copied in
+  with `cp -RX` attaches fine.
+- Default mode with --advanced-writes: wrote 436 MB into an attached sparse bundle; the
+  batch upload failed once on a network error ("Batch upload failed ... aborting flush"),
+  was not retried, and on stop the daemon logged "abandoning ~52 dirty inode(s) ...
+  Unflushed data for this mount is lost". After remount the data was gone.
+  (--flush-shutdown-timeout-ms defaults to 45 s; raising it does not help a crash.)
+- --overlay mode: new files are kept in the mount-point directory, but writes to files
+  that already exist in the bucket are silently discarded (an append to hello.txt and an
+  in-place write to a band both vanished). Unusable for disk-image bands.
+
+### rclone 1.76 nfsmount + VFS cache (chosen engine)
+- Hugging Face buckets have an S3-compatible gateway: https://<namespace>.s3.hf.co,
+  region us-east-1, path style, ListObjectsV2 only. Docs:
+  https://huggingface.co/docs/hub/storage-buckets-s3 (they show rclone, restic, kopia).
+  S3 keys (HFAK...) are generated in the web UI from an access token: Settings > Access
+  Tokens > token menu > "Generate S3 credentials"; the secret is shown once.
+- rclone remote settings from those docs: type=s3 provider=Other force_path_style=true
+  list_version=2 upload_cutoff=256M chunk_size=256M.
+- Tested against a real local S3 server (`rclone serve s3`), not yet against Hugging Face
+  (needs the user's S3 keys):
+  - `rclone nfsmount REMOTE:bucket DIR -o locallocks --vfs-cache-mode full
+    --vfs-cache-max-size N --vfs-write-back 5s --cache-dir D` mounts without sudo.
+  - Without `-o locallocks`, `hdiutil create` fails with "No locks available". With it,
+    an encrypted APFS sparse bundle is created directly on the mount and attaches.
+  - Wrote 300 MB + 200 small files + an in-place rewrite, detached, `kill -9` the mount
+    with 78 band uploads pending. After restart rclone finished the uploads by itself;
+    with the cache then emptied and the bucket remounted, all 203 SHA-256 sums matched.
+- `rclone nfsmount --daemon` keeps the caller's pipe open (a shell waiting on it hangs);
+  run it in the foreground under a supervisor instead.
+
+## Open risks
+- Not yet run against the real Hugging Face gateway (speed, redirects, rate limits).
+- rclone does not evict files that are not uploaded yet, so a backup that writes faster
+  than the uplink can exceed --vfs-cache-max-size until uploads catch up. Needs a guard
+  (pause the backup when free disk space is low).
+- Each changed 8 MB band is re-uploaded whole. Direct upload measured here: ~2.5-5 MB/s.
+- `tmutil setdestination` needs administrator rights; whether macOS 27 accepts the
+  attached image as a destination is untested.
+- Pricing/terms for hundreds of GB of private bucket storage not confirmed.
+
+## Leftovers from testing
+- Private bucket <user>/tm-poc (about 180 MB of encrypted test data) still exists.
+- hf-mount installed with Homebrew; rclone was already installed.
