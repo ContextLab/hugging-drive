@@ -2,37 +2,45 @@ import Foundation
 import Security
 
 /// Secrets for the drives, kept in the user's login keychain and nowhere else.
+///
+/// Items are written and read through macOS's own `/usr/bin/security` tool rather than
+/// by this app directly. The keychain ties an item to the program that made it. This app
+/// is signed ad hoc, so every rebuild or update is a "different program" to the keychain,
+/// which would then stop each launch with a permission prompt. `security` is the same
+/// program on every Mac and after every update, so the items stay readable without prompts.
+/// The cost: other programs run by the same user can also read them with `security`.
 public struct Keychain {
     public let service: String
     public init(service: String = "com.contextlab.hugging-drive") { self.service = service }
 
-    private func query(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account]
+    private static let tool = "/usr/bin/security"
+
+    /// Quote a value for `security -i`, whose commands arrive on standard input so that
+    /// the secret never appears on a command line.
+    private static func quoted(_ value: String) -> String {
+        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
     /// Store `secret` under `account`, replacing any earlier value.
     public func set(_ secret: String, for account: String) throws {
-        SecItemDelete(query(account) as CFDictionary)
-        var item = query(account)
-        item[kSecValueData as String] = Data(secret.utf8)
-        let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else { throw DriveError.keychain(status) }
+        guard !secret.contains("\n"), !account.contains("\n") else { throw DriveError.keychain(errSecParam) }
+        delete(account)                       // also clears an item made by an older version
+        let command = "add-generic-password -U -s \(Self.quoted(service)) -a \(Self.quoted(account)) "
+            + "-l \(Self.quoted("Hugging Drive")) -w \(Self.quoted(secret))\n"
+        let result = Shell.run(Self.tool, ["-i"], input: command)
+        guard result.succeeded, get(account) == secret else { throw DriveError.keychain(errSecIO) }
     }
 
     public func get(_ account: String) -> String? {
-        var item = query(account)
-        item[kSecReturnData as String] = true
-        item[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: AnyObject?
-        guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        let result = Shell.run(Self.tool, ["find-generic-password", "-s", service, "-a", account, "-w"])
+        guard result.succeeded else { return nil }
+        var value = result.output
+        if value.hasSuffix("\n") { value.removeLast() }
+        return value
     }
 
     public func delete(_ account: String) {
-        SecItemDelete(query(account) as CFDictionary)
+        Shell.run(Self.tool, ["delete-generic-password", "-s", service, "-a", account])
     }
 
     /// A random key in groups of five characters, easy to copy down by hand.

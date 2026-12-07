@@ -15,12 +15,16 @@ final class AppModel: ObservableObject {
     @Published var mountAtLogin = false
 
     let store: DriveStore
+    private let endpoint: String?
     private var engines: [String: DriveEngine] = [:]
     private var timer: Timer?
-    private let loginItem = LoginItem()
+    private let loginItem: LoginItem
 
-    init(store: DriveStore = DriveStore()) {
+    /// `endpoint` replaces Hugging Face's address with another S3 server (demo mode and tests).
+    init(store: DriveStore = DriveStore(), endpoint: String? = nil, loginItem: LoginItem = LoginItem()) {
         self.store = store
+        self.loginItem = loginItem
+        self.endpoint = endpoint
         drives = store.load()
         selection = drives.first?.id
         mountAtLogin = loginItem.isEnabled
@@ -67,11 +71,12 @@ final class AppModel: ObservableObject {
             return "That bucket is already one of your drives."
         }
         let drive = Drive(name: uniqueName(parsed.bucket), namespace: parsed.namespace, bucket: parsed.bucket,
-                          cacheLimitGB: cacheLimitGB, mountAtLogin: mountAtLogin)
+                          cacheLimitGB: cacheLimitGB, mountAtLogin: mountAtLogin, endpoint: endpoint)
+        let onHuggingFace = endpoint == nil
         let credentials = Credentials(accessKey: accessKey.trimmingCharacters(in: .whitespacesAndNewlines),
                                       secretKey: secretKey.trimmingCharacters(in: .whitespacesAndNewlines))
         let problem: String? = await Task.detached {
-            if Privacy.isPubliclyReadable(namespace: drive.namespace, bucket: drive.bucket) {
+            if onHuggingFace, Privacy.isPubliclyReadable(namespace: drive.namespace, bucket: drive.bucket) {
                 return DriveError.bucketIsPublic(drive.bucketID).localizedDescription
             }
             if (try? DriveEngine.canOpen(drive, with: credentials)) != true {
@@ -153,7 +158,17 @@ final class AppModel: ObservableObject {
     private func stateChanged(_ id: String, _ state: DriveState) {
         states[id] = state
         guard state == .mounted, let drive = drives.first(where: { $0.id == id }) else { return }
+        giveDriveIcon(to: mountPoint(drive))
         if drive.backup != nil { attachBackup(drive, readOnly: false) }
+    }
+
+    /// Make a mounted volume show the gray drive icon in Finder and on the desktop, like
+    /// other mounted drives. macOS keeps a volume's icon in the volume itself, so this
+    /// writes `.VolumeIcon.icns` (and two small `._` files) once, at the top of the drive.
+    func giveDriveIcon(to volume: URL) {
+        guard !FileManager.default.fileExists(atPath: volume.appendingPathComponent(".VolumeIcon.icns").path) else { return }
+        let icon = DriveArtwork.image(pixels: 512)
+        Task.detached { _ = NSWorkspace.shared.setIcon(icon, forFile: volume.path, options: []) }
     }
 
     private func refresh() {
@@ -189,31 +204,45 @@ final class AppModel: ObservableObject {
         return TimeMachine.destinationMountPoints().contains(volume.path)
     }
 
-    /// Create the encrypted disk in the bucket and hand it to Time Machine.
-    func setUpBackup(_ drive: Drive, sizeGB: Int, recoveryKey: String) async -> String? {
-        guard state(drive) == .mounted else { return "Mount the drive first." }
+    /// Create the encrypted disk in the bucket (or reuse the one there), attach it, and
+    /// save its key. Returns the attached volume, or a message for the sheet.
+    func prepareBackupDisk(_ drive: Drive, sizeGB: Int, recoveryKey: String) async -> Result<URL, DriveError> {
+        guard state(drive) == .mounted else { return .failure(.command("Mount the drive first.")) }
         var updated = drive
         updated.backup = BackupImage(volumeName: "\(drive.name) Backup", sizeGB: sizeGB)
         let image = store.paths.imageURL(for: updated)!
-        busy.insert(drive.id)
-        defer { busy.remove(drive.id) }
+        let volumeName = updated.backup!.volumeName
         let result: Result<URL, Error> = await Task.detached {
             Result {
                 if !FileManager.default.fileExists(atPath: image.path) {
-                    try DiskImage.create(at: image, sizeGB: sizeGB,
-                                         volumeName: updated.backup!.volumeName, password: recoveryKey)
+                    try DiskImage.create(at: image, sizeGB: sizeGB, volumeName: volumeName, password: recoveryKey)
                 }
-                let volume = try DiskImage.attach(image, password: recoveryKey)
-                try TimeMachine.addDestination(volume: volume)
-                return volume
+                return try DiskImage.attachedVolume(of: image) ?? DiskImage.attach(image, password: recoveryKey)
             }
         }.value
         switch result {
-        case .failure(let error): return error.localizedDescription
+        case .failure(let error): return .failure(.command(error.localizedDescription))
         case .success(let volume):
             try? store.saveRecoveryKey(recoveryKey, for: updated)
             update(updated)
             backupVolumes[drive.id] = volume
+            giveDriveIcon(to: volume)
+            return .success(volume)
+        }
+    }
+
+    /// The whole Time Machine setup: prepare the disk, then ask macOS to add it.
+    func setUpBackup(_ drive: Drive, sizeGB: Int, recoveryKey: String) async -> String? {
+        busy.insert(drive.id)
+        defer { busy.remove(drive.id) }
+        switch await prepareBackupDisk(drive, sizeGB: sizeGB, recoveryKey: recoveryKey) {
+        case .failure(let error): return error.localizedDescription
+        case .success(let volume):
+            let added: String? = await Task.detached {
+                do { try TimeMachine.addDestination(volume: volume); return nil }
+                catch { return error.localizedDescription }
+            }.value
+            if let added { return added }
             if !TimeMachine.destinationMountPoints().contains(volume.path) {
                 return "The backup disk is ready, but it was not added to Time Machine. Try again and enter your password when macOS asks."
             }

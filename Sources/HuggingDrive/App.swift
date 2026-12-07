@@ -15,7 +15,15 @@ struct HuggingDriveApp: App {
             MainActor.assumeIsolated { IconRenderer.write(to: arguments[flag + 1]) }
             exit(0)
         }
-        let model = AppModel(store: Self.store())
+        // Demo mode keeps everything, the login item included, inside its own folder.
+        let model: AppModel
+        if let flag = arguments.firstIndex(of: "--demo"), arguments.count > flag + 1 {
+            let agents = URL(fileURLWithPath: arguments[flag + 1]).appendingPathComponent("LaunchAgents")
+            model = AppModel(store: Self.store(), endpoint: "http://127.0.0.1:18555",
+                             loginItem: LoginItem(directory: agents))
+        } else {
+            model = AppModel(store: Self.store())
+        }
         _model = StateObject(wrappedValue: model)
         AppDelegate.model = model
     }
@@ -35,8 +43,8 @@ struct HuggingDriveApp: App {
         if store.load().isEmpty {
             let endpoint = "http://127.0.0.1:18555"
             let samples = [
-                Drive(id: "demo-backups", name: "Backups", namespace: "jordan", bucket: "backups", endpoint: endpoint),
-                Drive(id: "demo-lab", name: "Lab data", namespace: "jordan", bucket: "lab-data",
+                Drive(id: "demo-backups", name: "Backups", namespace: "username", bucket: "backups", endpoint: endpoint),
+                Drive(id: "demo-lab", name: "Lab data", namespace: "username", bucket: "lab-data",
                       mountAtLogin: false, endpoint: endpoint),
             ]
             try? store.save(samples)

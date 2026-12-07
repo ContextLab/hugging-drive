@@ -13,6 +13,7 @@ The screenshots show the demo mode (`scripts/demo.sh`), which uses sample drives
 - Mounts a bucket at `~/HuggingDrive/<name>`; it appears in Finder like any network drive.
 - Refuses to add a bucket that is publicly readable.
 - Stores the bucket's S3 keys, and the backup disk's recovery key, in the macOS keychain.
+- Gives each mounted drive the gray drive icon in Finder and on the desktop.
 - Mounts drives when you log in (optional, per drive).
 - Reconnects by itself after the network drops or the Mac wakes. Problems are shown as a status line on the drive; the app does not raise alert dialogs.
 - Creates an encrypted disk (AES-256 sparse bundle, APFS) inside the bucket and adds it to Time Machine. A backup uploads only the 8 MB pieces of the disk that changed.
@@ -41,8 +42,15 @@ From a checkout, `./install.sh` does the same using that checkout, and `scripts/
 ## Add a drive
 
 1. On huggingface.co, create a private bucket.
-2. Open [Settings > Access Tokens](https://huggingface.co/settings/tokens). From the menu of a token with write access, choose **Generate S3 credentials**. The secret key is shown once.
-3. In Hugging Drive, click **+** and enter the bucket (`username/bucket`), the access key ID and the secret access key.
+2. In Hugging Drive, click **+** and enter the bucket as `username/bucket`.
+3. Click **Get Keys From Hugging Face…**. A window opens on Hugging Face's Access Tokens page. Sign in there, then:
+   - if you have no token yet, click **Create new token** and give it Write access;
+   - open the token's menu and choose **Generate S3 credentials**.
+
+   The app watches that page for the new key pair and fills in both fields. The secret key is shown by Hugging Face only once.
+4. Click **Add Drive**.
+
+You can also paste an access key ID and secret access key you already have. Hugging Face documents no API for creating S3 credentials, which is why this step goes through their web page.
 
 The app checks that the bucket is private and that the keys can list it, saves the keys in the keychain, and mounts the drive.
 
@@ -72,6 +80,7 @@ Closing the window leaves drives mounted. Quitting the app unmounts them.
 |-|-|
 | Drive list (no secrets) | `~/Library/Application Support/HuggingDrive/drives.json` |
 | S3 keys, recovery keys | macOS keychain, service `com.contextlab.hugging-drive` |
+| Drive icon | `.VolumeIcon.icns`, `._.` and `._.VolumeIcon.icns` at the top of each drive (in the bucket) |
 | Upload cache | `~/Library/Caches/HuggingDrive/` |
 | Logs | `~/Library/Logs/HuggingDrive/` |
 | Mount points | `~/HuggingDrive/` |
@@ -80,19 +89,22 @@ Closing the window leaves drives mounted. Quitting the app unmounts them.
 
 Each drive is an `rclone nfsmount` process pointed at Hugging Face's S3-compatible endpoint (`https://<namespace>.s3.hf.co`), supervised by the app. The keys are passed to rclone in its environment, not on its command line or in a config file. The app restarts rclone if it exits, waits while the network is down, and replaces a mount left behind by a force-quit.
 
-The app icon is made at run time from the Mac's own network-drive icon, turned gray, with the hugging-face emoji drawn on it. This project is not affiliated with Hugging Face.
+Keychain items are written and read through macOS's `/usr/bin/security` tool. The app is signed ad hoc, so each build is a different program as far as the keychain is concerned; items made by the app itself would bring up a permission prompt at launch after every update. Items made through `security` stay readable without prompts. Other programs run by the same user can also read them with `security`.
+
+The icon is made at run time from the Mac's own network-drive icon, turned gray, with the hugging-face emoji drawn on it. On macOS 26 and later the system places any app icon that is not its rounded-square shape on a gray plate, so the app's icon in the Dock and in Applications has one; the icon on mounted drives does not. This project is not affiliated with Hugging Face.
 
 ## Develop
 
 ```bash
-swift test            # 14 integration tests
+swift test            # 17 integration tests
 scripts/demo.sh       # run the app with sample drives on a local test server
 ```
 
-The tests use no mocks: they start a local S3 server (`rclone serve s3`), make real mounts, use the real keychain (under a separate test service name) and create real encrypted disk images. They cover mounting and writing, wrong keys, killing rclone mid-upload and checking the upload completes after the restart, replacing a mount left by a force-quit, and reading an encrypted disk back from the bucket with the local cache emptied.
+The tests use no mocks: they start a local S3 server (`rclone serve s3`), make real mounts, use the real keychain (under a separate test service name) and create real encrypted disk images. They cover mounting and writing, wrong keys, killing rclone mid-upload and checking the upload completes after the restart, replacing a mount left by a force-quit, and reading an encrypted disk back from the bucket with the local cache emptied. A second set runs the actions behind the app's buttons: adding a drive, preparing the backup disk, then restoring it from a second, empty installation with only the keys and the recovery key.
 
 ## Not yet tested
 
 - The engine has been tested against a local S3 server, not yet against Hugging Face's gateway.
-- Adding the backup disk to Time Machine, and a full backup and restore, have not been run end to end.
+- The last step of Time Machine setup (the administrator prompt that runs `tmutil setdestination`), a full backup, and a restore with Migration Assistant have not been run.
+- The key pick-up in **Get Keys From Hugging Face…** is tested against a stand-in page, not against Hugging Face's signed-in page.
 - Upload speed and storage cost for a full-size backup have not been measured.

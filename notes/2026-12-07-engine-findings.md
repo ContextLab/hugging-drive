@@ -90,3 +90,22 @@ Copying the whole backup locally is not acceptable (would halve usable disk).
 - Time Machine: `tmutil setdestination -a` on the attached image, one full backup, one restore.
 - CI: not set up (tests need rclone, NFS mounts and a keychain on the runner; untried).
 - Not notarized; Gatekeeper may warn on other Macs.
+
+## Evening: flows exercised, three real bugs found
+- Clicked through the demo app with an accessibility helper (AXUIElement by pid; System Events
+  `whose unix id` addressed the wrong copy when two copies of the app ran): add drive via the sheet,
+  file written reached the bucket, Time Machine sheet gating works, quit unmounts, relaunch remounts.
+- BUG fixed: keychain items made with SecItemAdd are bound to the app's code signature. Ad hoc
+  signing changes it on every build, so a relaunch after rebuild froze in init behind a keychain
+  prompt. Keychain.swift now goes through /usr/bin/security (-i, secret on stdin). Verified by
+  bumping VERSION (new CDHash) and relaunching: drives remounted with no prompt.
+- BUG fixed: demo mode created the real login item. LoginItem is now injected; demo and tests use
+  their own folder.
+- BUG fixed: key finder missed keys inside <input> boxes (caught by the web-view test).
+- Added: Get Keys From Hugging Face (WKWebView on the tokens page + finder JS), volume icon on
+  mounted drives via NSWorkspace.setIcon (writes .VolumeIcon.icns + two ._ files into the bucket).
+- macOS 27 puts a gray plate behind non-squircle app icons; cannot be turned off for the app icon.
+- Seen once, not reproduced: an rclone left running after overlapping demo runs were killed.
+  The engine replaces such leftovers at the next start (tested).
+- Files written from a sandboxed shell get `._name` AppleDouble twins on the NFS mount.
+- VERSION is 0.2.0. 17 tests.

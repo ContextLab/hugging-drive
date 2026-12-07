@@ -223,6 +223,7 @@ struct AddDriveSheet: View {
     @State private var mountAtLogin = true
     @State private var problem: String?
     @State private var working = false
+    @State private var fetchingKeys = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -237,16 +238,16 @@ struct AddDriveSheet: View {
                 TextField("username/bucket", text: $bucket).font(.system(.body, design: .monospaced))
                 hint("The bucket must be private. Hugging Drive will not mount a public one.")
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Keys").font(.system(size: 12.5, weight: .semibold))
+                Button("Get Keys From Hugging Face…") { fetchingKeys = true }
+                hint("Sign in on Hugging Face's own page and generate S3 credentials; they are filled in below. Or paste a pair you already have.")
+            }
             field("Access key ID") {
                 TextField("HFAK…", text: $accessKey).font(.system(.body, design: .monospaced))
             }
             field("Secret access key") {
                 SecureField("", text: $secretKey)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    hint("On huggingface.co open Settings, then Access Tokens, and choose Generate S3 credentials from a token's menu.")
-                }
-                Link("Open that page", destination: URL(string: "https://huggingface.co/settings/tokens")!)
-                    .font(.system(size: 12))
                 hint("Both keys are stored in your Mac's keychain.")
             }
             HStack {
@@ -277,6 +278,9 @@ struct AddDriveSheet: View {
         .textFieldStyle(.roundedBorder)
         .padding(.horizontal, 28).padding(.vertical, 24)
         .frame(width: 480)
+        .sheet(isPresented: $fetchingKeys) {
+            KeyFetcherSheet { access, secret in accessKey = access; secretKey = secret }
+        }
     }
 
     private func add() {
