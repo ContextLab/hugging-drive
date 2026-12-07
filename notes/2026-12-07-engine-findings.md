@@ -53,3 +53,21 @@ Copying the whole backup locally is not acceptable (would halve usable disk).
 ## Leftovers from testing
 - Private bucket <user>/tm-poc (about 180 MB of encrypted test data) still exists.
 - hf-mount installed with Homebrew; rclone was already installed.
+
+## Status at end of first session
+- Core (Sources/HuggingDriveCore) written and tested: 10 XCTest integration tests pass
+  (`swift test`), using a real local S3 server, real mounts, the real keychain and real
+  encrypted disk images. Includes kill -9 recovery and a cold remount of the image.
+- Interface mockup (design canvas): https://claude.ai/artifact/W7pkVUFTSqyr42n1G7d9Ba
+  Boards: main window, add a drive, Time Machine setup (with recovery key), menu bar + icon.
+  Icon per user: light-gray standard drive with the hugging-face emoji.
+- Requirements from the user: private buckets only; native macOS app with GUI setup for
+  mounting and for adding as a Time Machine destination or restore source; secrets in the
+  keychain; automount at login; no error popups; quiet reconnect; screenshots in README.
+
+## Next
+1. User reviews the mockup; then build the SwiftUI app (Sources/HuggingDrive) to match.
+2. User generates S3 credentials on huggingface.co; run the engine against the real gateway.
+3. App bundle + icon build script, login item, disk-space guard that pauses a backup.
+4. Test `tmutil setdestination` on the attached image (needs the user's admin password).
+5. README with screenshots (capture only the app's own window with sample data), CI.

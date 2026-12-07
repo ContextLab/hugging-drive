@@ -164,7 +164,6 @@ public final class DriveEngine {
             "--log-file", paths.log(for: drive).path, "--log-level", "INFO",
             "--retries", "10", "--low-level-retries", "20",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
-            "--rc-user", "hd", "--rc-pass", controlPassword,
         ]
         // The keys go to rclone through its environment: not on the command line
         // (visible to every user in `ps`) and not in a file.
@@ -180,6 +179,9 @@ public final class DriveEngine {
         environment["RCLONE_CONFIG_HD_UPLOAD_CUTOFF"] = "256M"
         environment["RCLONE_CONFIG_HD_CHUNK_SIZE"] = "256M"
         environment["RCLONE_CONFIG"] = "/dev/null"        // ignore any personal rclone config
+        // The control port's login also goes through the environment, never the command line.
+        environment["RCLONE_RC_USER"] = "hd"
+        environment["RCLONE_RC_PASS"] = controlPassword
         launch.environment = environment
         launch.standardInput = FileHandle.nullDevice
         launch.standardOutput = FileHandle.nullDevice
