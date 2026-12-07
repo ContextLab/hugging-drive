@@ -91,6 +91,11 @@ public final class DriveEngine {
         }
     }
 
+    /// Forget the running rclone without stopping it, as a force-quit app would. Tests only.
+    func abandonForTesting() {
+        queue.sync { wanted = false; process?.terminationHandler = nil; process = nil }
+    }
+
     /// True when the mount point is a live mount (not just an empty folder).
     public var isMounted: Bool { Self.isMountPoint(mountPoint.path) }
 
@@ -131,6 +136,32 @@ public final class DriveEngine {
         return status
     }
 
+    /// rclone's settings for a drive. The keys travel in the environment: not on the
+    /// command line (visible to every user in `ps`) and not in a file.
+    static func environment(for drive: Drive, credentials: Credentials) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        environment["RCLONE_CONFIG_HD_TYPE"] = "s3"
+        environment["RCLONE_CONFIG_HD_PROVIDER"] = "Other"
+        environment["RCLONE_CONFIG_HD_ENDPOINT"] = drive.resolvedEndpoint
+        environment["RCLONE_CONFIG_HD_ACCESS_KEY_ID"] = credentials.accessKey
+        environment["RCLONE_CONFIG_HD_SECRET_ACCESS_KEY"] = credentials.secretKey
+        environment["RCLONE_CONFIG_HD_REGION"] = "us-east-1"
+        environment["RCLONE_CONFIG_HD_FORCE_PATH_STYLE"] = "true"
+        environment["RCLONE_CONFIG_HD_LIST_VERSION"] = "2"
+        environment["RCLONE_CONFIG_HD_UPLOAD_CUTOFF"] = "256M"
+        environment["RCLONE_CONFIG_HD_CHUNK_SIZE"] = "256M"
+        environment["RCLONE_CONFIG"] = "/dev/null"        // ignore any personal rclone config
+        return environment
+    }
+
+    /// Check that the keys can list the bucket, before anything is saved or mounted.
+    public static func canOpen(_ drive: Drive, with credentials: Credentials) throws -> Bool {
+        guard let rclone = Shell.find("rclone") else { throw DriveError.rcloneNotInstalled }
+        return Shell.run(rclone, ["lsf", "HD:\(drive.bucket)", "--max-depth", "1",
+                                  "--retries", "1", "--low-level-retries", "2", "--contimeout", "10s"],
+                         environment: environment(for: drive, credentials: credentials)).succeeded
+    }
+
     // MARK: - Supervision (always on `queue`)
 
     private func setState(_ new: DriveState) {
@@ -165,20 +196,7 @@ public final class DriveEngine {
             "--retries", "10", "--low-level-retries", "20",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ]
-        // The keys go to rclone through its environment: not on the command line
-        // (visible to every user in `ps`) and not in a file.
-        var environment = ProcessInfo.processInfo.environment
-        environment["RCLONE_CONFIG_HD_TYPE"] = "s3"
-        environment["RCLONE_CONFIG_HD_PROVIDER"] = "Other"
-        environment["RCLONE_CONFIG_HD_ENDPOINT"] = drive.resolvedEndpoint
-        environment["RCLONE_CONFIG_HD_ACCESS_KEY_ID"] = credentials.accessKey
-        environment["RCLONE_CONFIG_HD_SECRET_ACCESS_KEY"] = credentials.secretKey
-        environment["RCLONE_CONFIG_HD_REGION"] = "us-east-1"
-        environment["RCLONE_CONFIG_HD_FORCE_PATH_STYLE"] = "true"
-        environment["RCLONE_CONFIG_HD_LIST_VERSION"] = "2"
-        environment["RCLONE_CONFIG_HD_UPLOAD_CUTOFF"] = "256M"
-        environment["RCLONE_CONFIG_HD_CHUNK_SIZE"] = "256M"
-        environment["RCLONE_CONFIG"] = "/dev/null"        // ignore any personal rclone config
+        var environment = Self.environment(for: drive, credentials: credentials)
         // The control port's login also goes through the environment, never the command line.
         environment["RCLONE_RC_USER"] = "hd"
         environment["RCLONE_RC_PASS"] = controlPassword
@@ -223,9 +241,27 @@ public final class DriveEngine {
         queue.asyncAfter(deadline: .now() + delay) { self.attempt() }
     }
 
-    /// A mount whose rclone has gone leaves a dead mount point that blocks the next one.
+    /// Clear what an earlier run left behind: an rclone that outlived the app that started
+    /// it (the app was force-quit), and a dead mount point that would block the next mount.
+    /// Stopping that rclone loses nothing: its pending uploads are in the cache.
     private func forceUnmountIfStale() {
+        for pid in Self.mountProcesses(bucket: drive.bucket, mountPoint: mountPoint.path) {
+            kill(pid, SIGTERM)
+            let deadline = Date().addingTimeInterval(15)
+            while kill(pid, 0) == 0 && Date() < deadline { usleep(100_000) }
+            if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        }
         if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path]) }
+    }
+
+    /// Process ids of every rclone serving this mount point, whoever started it.
+    public static func mountProcesses(bucket: String, mountPoint: String) -> [Int32] {
+        let listing = Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output
+        let wanted = "nfsmount HD:\(bucket) \(mountPoint) "
+        return listing.split(separator: "\n").compactMap { line in
+            guard line.contains("rclone"), line.contains(wanted) else { return nil }
+            return Int32(line.split(separator: " ").first ?? "")
+        }
     }
 
     private static func freePort() -> Int {

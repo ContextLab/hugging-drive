@@ -1,0 +1,259 @@
+import SwiftUI
+import HuggingDriveCore
+
+/// Everything the windows show, and the actions behind their buttons.
+/// Problems become a quiet line of status text on the drive; nothing here raises an alert.
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var drives: [Drive] = []
+    @Published var states: [String: DriveState] = [:]
+    @Published var uploads: [String: UploadStatus] = [:]
+    @Published var notes: [String: String] = [:]          // per-drive status line for trouble
+    @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
+    @Published var busy: Set<String> = []                 // drives with a long action running
+    @Published var selection: String?
+    @Published var mountAtLogin = false
+
+    let store: DriveStore
+    private var engines: [String: DriveEngine] = [:]
+    private var timer: Timer?
+    private let loginItem = LoginItem()
+
+    init(store: DriveStore = DriveStore()) {
+        self.store = store
+        drives = store.load()
+        selection = drives.first?.id
+        mountAtLogin = loginItem.isEnabled
+        for drive in drives where drive.mountAtLogin { mount(drive) }
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+    }
+
+    var rcloneInstalled: Bool { Shell.find("rclone") != nil }
+    func state(_ drive: Drive) -> DriveState { states[drive.id] ?? .stopped }
+    func mountPoint(_ drive: Drive) -> URL { store.paths.mountPoint(for: drive) }
+
+    /// One plain sentence about a drive, for the main window and the menu.
+    func statusLine(_ drive: Drive) -> String {
+        if let note = notes[drive.id] { return note }
+        let state = state(drive)
+        if state == .mounted, let pending = uploads[drive.id]?.pending, pending > 0 {
+            return pending == 1 ? "Uploading 1 file" : "Uploading \(pending) files"
+        }
+        return state.label
+    }
+
+    func statusColor(_ drive: Drive) -> Color {
+        if notes[drive.id] != nil { return .orange }
+        switch state(drive) {
+        case .mounted: return (uploads[drive.id]?.pending ?? 0) > 0 ? .orange : .green
+        case .stopped: return Color(nsColor: .tertiaryLabelColor)
+        default: return .orange
+        }
+    }
+
+    // MARK: - Adding and removing
+
+    /// Check the bucket and keys, then save the drive and mount it. Returns a message
+    /// for the sheet when something is wrong, or nil when the drive was added.
+    func addDrive(bucketText: String, accessKey: String, secretKey: String,
+                  cacheLimitGB: Int, mountAtLogin: Bool) async -> String? {
+        let parsed: (namespace: String, bucket: String)
+        do { parsed = try Drive.parseBucketID(bucketText) }
+        catch { return error.localizedDescription }
+        guard rcloneInstalled else { return DriveError.rcloneNotInstalled.localizedDescription }
+        if drives.contains(where: { $0.namespace == parsed.namespace && $0.bucket == parsed.bucket }) {
+            return "That bucket is already one of your drives."
+        }
+        let drive = Drive(name: uniqueName(parsed.bucket), namespace: parsed.namespace, bucket: parsed.bucket,
+                          cacheLimitGB: cacheLimitGB, mountAtLogin: mountAtLogin)
+        let credentials = Credentials(accessKey: accessKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                                      secretKey: secretKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        let problem: String? = await Task.detached {
+            if Privacy.isPubliclyReadable(namespace: drive.namespace, bucket: drive.bucket) {
+                return DriveError.bucketIsPublic(drive.bucketID).localizedDescription
+            }
+            if (try? DriveEngine.canOpen(drive, with: credentials)) != true {
+                return "Hugging Face did not accept these keys for \(drive.bucketID). Check the bucket name and both keys."
+            }
+            return nil
+        }.value
+        if let problem { return problem }
+        do {
+            try store.saveCredentials(credentials, for: drive)
+            drives.append(drive)
+            try store.save(drives)
+        } catch { return error.localizedDescription }
+        selection = drive.id
+        mount(drive)
+        return nil
+    }
+
+    private func uniqueName(_ base: String) -> String {
+        var name = base, counter = 2
+        while drives.contains(where: { $0.name == name }) { name = "\(base) \(counter)"; counter += 1 }
+        return name
+    }
+
+    /// Forget a drive on this Mac. The bucket and everything in it stay on Hugging Face.
+    func remove(_ drive: Drive) {
+        unmount(drive)
+        store.deleteSecrets(for: drive)
+        drives.removeAll { $0.id == drive.id }
+        try? store.save(drives)
+        selection = drives.first?.id
+    }
+
+    func update(_ drive: Drive) {
+        guard let index = drives.firstIndex(where: { $0.id == drive.id }) else { return }
+        drives[index] = drive
+        try? store.save(drives)
+    }
+
+    // MARK: - Mounting
+
+    func mount(_ drive: Drive) {
+        notes[drive.id] = nil
+        if engines[drive.id] == nil {
+            guard let credentials = store.credentials(for: drive) else {
+                notes[drive.id] = "Keys missing. Remove this drive and add it again."
+                return
+            }
+            guard let engine = try? DriveEngine(drive: drive, credentials: credentials, paths: store.paths) else {
+                notes[drive.id] = "rclone is not installed (brew install rclone)"
+                return
+            }
+            engine.onStateChange = { [weak self] state in
+                Task { @MainActor in self?.stateChanged(drive.id, state) }
+            }
+            engines[drive.id] = engine
+        }
+        engines[drive.id]?.start()
+    }
+
+    func unmount(_ drive: Drive) {
+        let engine = engines.removeValue(forKey: drive.id)
+        let volume = backupVolumes.removeValue(forKey: drive.id)
+        states[drive.id] = .stopped
+        uploads[drive.id] = nil
+        Task.detached {
+            if let volume { try? DiskImage.detach(volume) }
+            engine?.stop()
+        }
+    }
+
+    func unmountAll() {
+        for drive in drives {
+            if let volume = backupVolumes[drive.id] { try? DiskImage.detach(volume, patience: 10) }
+            engines[drive.id]?.stop()
+        }
+    }
+
+    private func stateChanged(_ id: String, _ state: DriveState) {
+        states[id] = state
+        guard state == .mounted, let drive = drives.first(where: { $0.id == id }) else { return }
+        if drive.backup != nil { attachBackup(drive, readOnly: false) }
+    }
+
+    private func refresh() {
+        for drive in drives {
+            guard let engine = engines[drive.id], state(drive) == .mounted else { continue }
+            Task.detached {
+                let status = engine.uploadStatus()
+                await MainActor.run { self.uploads[drive.id] = status }
+            }
+            // Keep local disk from filling while uploads lag behind a backup.
+            if backupVolumes[drive.id] != nil,
+               DiskGuard.shouldPauseBackup(freeBytes: DiskGuard.freeBytes(at: store.paths.caches),
+                                           pendingUploads: uploads[drive.id]?.pending ?? 0) {
+                TimeMachine.stopBackup()
+                notes[drive.id] = "Backup paused until uploads catch up"
+            } else if notes[drive.id] == "Backup paused until uploads catch up",
+                      (uploads[drive.id]?.pending ?? 0) == 0 {
+                notes[drive.id] = nil
+            }
+        }
+    }
+
+    // MARK: - Time Machine
+
+    func imageExists(_ drive: Drive) -> Bool {
+        let name = drive.backup?.imageName ?? BackupImage(volumeName: "", sizeGB: 0).imageName
+        return FileManager.default.fileExists(atPath: mountPoint(drive).appendingPathComponent(name).path)
+    }
+
+    func recoveryKey(_ drive: Drive) -> String? { store.recoveryKey(for: drive) }
+    func isTimeMachineDestination(_ drive: Drive) -> Bool {
+        guard let volume = backupVolumes[drive.id] else { return false }
+        return TimeMachine.destinationMountPoints().contains(volume.path)
+    }
+
+    /// Create the encrypted disk in the bucket and hand it to Time Machine.
+    func setUpBackup(_ drive: Drive, sizeGB: Int, recoveryKey: String) async -> String? {
+        guard state(drive) == .mounted else { return "Mount the drive first." }
+        var updated = drive
+        updated.backup = BackupImage(volumeName: "\(drive.name) Backup", sizeGB: sizeGB)
+        let image = store.paths.imageURL(for: updated)!
+        busy.insert(drive.id)
+        defer { busy.remove(drive.id) }
+        let result: Result<URL, Error> = await Task.detached {
+            Result {
+                if !FileManager.default.fileExists(atPath: image.path) {
+                    try DiskImage.create(at: image, sizeGB: sizeGB,
+                                         volumeName: updated.backup!.volumeName, password: recoveryKey)
+                }
+                let volume = try DiskImage.attach(image, password: recoveryKey)
+                try TimeMachine.addDestination(volume: volume)
+                return volume
+            }
+        }.value
+        switch result {
+        case .failure(let error): return error.localizedDescription
+        case .success(let volume):
+            try? store.saveRecoveryKey(recoveryKey, for: updated)
+            update(updated)
+            backupVolumes[drive.id] = volume
+            if !TimeMachine.destinationMountPoints().contains(volume.path) {
+                return "The backup disk is ready, but it was not added to Time Machine. Try again and enter your password when macOS asks."
+            }
+            return nil
+        }
+    }
+
+    /// Attach the backup disk: read-write for backing up, read-only for restoring.
+    func attachBackup(_ drive: Drive, readOnly: Bool, key: String? = nil) {
+        guard backupVolumes[drive.id] == nil, let password = key ?? store.recoveryKey(for: drive) else { return }
+        var known = drive
+        if known.backup == nil { known.backup = BackupImage(volumeName: "\(drive.name) Backup", sizeGB: 0) }
+        let image = store.paths.imageURL(for: known)!
+        Task.detached {
+            let volume = DiskImage.attachedVolume(of: image)
+                ?? (try? DiskImage.attach(image, password: password, readOnly: readOnly))
+            await MainActor.run {
+                if let volume {
+                    self.backupVolumes[drive.id] = volume
+                    if key != nil {                       // restoring on a Mac that did not have the key
+                        try? self.store.saveRecoveryKey(password, for: known)
+                        self.update(known)
+                    }
+                } else {
+                    self.notes[drive.id] = "The backup disk did not open. Check the recovery key."
+                }
+            }
+        }
+    }
+
+    func backUpNow() { Task.detached { TimeMachine.startBackup() } }
+
+    // MARK: - Login
+
+    func setMountAtLogin(_ on: Bool) {
+        if on, Bundle.main.bundleURL.pathExtension == "app" {
+            try? loginItem.enable(appBundle: Bundle.main.bundleURL)
+        } else {
+            loginItem.disable()
+        }
+        mountAtLogin = loginItem.isEnabled
+    }
+}

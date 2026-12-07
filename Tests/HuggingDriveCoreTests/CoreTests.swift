@@ -27,6 +27,10 @@ final class CoreTests: XCTestCase {
     }
 
     override class func tearDown() {
+        // No test may leave a mount running behind it.
+        let leftovers = Shell.run("/bin/ps", ["-Axo", "command="]).output
+            .split(separator: "\n").filter { $0.contains("nfsmount") && $0.contains(work.path) }
+        XCTAssertEqual(leftovers.count, 0, "mounts left running: \(leftovers)")
         server.terminate()
         server.waitUntilExit()
         try? FileManager.default.removeItem(at: work)
@@ -122,6 +126,33 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(Privacy.isPubliclyReadable(namespace: "huggingface", bucket: "hugging-drive-no-such-bucket"))
     }
 
+    func testLoginItemIsWrittenAndRemoved() throws {
+        let item = LoginItem(directory: Self.work.appendingPathComponent("agents"))
+        XCTAssertFalse(item.isEnabled)
+        try item.enable(appBundle: URL(fileURLWithPath: "/Applications/Hugging Drive.app"))
+        XCTAssertTrue(item.isEnabled)
+        // launchd's own checker accepts the file.
+        XCTAssertTrue(Shell.run("/usr/bin/plutil", ["-lint", item.plist.path]).succeeded)
+        let saved = NSDictionary(contentsOf: item.plist)!
+        XCTAssertEqual(saved["RunAtLoad"] as? Bool, true)
+        XCTAssertTrue((saved["ProgramArguments"] as! [String]).contains("/Applications/Hugging Drive.app"))
+        item.disable()
+        XCTAssertFalse(item.isEnabled)
+    }
+
+    func testBackupPausesOnlyWhenDiskIsLowAndUploadsAreBehind() {
+        XCTAssertTrue(DiskGuard.shouldPauseBackup(freeBytes: 1_000_000_000, pendingUploads: 12))
+        XCTAssertFalse(DiskGuard.shouldPauseBackup(freeBytes: 1_000_000_000, pendingUploads: 0))
+        XCTAssertFalse(DiskGuard.shouldPauseBackup(freeBytes: 80_000_000_000, pendingUploads: 500))
+        XCTAssertGreaterThan(DiskGuard.freeBytes(at: Self.work), 0)
+    }
+
+    func testKeysAreCheckedBeforeADriveIsAdded() throws {
+        XCTAssertTrue(try DriveEngine.canOpen(drive("check"), with: Self.credentials))
+        XCTAssertFalse(try DriveEngine.canOpen(drive("check"),
+                                               with: Credentials(accessKey: "nope", secretKey: "nope")))
+    }
+
     // MARK: - Mounting
 
     func testMountWriteReadUnmount() throws {
@@ -181,6 +212,28 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(sha(store.appendingPathComponent("crash.bin")),
                        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         engine.stop()
+    }
+
+    func testMountLeftByAForceQuitAppIsReplaced() throws {
+        // First engine mounts; then it is abandoned without stop(), as when the app is force-quit.
+        let first = try engine("orphan")
+        first.start()
+        wait("mount") { first.state == .mounted }
+        let mountPoint = first.mountPoint.path
+        let orphans = DriveEngine.mountProcesses(bucket: "testbucket", mountPoint: mountPoint)
+        XCTAssertEqual(orphans.count, 1)
+        first.abandonForTesting()
+
+        let second = try engine("orphan")
+        second.start()
+        wait("second mount") { second.state == .mounted }
+        let now = DriveEngine.mountProcesses(bucket: "testbucket", mountPoint: mountPoint)
+        XCTAssertEqual(now.count, 1)
+        XCTAssertNotEqual(now, orphans)                    // the old rclone is gone, a new one serves
+        try Data("after".utf8).write(to: second.mountPoint.appendingPathComponent("orphan.txt"))
+        wait("upload") { FileManager.default.fileExists(atPath: self.store.appendingPathComponent("orphan.txt").path) }
+        second.stop()
+        XCTAssertEqual(DriveEngine.mountProcesses(bucket: "testbucket", mountPoint: mountPoint).count, 0)
     }
 
     // MARK: - Backup disk image

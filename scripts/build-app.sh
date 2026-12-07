@@ -1,0 +1,66 @@
+#!/bin/bash
+# Build "Hugging Drive.app" into dist/.
+#
+#   scripts/build-app.sh [--install]
+#
+# --install also copies the app to /Applications (replacing an earlier copy).
+# Needs Xcode's command-line tools (swift, iconutil, codesign).
+
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+version="$(tr -d ' \n' < VERSION)"
+app="$root/dist/Hugging Drive.app"
+work="$(mktemp -d "${TMPDIR:-/tmp}/hugging-drive-build.XXXXXX")"
+trap 'if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi' EXIT
+
+echo "==> Compiling"
+swift build -c release --product HuggingDrive
+binary="$(swift build -c release --show-bin-path)/HuggingDrive"
+
+echo "==> Drawing the icon"
+"$binary" --render-icon "$work/icon.png"
+iconset="$work/AppIcon.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$work/icon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  double=$((size * 2))
+  sips -z "$double" "$double" "$work/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$work/AppIcon.icns"
+
+echo "==> Assembling the app"
+if [ -d "$app" ]; then rm -rf "$app"; fi
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$binary" "$app/Contents/MacOS/HuggingDrive"
+cp "$work/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Hugging Drive</string>
+  <key>CFBundleDisplayName</key><string>Hugging Drive</string>
+  <key>CFBundleIdentifier</key><string>com.contextlab.hugging-drive</string>
+  <key>CFBundleExecutable</key><string>HuggingDrive</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Hugging Drive asks macOS to add your backup disk to Time Machine.</string>
+</dict>
+</plist>
+PLIST
+codesign --force --sign - "$app" >/dev/null 2>&1
+echo "    built $app"
+
+if [ "${1:-}" = "--install" ]; then
+  target="/Applications/Hugging Drive.app"
+  if [ -d "$target" ]; then rm -rf "$target"; fi
+  cp -R "$app" "$target"
+  echo "    installed $target"
+fi

@@ -1,0 +1,61 @@
+#!/bin/bash
+# Install or update Hugging Drive. Safe to run again at any time.
+#
+#   curl -fsSL https://raw.githubusercontent.com/ContextLab/hugging-drive/main/install.sh | bash
+#
+# It installs rclone with Homebrew if it is missing, fetches the source into
+# ~/.hugging-drive (or uses the checkout this script sits in), builds the app and
+# copies it to /Applications. Your drives, keys and cache are not touched.
+
+set -euo pipefail
+
+say() { printf '==> %s\n' "$1"; }
+fail() { printf 'Hugging Drive was not installed: %s\n' "$1" >&2; exit 1; }
+
+[ "$(uname -s)" = "Darwin" ] || fail "this app is for macOS."
+major="$(sw_vers -productVersion | cut -d. -f1)"
+[ "$major" -ge 14 ] || fail "macOS 14 or later is needed (this Mac has $(sw_vers -productVersion))."
+command -v swift >/dev/null 2>&1 || fail "the Xcode command-line tools are needed. Run: xcode-select --install"
+command -v git >/dev/null 2>&1 || fail "git is needed. Run: xcode-select --install"
+
+if ! command -v rclone >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/rclone ] && [ ! -x /usr/local/bin/rclone ]; then
+  command -v brew >/dev/null 2>&1 || fail "rclone is needed. Install Homebrew (https://brew.sh) and run this again."
+  say "Installing rclone"
+  brew install rclone
+fi
+
+# Use the checkout this script is in, or fetch one.
+here=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+if [ -n "$here" ] && [ -f "$here/Package.swift" ]; then
+  source_dir="$here"
+else
+  source_dir="${HUGGING_DRIVE_SRC:-$HOME/.hugging-drive}"
+  if [ -d "$source_dir/.git" ]; then
+    say "Updating the source in $source_dir"
+    git -C "$source_dir" pull --ff-only --quiet
+  else
+    say "Fetching the source into $source_dir"
+    git clone --quiet https://github.com/ContextLab/hugging-drive.git "$source_dir"
+  fi
+fi
+
+# A running copy is asked to quit first, which unmounts its drives cleanly.
+was_running=0
+if pgrep -x HuggingDrive >/dev/null 2>&1; then
+  was_running=1
+  say "Quitting the running copy"
+  pkill -TERM -x HuggingDrive || true
+  for _ in $(seq 1 40); do
+    pgrep -x HuggingDrive >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+fi
+
+say "Building"
+"$source_dir/scripts/build-app.sh" --install
+
+if [ "$was_running" = 1 ]; then open -g "/Applications/Hugging Drive.app"; fi
+say "Done. Open Hugging Drive from Applications."

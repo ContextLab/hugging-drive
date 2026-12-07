@@ -71,3 +71,22 @@ Copying the whole backup locally is not acceptable (would halve usable disk).
 3. App bundle + icon build script, login item, disk-space guard that pauses a backup.
 4. Test `tmutil setdestination` on the attached image (needs the user's admin password).
 5. README with screenshots (capture only the app's own window with sample data), CI.
+
+## App built (same day, later)
+- Sources/HuggingDrive: App.swift (scenes, demo mode, signal handling, icon export),
+  Model.swift (AppModel: all actions), Views.swift (window, sheets, menu), DriveArtwork.swift (icon).
+- scripts/build-app.sh builds and ad-hoc signs dist/Hugging Drive.app (`--install` copies to /Applications).
+- scripts/demo.sh runs the app with sample drives on a local S3 server (port 18555);
+  `--show-add` / `--show-backup` open a sheet at launch. README screenshots come from this.
+- User decisions: icon = the system network-drive icon itself, gray, emoji flat on its face,
+  no background plate; menu bar item hidden by default (Settings toggle).
+- Found and fixed: SIGTERM left mounts running (now unmounts; NSApp.terminate is refused while a
+  sheet is open, so the handler unmounts and exits directly); a force-quit app left an orphan
+  rclone (engine now replaces it; test added). 14 tests pass.
+- Screenshots: capture the app's own window id with `screencapture -x -o -l <id>`.
+
+## Still to do
+- Real run against the Hugging Face gateway (user must create S3 keys and type them into the app).
+- Time Machine: `tmutil setdestination -a` on the attached image, one full backup, one restore.
+- CI: not set up (tests need rclone, NFS mounts and a keychain on the runner; untried).
+- Not notarized; Gatekeeper may warn on other Macs.
