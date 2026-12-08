@@ -263,8 +263,13 @@ public final class DriveEngine {
         }
         do { try launch.run() } catch { scheduleRetry(); return }
         process = launch
-        waitForMount(of: launch, until: Date().addingTimeInterval(45))
+        // With many files still waiting in the cache (an interrupted backup leaves thousands),
+        // rclone takes minutes to bring the drive up. Stopping it early only starts that work
+        // again, so a running rclone gets a long time; one that exits is retried at once.
+        waitForMount(of: launch, until: Date().addingTimeInterval(Self.mountPatience))
     }
+
+    static let mountPatience: TimeInterval = 900
 
     private func waitForMount(of launch: Process, until deadline: Date) {
         queue.asyncAfter(deadline: .now() + 0.5) {
