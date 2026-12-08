@@ -62,6 +62,7 @@ PLIST
 if identity="$("$root/scripts/signing.sh")"; then
   codesign --force --sign "$identity" --keychain "$HOME/Library/Keychains/hugging-drive-signing.keychain-db" \
     --identifier com.contextlab.hugging-drive "$app" >/dev/null
+  "$root/scripts/signing.sh" --lock
   echo "    signed as $identity"
 else
   codesign --force --sign - "$app" >/dev/null 2>&1

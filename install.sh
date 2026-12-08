@@ -70,7 +70,9 @@ if ! "$source_dir/scripts/signing.sh" --check >/dev/null 2>&1; then
     its permissions when it is updated, this installer makes a signing certificate that
     exists only on this Mac and signs the app with it. Nothing is sent anywhere.
 
-    You may be asked for your Mac password now, to trust that certificate.
+    You may be asked for your Mac password now, to trust that certificate. Each later
+    update shows one keychain question before signing; allow it. If that question ever
+    appears when you are not installing or updating Hugging Drive, deny it.
 
     Later, inside the app, setting up a Time Machine backup asks for an administrator
     password once more (to add the backup disk to Time Machine), and needs Full Disk
