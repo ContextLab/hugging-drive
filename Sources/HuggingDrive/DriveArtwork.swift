@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The drive icon: the Mac's own network-drive icon, loaded from the system at run time,
-/// turned gray, with its globe smoothed away and the hugging-face emoji in its place.
+/// turned gray, with its globe smoothed away and the Hugging Face logo in its place.
 /// Nothing is redrawn by hand, so the shape is exactly the system's.
 @MainActor
 enum DriveArtwork {
@@ -51,11 +51,12 @@ enum DriveArtwork {
                 data[index] = value; data[index + 1] = value; data[index + 2] = value; data[index + 3] = 255
             }
         }
-        // 3. The emoji, flat on the face.
-        let size = Double(n) * 0.40
-        let emoji = NSAttributedString(string: "🤗", attributes: [.font: NSFont.systemFont(ofSize: size)])
-        let bounds = emoji.size()
-        emoji.draw(at: NSPoint(x: (Double(n) - bounds.width) / 2, y: Double(n) * 0.53 - bounds.height / 2))
+        // 3. The Hugging Face logo, flat on the face.
+        if let logo = NSImage(data: Data(Logo.svg.utf8)) {
+            let width = Double(n) * 0.46, height = width * logo.size.height / logo.size.width
+            logo.draw(in: NSRect(x: (Double(n) - width) / 2, y: Double(n) * 0.54 - height / 2,
+                                 width: width, height: height))
+        }
         context.flushGraphics()
         NSGraphicsContext.restoreGraphicsState()
 

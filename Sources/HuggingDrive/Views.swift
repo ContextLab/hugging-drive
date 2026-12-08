@@ -134,7 +134,13 @@ struct DriveDetail: View {
                         if model.busy.contains(drive.id) {
                             ProgressView().controlSize(.small)
                         } else if drive.backup != nil && model.backupVolumes[drive.id] != nil {
-                            Button("Back Up Now") { model.backUpNow() }
+                            if model.isTimeMachineDestination(drive) {
+                                Button("Back Up Now") { model.backUpNow() }
+                            } else {
+                                Button("Add to Time Machine…") {
+                                    Task { model.notes[drive.id] = await model.addToTimeMachine(drive) }
+                                }
+                            }
                         } else if drive.backup == nil {
                             Button("Set Up…") { settingUpBackup = true }.disabled(!mounted)
                         }
@@ -207,7 +213,7 @@ struct DriveDetail: View {
         }
         if model.backupVolumes[drive.id] == nil { return mounted ? "Opening the backup disk…" : "Mount the drive to back up." }
         return model.isTimeMachineDestination(drive) ? "Backing up to this drive."
-                                                     : "The backup disk is open but is not a Time Machine destination."
+                                                     : "The backup disk \u{201C}\(model.backupVolumes[drive.id]?.lastPathComponent ?? "")\u{201D} is ready but is not in Time Machine yet."
     }
 }
 
@@ -306,12 +312,21 @@ struct BackupSheet: View {
     @State private var saved = false
     @State private var problem: String?
     @State private var working = false
+    @State private var diskToAdd: String?          // set once the disk is ready to add in Settings
 
     var body: some View {
+        Group {
+            if let diskToAdd { lastStep(diskToAdd) } else { setup }
+        }
+        .padding(.horizontal, 28).padding(.vertical, 24)
+        .frame(width: 480)
+    }
+
+    private var setup: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Back up this Mac to \(drive.name)").font(.system(size: 18, weight: .semibold))
-                Text("Hugging Drive creates an encrypted disk inside the bucket and adds it to Time Machine. Only the parts that change are uploaded.")
+                Text("Hugging Drive creates an encrypted disk inside the bucket for Time Machine. Only the parts that change are uploaded.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -327,7 +342,6 @@ struct BackupSheet: View {
             }
             RecoveryKeyBox(key: key)
             Toggle("I saved the recovery key somewhere other than this Mac", isOn: $saved)
-            hint("macOS will ask for your password to add the disk to Time Machine.")
             if let problem {
                 Label(problem, systemImage: "exclamationmark.circle").font(.system(size: 12.5))
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -337,19 +351,52 @@ struct BackupSheet: View {
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working)
-                Button("Start Backing Up") {
+                Button("Create Backup Disk") {
                     working = true; problem = nil
                     Task {
-                        problem = await model.setUpBackup(drive, sizeGB: size, recoveryKey: key)
+                        let outcome = await model.setUpBackup(drive, sizeGB: size, recoveryKey: key)
                         working = false
-                        if problem == nil { dismiss() }
+                        switch outcome {
+                        case .done: dismiss()
+                        case .problem(let message): problem = message
+                        case .needsFullDiskAccess(let name): diskToAdd = name
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent).disabled(!saved || working)
             }
         }
-        .padding(.horizontal, 28).padding(.vertical, 24)
-        .frame(width: 480)
+    }
+
+    private func lastStep(_ disk: String) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("One step left").font(.system(size: 18, weight: .semibold))
+            Text("The backup disk \u{201C}\(disk)\u{201D} is ready. macOS lets an app add a disk like this to Time Machine only if the app has Full Disk Access.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("1. In the settings that just opened, turn on Hugging Drive under Full Disk Access. If it is not listed, add it with the + button.\n2. Reopen Hugging Drive if macOS asks.\n3. Click Add to Time Machine and enter your password.")
+                .font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.circle").font(.system(size: 12.5))
+                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Button("Open Full Disk Access Settings") { model.openFullDiskAccessSettings() }
+                Spacer()
+                if working { ProgressView().controlSize(.small) }
+                Button("Later") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add to Time Machine") {
+                    working = true; problem = nil
+                    Task {
+                        problem = await model.addToTimeMachine(drive)
+                        working = false
+                        if problem == nil { dismiss() }
+                    }
+                }
+                .buttonStyle(.borderedProminent).disabled(working)
+            }
+        }
     }
 }
 

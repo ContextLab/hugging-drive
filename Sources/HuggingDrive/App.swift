@@ -85,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signals: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // macOS 26 and later put a gray plate behind an app icon file that is not its
+        // rounded-square shape. An icon set by the running app is shown in the Dock as given.
+        NSApp.applicationIconImage = DriveArtwork.image(pixels: 1024)
         // `kill`, logout and shutdown must unmount too, not only Quit.
         for number in [SIGTERM, SIGINT, SIGHUP] {
             signal(number, SIG_IGN)

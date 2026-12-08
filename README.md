@@ -59,7 +59,10 @@ The app checks that the bucket is private and that the keys can list it, saves t
 1. Select a mounted drive and click **Set Up…** in the Time Machine card.
 2. Choose the largest size the backup disk may grow to.
 3. Save the recovery key somewhere other than this Mac. It is the disk's password. It is also kept in this Mac's keychain, which is no help if the Mac is lost.
-4. Click **Start Backing Up** and enter your macOS password when asked. (Adding a Time Machine destination requires an administrator; the app runs `tmutil setdestination -a`, which keeps your existing destinations.)
+4. Click **Create Backup Disk**. A second drive named `<drive> Backup` appears: this is the encrypted disk, stored inside the bucket.
+5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), reopen the app if macOS asks, then click **Add to Time Machine** and enter your macOS password.
+
+Step 5 exists because the Time Machine settings do not list a disk image as a destination ("No Available Time Machine Destinations"); it can only be added with `tmutil setdestination`, and macOS refuses that command from an app without Full Disk Access. The app runs `tmutil setdestination -a`, which keeps your existing destinations. Because the app is signed ad hoc, macOS may ask for Full Disk Access again after an update.
 
 After that the backup disk is attached whenever the drive is mounted, and Time Machine backs up to it on its own schedule.
 
@@ -91,7 +94,7 @@ Each drive is an `rclone nfsmount` process pointed at Hugging Face's S3-compatib
 
 Keychain items are written and read through macOS's `/usr/bin/security` tool. The app is signed ad hoc, so each build is a different program as far as the keychain is concerned; items made by the app itself would bring up a permission prompt at launch after every update. Items made through `security` stay readable without prompts. Other programs run by the same user can also read them with `security`.
 
-The icon is made at run time from the Mac's own network-drive icon, turned gray, with the hugging-face emoji drawn on it. On macOS 26 and later the system places any app icon that is not its rounded-square shape on a gray plate, so the app's icon in the Dock and in Applications has one; the icon on mounted drives does not. This project is not affiliated with Hugging Face.
+The icon is made at run time from the Mac's own network-drive icon, turned gray, with the Hugging Face logo drawn on it. On macOS 26 and later the system places any app icon that is not its rounded-square shape on a gray plate, so the app's icon in the Dock and in Applications has one; the icon on mounted drives does not. This project is not affiliated with Hugging Face.
 
 ## Develop
 
@@ -105,6 +108,6 @@ The tests use no mocks: they start a local S3 server (`rclone serve s3`), make r
 ## Not yet tested
 
 - The engine has been tested against a local S3 server, not yet against Hugging Face's gateway.
-- The last step of Time Machine setup (the administrator prompt that runs `tmutil setdestination`), a full backup, and a restore with Migration Assistant have not been run.
+- Time Machine: the app creates, attaches and re-attaches the backup disk, and without Full Disk Access `tmutil` refuses it with the message the app now handles. Adding the disk with Full Disk Access granted, a full backup, and a restore with Migration Assistant have not been run.
 - The key pick-up in **Get Keys From Hugging Face…** is tested against a stand-in page, not against Hugging Face's signed-in page.
 - Upload speed and storage cost for a full-size backup have not been measured.

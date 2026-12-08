@@ -231,23 +231,61 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The whole Time Machine setup: prepare the disk, then ask macOS to add it.
-    func setUpBackup(_ drive: Drive, sizeGB: Int, recoveryKey: String) async -> String? {
+    enum BackupSetup: Equatable {
+        case done
+        case problem(String)
+        /// The disk (named) is ready, but this app needs Full Disk Access before macOS
+        /// lets it hand the disk to Time Machine.
+        case needsFullDiskAccess(String)
+    }
+
+    /// macOS lets `tmutil setdestination` run only for apps with Full Disk Access.
+    /// Reading the privacy database is the usual way to tell whether this app has it.
+    var hasFullDiskAccess: Bool {
+        let database = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
+        return (try? FileHandle(forReadingFrom: database)) != nil
+    }
+
+    func openFullDiskAccessSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    }
+
+    static let fullDiskAccessMessage = "Turn on Hugging Drive under Full Disk Access, reopen the app when macOS offers to, then click Add to Time Machine."
+
+    /// The whole Time Machine setup: prepare the disk, then add it as a destination.
+    /// Time Machine's own settings do not list a disk like this one; only `tmutil` can
+    /// add it, and macOS allows that only from an app with Full Disk Access.
+    func setUpBackup(_ drive: Drive, sizeGB: Int, recoveryKey: String) async -> BackupSetup {
         busy.insert(drive.id)
         defer { busy.remove(drive.id) }
         switch await prepareBackupDisk(drive, sizeGB: sizeGB, recoveryKey: recoveryKey) {
-        case .failure(let error): return error.localizedDescription
+        case .failure(let error): return .problem(error.localizedDescription)
         case .success(let volume):
-            let added: String? = await Task.detached {
-                do { try TimeMachine.addDestination(volume: volume); return nil }
-                catch { return error.localizedDescription }
-            }.value
-            if let added { return added }
-            if !TimeMachine.destinationMountPoints().contains(volume.path) {
-                return "The backup disk is ready, but it was not added to Time Machine. Try again and enter your password when macOS asks."
+            guard hasFullDiskAccess else {
+                openFullDiskAccessSettings()
+                return .needsFullDiskAccess(volume.lastPathComponent)
             }
-            return nil
+            if let problem = await addToTimeMachine(drive) { return .problem(problem) }
+            return .done
         }
+    }
+
+    /// Add the attached backup disk to Time Machine. Nil when it is a destination afterwards.
+    func addToTimeMachine(_ drive: Drive) async -> String? {
+        guard let volume = backupVolumes[drive.id] else { return "Mount the drive first." }
+        if TimeMachine.destinationMountPoints().contains(volume.path) { return nil }
+        guard hasFullDiskAccess else {
+            openFullDiskAccessSettings()
+            return Self.fullDiskAccessMessage
+        }
+        let failure: String? = await Task.detached {
+            do { try TimeMachine.addDestination(volume: volume); return nil }
+            catch { return error.localizedDescription }
+        }.value
+        if let failure { return failure }
+        return TimeMachine.destinationMountPoints().contains(volume.path)
+            ? nil : "The disk was not added. Try again and enter your password when macOS asks."
     }
 
     /// Attach the backup disk: read-write for backing up, read-only for restoring.
