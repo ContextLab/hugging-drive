@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Unmounting can stall when a drive's connection is gone. The app must still quit:
     /// anything not yet uploaded is safe in the cache and goes up at the next mount.
-    static func quitEvenIfUnmountingStalls(after seconds: TimeInterval = 75) {
+    static func quitEvenIfUnmountingStalls(after seconds: TimeInterval = 240) {
         DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { exit(0) }
     }
 }

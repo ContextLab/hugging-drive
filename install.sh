@@ -55,11 +55,16 @@ was_running=0
 if pgrep -x HuggingDrive >/dev/null 2>&1; then
   was_running=1
   say "Quitting the running copy"
+  say "If a Time Machine backup is running it is stopped first; this can take a few minutes"
   pkill -TERM -x HuggingDrive || true
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 520); do
     pgrep -x HuggingDrive >/dev/null 2>&1 || break
     sleep 0.5
   done
+  if pgrep -x HuggingDrive >/dev/null 2>&1; then
+    echo "Hugging Drive is still shutting down. Nothing was changed; run this again in a minute." >&2
+    exit 1
+  fi
 fi
 
 if ! "$source_dir/scripts/signing.sh" --check >/dev/null 2>&1; then

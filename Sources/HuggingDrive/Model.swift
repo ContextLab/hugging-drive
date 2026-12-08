@@ -8,6 +8,7 @@ final class AppModel: ObservableObject {
     @Published var drives: [Drive] = []
     @Published var states: [String: DriveState] = [:]
     @Published var uploads: [String: UploadStatus] = [:]
+    @Published var preparing: [String: Preparation] = [:]
     @Published var notes: [String: String] = [:]          // per-drive status line for trouble
     @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
     @Published var images: [String: Bool] = [:]           // drives that hold a backup image
@@ -148,6 +149,7 @@ final class AppModel: ObservableObject {
         states[drive.id] = .stopped
         uploads[drive.id] = nil
         Task.detached {
+            if let share { TimeMachine.letGo(port: share.port, share: share.account) }
             share?.stop()
             if let volume { try? DiskImage.detach(volume) }
             engine?.stop()
@@ -156,9 +158,13 @@ final class AppModel: ObservableObject {
 
     func unmountAll() {
         for drive in drives {
-            shares.removeValue(forKey: drive.id)?.stop()
+            // Order matters: Time Machine first, then the share, then the disk under it.
+            if let share = shares.removeValue(forKey: drive.id) {
+                TimeMachine.letGo(port: share.port, share: share.account)
+                share.stop()
+            }
             if let volume = backupVolumes[drive.id] {
-                do { try DiskImage.detach(volume, patience: 10) }
+                do { try DiskImage.detach(volume, patience: 30) }
                 catch { try? DiskImage.detach(volume, force: true, patience: 10) }
             }
             engines[drive.id]?.stop()
@@ -215,7 +221,15 @@ final class AppModel: ObservableObject {
 
     private func refresh() {
         for drive in drives {
-            guard let engine = engines[drive.id], state(drive) == .mounted else { continue }
+            guard let engine = engines[drive.id] else { preparing[drive.id] = nil; continue }
+            guard state(drive) == .mounted else {
+                Task.detached {
+                    let progress = engine.preparation()
+                    await MainActor.run { self.preparing[drive.id] = progress }
+                }
+                continue
+            }
+            preparing[drive.id] = nil
             lookForImage(drive)
             Task.detached {
                 let status = engine.uploadStatus()

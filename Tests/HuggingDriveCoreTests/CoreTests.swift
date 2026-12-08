@@ -492,4 +492,39 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(url.contains("orgPermissions"), url)
         XCTAssertFalse(url.contains("ownUserPermissions"), url)
     }
+
+    /// The progress shown while a drive comes up is counted from rclone's own log and cache.
+    func testPreparationIsCountedFromTheLogAndTheCache() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hd-prep-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let records = folder.appendingPathComponent("vfsMeta/HD/bucket/bands")
+        try FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
+        for name in ["1", "2", "3"] { try Data("{}".utf8).write(to: records.appendingPathComponent(name)) }
+        XCTAssertEqual(DriveEngine.savedFileCount(in: folder), 3)
+        XCTAssertEqual(DriveEngine.savedFileCount(in: folder.appendingPathComponent("missing")), 0)
+
+        let log = folder.appendingPathComponent("drive.log")
+        let earlier = "2026/12/08 09:00:00 INFO  : bands/0: vfs cache: queuing for upload in 5s\n"
+        try Data(earlier.utf8).write(to: log)
+        let start = DriveEngine.size(of: log)
+        let later = """
+            2026/12/08 09:34:30 INFO  : bands/1: vfs cache: queuing for upload in 5s
+            2026/12/08 09:34:31 INFO  : bands/1: Copied (new)
+            2026/12/08 09:34:31 INFO  : bands/2: vfs cache: queuing for upload in 5s
+
+            """
+        let handle = try FileHandle(forWritingTo: log)
+        try handle.seekToEnd(); try handle.write(contentsOf: Data(later.utf8)); try handle.close()
+        XCTAssertEqual(DriveEngine.filesChecked(in: log, from: start), 2)
+        XCTAssertEqual(DriveEngine.filesChecked(in: log, from: 0), 3)
+        XCTAssertEqual(Preparation(checked: 2, total: 3).fraction, 2.0 / 3.0, accuracy: 0.001)
+    }
+
+    /// With nothing using the share there is nothing to wait for, and no backup is stopped.
+    func testLettingGoOfAShareNobodyUsesReturnsAtOnce() {
+        XCTAssertFalse(TimeMachine.shareIsMounted(port: 14999, share: "hd14999"))
+        let began = Date()
+        XCTAssertTrue(TimeMachine.letGo(port: 14999, share: "hd14999", patience: 30))
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5)
+    }
 }

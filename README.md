@@ -112,7 +112,10 @@ The drive icon is made at run time from the Mac's own network-drive icon, turned
 - The automatic key pick-up in **Get Keys From Hugging Face…** has been tested against a stand-in page only; entering the two keys by hand is the tested path.
 - Whether a token limited to a single bucket can reach a bucket that sits in a resource group has not been tested.
 - The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
-- macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can take up to 75 seconds.
+- macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
+- Quitting, unmounting or updating the app stops a running Time Machine backup first and waits for Time Machine to close it. If the app is force-quit, or the Mac loses power, in the middle of a backup, that backup can be damaged beyond repair and has to be started again.
+- After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache holds around 5,000). The window shows the progress.
+- The cache limit is not a hard ceiling: files that have not uploaded yet cannot be dropped, so the cache can pass the limit while a backup writes faster than the connection uploads.
 - Each piece of the backup disk has a 4 KB companion file beside it in the bucket, so the bucket holds about twice as many objects as pieces.
 
 ## Develop
@@ -120,7 +123,7 @@ The drive icon is made at run time from the Mac's own network-drive icon, turned
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 24 integration tests (one needs a person and is skipped by default)
+swift test                # 26 integration tests (one needs a person and is skipped by default)
 scripts/demo.sh           # run the app with sample drives on a local test server
 ```
 

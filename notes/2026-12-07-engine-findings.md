@@ -335,3 +335,14 @@ required"; /api/buckets/<ns>/<missing> answers 401.
 - NOT yet verified: that a token scoped to the single bucket (what the app's new button prefills) can reach a bucket that sits in a resource group; that the automatic key pick-up works on the real page.
 - Each band in the bucket has a 4 KB `._` sidecar file beside it (macOS writes these on a mount without extended attributes), so the object count is double the band count.
 - Open: completed backup, then a restore test; Full Disk Access across a rebuild; install of held commits after the backup.
+
+## 2026-12-08: interruption test of the first real backup (result: backup destroyed)
+
+- At 09:33, with Time Machine copying (22.7 GB of 1.56 TB), the installer quit the app. The quit sequence then was: stop smbd, detach the backup disk (force after 10 s), umount, kill rclone. It did not stop Time Machine first.
+- After restart the outer disk (`TimeMachine.sparsebundle`, APFS) verified clean, but Time Machine failed at `BackupPhase = MountingDiskImage`. `fsck_apfs -n` on Time Machine's own image (`<mac-name>.sparsebundle` on the share): "om: btn: invalid o_cksum", "Object map is invalid", "found to be corrupt and cannot be repaired". Which layer dropped the writes is not known.
+- Fix: `TimeMachine.letGo(port:share:)` runs `tmutil stopbackup` and waits (120 s) for macOS to unmount the share before the share and disk are taken away; used by unmount and quit. Quit timer 75 s -> 240 s. install.sh waits up to 260 s for the app to exit and aborts if it has not.
+- NOT fixed: force-quit, crash or power loss mid-backup can still do this. Needs thought (durability of writes through smbd -> APFS image -> NFS -> rclone cache).
+- Second finding: with ~5,400 files in the cache rclone took about 4.5 minutes before the drive appeared (it logs "queuing for upload" for each, ~12/s). The app's 45 s mount limit restarted it in a loop (7 times). Now: rclone is restarted only when its log has been quiet for 90 s. The window shows a progress bar counted from the log and `vfsMeta`.
+- The cache went to 21 GB against a 20 GB limit: `--vfs-cache-max-size` cannot evict files not yet uploaded.
+- A wait written as `mount | grep "localhost:/ on"` was fooled by the test suite's own mount; match the drive's full mount path.
+- Still owed: delete the corrupt image and start the backup again (ask first); re-run the interruption test with the orderly quit.

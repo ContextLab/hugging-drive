@@ -28,6 +28,14 @@ public struct UploadStatus: Equatable {
     public var pending: Int { inProgress + queued }
 }
 
+/// Work rclone does before a drive appears: it goes through each file still saved in the
+/// cache from last time. An interrupted backup leaves thousands, and this takes minutes.
+public struct Preparation: Equatable {
+    public var checked: Int
+    public var total: Int
+    public var fraction: Double { total > 0 ? min(1, Double(checked) / Double(total)) : 0 }
+}
+
 /// Keeps one bucket mounted: starts rclone, restarts it if it stops, waits out
 /// network outages, and never surfaces an error dialog. rclone's cache holds every
 /// write on disk until it is uploaded, including across a crash or restart.
@@ -49,6 +57,9 @@ public final class DriveEngine {
     private var controlPort = 0
     private let controlPassword = Keychain.generateRecoveryKey(groups: 4)
     private var _state: DriveState = .stopped
+    private var logStart: UInt64 = 0          // where this launch's lines begin in the log
+    private var savedFiles = 0                // files in the cache when this launch began
+    private var logSeen: UInt64 = 0           // log size at the last patience check
 
     public var state: DriveState { queue.sync { _state } }
     public var mountPoint: URL { paths.mountPoint(for: drive) }
@@ -113,6 +124,39 @@ public final class DriveEngine {
     }
 
     /// Ask the running rclone how much is still waiting to upload. Nil if it is not running.
+    /// How far rclone has got through the saved files, while the drive is being brought up.
+    /// Nothing once it is mounted, or when the cache held too little to be worth showing.
+    public func preparation() -> Preparation? {
+        let (state, start, total) = queue.sync { (_state, logStart, savedFiles) }
+        guard state == .connecting || state == .reconnecting, total >= 50 else { return nil }
+        return Preparation(checked: Self.filesChecked(in: paths.log(for: drive), from: start), total: total)
+    }
+
+    /// Lines rclone writes as it takes up each saved file, counted from one place in its log.
+    static func filesChecked(in log: URL, from start: UInt64) -> Int {
+        guard let handle = try? FileHandle(forReadingFrom: log) else { return 0 }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return 0 }
+        let marker = Data("vfs cache: queuing for upload".utf8)
+        var count = 0
+        var from = data.startIndex
+        while let found = data.range(of: marker, in: from..<data.endIndex) { count += 1; from = found.upperBound }
+        return count
+    }
+
+    /// Files waiting in a drive's cache (rclone keeps one record per file).
+    static func savedFileCount(in cache: URL) -> Int {
+        let records = cache.appendingPathComponent("vfsMeta")
+        guard let walk = FileManager.default.enumerator(at: records, includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
+        var count = 0
+        for case let file as URL in walk where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { count += 1 }
+        return count
+    }
+
+    static func size(of file: URL) -> UInt64 {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+    }
+
     public func uploadStatus() -> UploadStatus? {
         let port = queue.sync { controlPort }
         guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)/vfs/stats") else { return nil }
@@ -261,15 +305,19 @@ public final class DriveEngine {
         launch.terminationHandler = { [weak self] finished in
             self?.queue.async { self?.processEnded(finished) }
         }
+        logStart = Self.size(of: paths.log(for: drive))
+        logSeen = logStart
+        savedFiles = Self.savedFileCount(in: paths.cache(for: drive))
         do { try launch.run() } catch { scheduleRetry(); return }
         process = launch
-        // With many files still waiting in the cache (an interrupted backup leaves thousands),
-        // rclone takes minutes to bring the drive up. Stopping it early only starts that work
-        // again, so a running rclone gets a long time; one that exits is retried at once.
         waitForMount(of: launch, until: Date().addingTimeInterval(Self.mountPatience))
     }
 
-    static let mountPatience: TimeInterval = 900
+    /// How long rclone may go without the drive appearing and without writing to its log.
+    /// With many files saved in the cache (an interrupted backup leaves thousands) rclone
+    /// works for minutes before the drive appears, logging as it goes. Stopping it then only
+    /// starts that work again, so it is stopped only when it has gone quiet.
+    static let mountPatience: TimeInterval = 90
 
     private func waitForMount(of launch: Process, until deadline: Date) {
         queue.asyncAfter(deadline: .now() + 0.5) {
@@ -280,7 +328,13 @@ public final class DriveEngine {
             } else if Date() < deadline {
                 self.waitForMount(of: launch, until: deadline)
             } else {
-                launch.terminate()                        // never mounted: start over
+                let size = Self.size(of: self.paths.log(for: self.drive))
+                if size > self.logSeen {                  // still working: keep waiting
+                    self.logSeen = size
+                    self.waitForMount(of: launch, until: Date().addingTimeInterval(Self.mountPatience))
+                } else {
+                    launch.terminate()                    // quiet and never mounted: start over
+                }
             }
         }
     }

@@ -125,6 +125,9 @@ struct DriveDetail: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(headline).font(.system(size: 13.5, weight: .semibold))
                         Text(explanation).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        if let progress = model.preparing[drive.id], !mounted {
+                            ProgressView(value: progress.fraction).padding(.top, 4)
+                        }
                     }
                 }
             }
@@ -194,11 +197,16 @@ struct DriveDetail: View {
         switch model.state(drive) {
         case .mounted:
             return (model.uploads[drive.id]?.pending ?? 0) > 0 ? model.statusLine(drive) : "Mounted and up to date"
-        default: return model.state(drive).label
+        default:
+            return model.preparing[drive.id] != nil ? "Checking files saved on this Mac" : model.state(drive).label
         }
     }
 
     private var explanation: String {
+        if let progress = model.preparing[drive.id], !mounted {
+            let done = min(progress.checked, progress.total).formatted()
+            return "\(done) of \(progress.total.formatted()) files from last time checked. They were not uploaded before the drive stopped; the drive appears when this is done, and they upload meanwhile."
+        }
         switch model.state(drive) {
         case .mounted:
             let used = ByteCountFormatter.string(fromByteCount: model.uploads[drive.id]?.cacheBytes ?? 0, countStyle: .file)

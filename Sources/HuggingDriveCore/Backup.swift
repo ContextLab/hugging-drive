@@ -227,6 +227,28 @@ public enum TimeMachine {
     public static func startBackup() { Shell.run(tmutil, ["startbackup", "--auto"]) }
     public static func stopBackup() { Shell.run(tmutil, ["stopbackup"]) }
 
+    /// Whether macOS has this app's share mounted, which it does only while Time Machine is
+    /// using it.
+    public static func shareIsMounted(port: Int, share: String) -> Bool {
+        Shell.run("/sbin/mount", [], timeout: 10).output.contains("@127.0.0.1:\(port)/\(share) on ")
+    }
+
+    /// Before the share or the disk under it is taken away: stop a backup that is using it
+    /// and wait for Time Machine to close its image and unmount the share. Taking them away
+    /// while Time Machine is writing damages its backup beyond repair (seen 2026-12-08).
+    /// Returns whether Time Machine has let go.
+    @discardableResult
+    public static func letGo(port: Int, share: String, patience: TimeInterval = 120) -> Bool {
+        guard shareIsMounted(port: port, share: share) else { return true }
+        stopBackup()
+        let deadline = Date().addingTimeInterval(patience)
+        while Date() < deadline {
+            if !shareIsMounted(port: port, share: share) { return true }
+            usleep(500_000)
+        }
+        return false
+    }
+
     /// Run one tool as root and return what it printed. Uses Authorization Services, which
     /// starts the tool as a child of this app, so the app's privacy permissions (Full Disk
     /// Access) still apply to it. AppleScript's "with administrator privileges" does not
