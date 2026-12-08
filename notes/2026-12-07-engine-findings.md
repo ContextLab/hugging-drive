@@ -221,3 +221,22 @@ Ways forward (none tried): (a) a mount with real handles under Samba (rclone mou
 or macFUSE); (b) s3-smb, which serves SMB straight from S3 with no mount (third-party, 1 star,
 needs Go; not downloaded or run here); (c) fix rename handling in rclone's NFS server upstream.
 Leftover to check: backupd's own mount of the test share under /Volumes/.timemachine (root-owned).
+
+## WORKING CHAIN (2026-12-07, 22:04): Time Machine backs up into a bucket
+Time Machine -> smb://user@127.0.0.1:4455/bk (user-level Samba, fruit:time machine = yes,
+default vfs objects catia fruit streams_xattr) -> folder on a LOCAL VOLUME that is an attached
+sparsebundle (APFS, 200 GB limit in the test) -> the sparsebundle's bands live on the rclone
+nfsmount of the bucket -> uploaded by rclone.
+Why it works: the disk image gives Samba a real filesystem (rename/unlink of open files fine);
+the image's band files on the rclone mount are only written in place.
+Result: backupd mounted the share, "supports required network capabilities", created its own
+hypernet.sparsebundle (case-sensitive APFS), FULLFSYNC succeeded, phase Copying; 9.8 GB /
+52k+ files in 4 minutes, 10 GB arrived in the test bucket (local rclone serve s3). Stopped by
+the script; destination and keychain entry removed. Restore not yet tested.
+Needed as root: tmutil setdestination -a smb://user:pw@127.0.0.1:PORT/share ; delete the
+port-0 keychain item it makes; add the item with -P PORT -p share (no slash) -T NetAuthSysAgent
+-T backupd.
+To build: outer image encrypted (the app's existing backup disk, attach -nobrowse), smbd
+supervised by the app, share password in the keychain, one administrator step for tmutil +
+keychain, 4 TB default limit / 20 GB cache (user's request), restore = attach outer image
+read-only then open the inner <host>.sparsebundle.
