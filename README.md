@@ -1,6 +1,4 @@
-<p align="center"><img src="docs/icon.png" alt="Hugging Drive icon" width="128"></p>
-
-# Hugging Drive
+# <img src="docs/icon.png" alt="" width="44" align="top"> Hugging Drive
 
 A macOS app that mounts a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) as a drive in Finder, and can make it a Time Machine backup destination.
 
