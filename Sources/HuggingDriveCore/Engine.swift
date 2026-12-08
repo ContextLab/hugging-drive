@@ -364,9 +364,24 @@ public final class DriveEngine {
     /// Stopping that rclone loses nothing: its pending uploads are in the cache.
     private func forceUnmountIfStale() {
         let leftovers = Self.mountProcesses(bucket: drive.bucket, mountPoint: mountPoint.path)
-        if !leftovers.isEmpty { unmountDirectly() }
+        if !leftovers.isEmpty { releaseBackup(); unmountDirectly() }
         for pid in leftovers { kill(pid, SIGKILL) }
         if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path], timeout: 20) }
+    }
+
+    /// After a crash or force-quit of the app, its share server and rclone keep running and
+    /// Time Machine may still be backing up through them. Pulling the mount away under that
+    /// damages the backup, so take the layers down in order first: Time Machine, the share
+    /// server, then the backup disk.
+    private func releaseBackup() {
+        guard let backup = drive.backup, let image = paths.imageURL(for: drive) else { return }
+        if let port = backup.sharePort {
+            TimeMachine.letGo(port: port, share: ShareServer.shareName(port: port))
+            ShareServer.stopLeftovers(port: port)
+        }
+        guard let volume = DiskImage.attachedVolume(of: image) else { return }
+        do { try DiskImage.detach(volume, patience: 30) }
+        catch { try? DiskImage.detach(volume, force: true, patience: 10) }
     }
 
     /// Unmount with the system's own tool while rclone is still serving, so the unmount can

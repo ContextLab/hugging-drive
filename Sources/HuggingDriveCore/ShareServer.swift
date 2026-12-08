@@ -147,14 +147,18 @@ public final class ShareServer {
     }
 
     /// A server left by an app that was force-quit still holds the port. Stop it.
-    private func stopLeftovers() {
+    private func stopLeftovers() { Self.stopLeftovers(port: port, directory: directory) }
+
+    /// Stop any share server still running from an earlier run of the app on this port.
+    public static func stopLeftovers(port: Int, directory: URL? = nil) {
+        let directory = directory ?? Self.directory(port: port)
         let conf = directory.appendingPathComponent("smb.conf").path
         let listing = Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output
         for line in listing.split(separator: "\n") where line.contains("smbd") && line.contains("-s \(conf) ") {
             if let pid = Int32(line.split(separator: " ").first ?? "") { kill(pid, SIGTERM) }
         }
         let deadline = Date().addingTimeInterval(8)
-        while Self.accepts(port: port) && Date() < deadline { usleep(200_000) }
+        while accepts(port: port) && Date() < deadline { usleep(200_000) }
     }
 
     /// True when the process `pid` itself is the one listening on `port`. A port that merely
