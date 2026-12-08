@@ -193,3 +193,31 @@ streams_depot (even with streams_depot:directory outside the bucket) fails: stre
 marked "lost-…", ACCESS_DENIED. rclone NFS inode numbers are sequential handles, so anything
 keyed by inode (xattr_tdb entries) will not survive a remount; consequences not yet tested.
 STILL OPEN: Time Machine starting a backup to the share (needs root + the user at the keyboard).
+
+## Time Machine over a local Samba share: how far it gets (2026-12-07, ~21:20)
+What makes Time Machine sign in and mount a share served on the same Mac:
+- Address it as 127.0.0.1 with an explicit port (4455 here). Apple's SMB client refuses a local
+  address on 445/139 ("Failed to open session, error 65") unless the port is given.
+- `tmutil setdestination -a smb://user:pw@127.0.0.1:4455/share` stores a System-keychain item
+  with port 0, which backupd then cannot find (error 80, BACKUP_FAILED_AUTHENTICATION_ERROR).
+  Delete it and add one by hand (root):
+  security add-internet-password -U -s 127.0.0.1 -a USER -P 4455 -r 'smb ' -p share \
+    -D "Time Machine Network Password" -T <NetAuthSysAgent> -T <backupd> -w PW System.keychain
+  NetAuthSysAgent: /System/Library/CoreServices/NetAuthAgent.app/Contents/MacOS/NetAuthSysAgent
+  backupd on macOS 27: /System/Library/CoreServices/TimeMachine/backupd
+  Path WITHOUT a leading slash, host 127.0.0.1 (my earlier localhost + "/share" + -A did not work).
+  Recipe from github.com/djosh34/s3-smb (an S3-backed SMB server for Time Machine, Go, AGPL-3.0).
+- With that, backupd mounted the share at /Volumes/.timemachine/127.0.0.1/<id>/bk and ran.
+Where it stops now: backupd's write test (.com.apple.TimeMachine.iotest.*) hangs 2 minutes, then
+"MountPointValidity ... failed writing". Root cause reproduced without Time Machine:
+- On the rclone nfsmount, after rename-while-open, fsync on the open descriptor fails with
+  ESTALE (Stale NFS file handle); rclone logs "nfs: Stale handle". Same with
+  --nfs-cache-type disk; "symlink cache not supported on darwin".
+- Through Samba that becomes: unlink-while-open (client renames to .smbdeleteXXX), then
+  F_FULLFSYNC -> ENXIO and close hangs or EACCES. On a share over a plain folder all steps pass.
+- `strict sync = no` on the share did not avoid it.
+So the blocker is rclone's NFS server semantics, not Time Machine or Samba.
+Ways forward (none tried): (a) a mount with real handles under Samba (rclone mount via FUSE-T
+or macFUSE); (b) s3-smb, which serves SMB straight from S3 with no mount (third-party, 1 star,
+needs Go; not downloaded or run here); (c) fix rename handling in rclone's NFS server upstream.
+Leftover to check: backupd's own mount of the test share under /Volumes/.timemachine (root-owned).
