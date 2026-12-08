@@ -230,7 +230,7 @@ nfsmount of the bucket -> uploaded by rclone.
 Why it works: the disk image gives Samba a real filesystem (rename/unlink of open files fine);
 the image's band files on the rclone mount are only written in place.
 Result: backupd mounted the share, "supports required network capabilities", created its own
-hypernet.sparsebundle (case-sensitive APFS), FULLFSYNC succeeded, phase Copying; 9.8 GB /
+<mac-name>.sparsebundle (case-sensitive APFS), FULLFSYNC succeeded, phase Copying; 9.8 GB /
 52k+ files in 4 minutes, 10 GB arrived in the test bucket (local rclone serve s3). Stopped by
 the script; destination and keychain entry removed. Restore not yet tested.
 Needed as root: tmutil setdestination -a smb://user:pw@127.0.0.1:PORT/share ; delete the
@@ -323,3 +323,15 @@ Also: the e2e test left destination hd14555 (removal ran while backup was stoppi
 Removed with user's approval; removeShareDestination now stops backup, retries, verifies, throws.
 HF gateway check without keys: https://<ns>.s3.hf.co answers 403 AccessDenied "Signature is
 required"; /api/buckets/<ns>/<missing> answers 401.
+
+## 2026-12-08: first real Hugging Face drive and backup
+
+- Bucket `<org>/<bucket>` (private, in a resource group with one member) was added in the installed app and Time Machine began a 1.56 TB first backup to it at about 09:22. Bands were seen arriving in the bucket through the Hugging Face connector; the upload log had no failures. The backup disk is 4.3 TB (`sizeGB: 4000`), cache limit 20 GB.
+- Do NOT install a new build while this backup runs: installing restarts the app, which unmounts the drive. Commits after 0cee895 are built and tested but not installed.
+- Key refusals, in order, and what each meant:
+  - `SignatureDoesNotMatch`: the secret was not the one for that key ID. Refreshing the *token* gives a new `hf_` token, not new S3 keys. The values to enter are what Hugging Face labels "AWS access key ID" (HFAK...) and "AWS secret access key".
+  - 404 on listing, with valid keys: the fine-grained token could not see the bucket. Fixed when the user gave the token read+write on the resource group and "Write to resource groups in selected orgs" for the org, then regenerated S3 credentials. Which of the two was required is not known. An empty bucket was ruled out as the cause.
+- Hugging Face's new-token form accepts a prefilled address. Checked by hand in a signed-in browser: `https://huggingface.co/settings/tokens/new?tokenType=fineGrained&displayName=...&repos=bucket:<ns>/<bucket>&repoPermissions=repo.write` opened the form and the page rewrote the address with `repoPermissions=repo.access.read`, `repo.content.read`, `repo.write` and `preset=custom`. The parameter list is from hub-docs PR 3145 (open, unmerged on 2026-12-08) and merged huggingface_hub code. No parameter for resource groups was found. No API for creating S3 credentials was found; the web page is the only way.
+- NOT yet verified: that a token scoped to the single bucket (what the app's new button prefills) can reach a bucket that sits in a resource group; that the automatic key pick-up works on the real page.
+- Each band in the bucket has a 4 KB `._` sidecar file beside it (macOS writes these on a mount without extended attributes), so the object count is double the band count.
+- Open: completed backup, then a restore test; Full Disk Access across a rebuild; install of held commits after the backup.

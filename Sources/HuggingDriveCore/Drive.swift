@@ -37,6 +37,21 @@ public struct Drive: Codable, Equatable, Identifiable {
     public var resolvedEndpoint: String { endpoint ?? "https://\(namespace.lowercased()).s3.hf.co" }
 
     /// Split "username/bucket" (an hf:// or https:// link to a bucket also works).
+    /// Hugging Face's new-token form, filled in for one bucket: a fine-grained token that may
+    /// read and write that bucket and nothing else. Opening it creates nothing; the person
+    /// reviews the form and clicks Create token there.
+    public static func tokenFormURL(namespace: String, bucket: String) -> URL {
+        var parts = URLComponents(string: "https://huggingface.co/settings/tokens/new")!
+        parts.queryItems = [
+            URLQueryItem(name: "tokenType", value: "fineGrained"),
+            URLQueryItem(name: "displayName", value: "Hugging Drive \(bucket)"),
+            URLQueryItem(name: "repos", value: "bucket:\(namespace)/\(bucket)"),
+            URLQueryItem(name: "repoPermissions", value: "repo.content.read"),
+            URLQueryItem(name: "repoPermissions", value: "repo.write"),
+        ]
+        return parts.url!
+    }
+
     public static func parseBucketID(_ text: String) throws -> (namespace: String, bucket: String) {
         var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         for prefix in ["hf://buckets/", "https://huggingface.co/buckets/", "huggingface.co/buckets/"] {

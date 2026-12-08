@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import HuggingDriveCore
 
 /// A window onto Hugging Face's own Access Tokens page. The person signs in there, on
 /// Hugging Face's page, and chooses "Generate S3 credentials". When the new key pair
@@ -7,28 +8,47 @@ import WebKit
 /// that key pair; it does not read what is typed into the sign-in form.
 struct KeyFetcherSheet: View {
     @Environment(\.dismiss) private var dismiss
+    /// The bucket typed into the add-drive form, if it reads as one.
+    var bucket: (namespace: String, bucket: String)?
     var onKeys: (_ accessKey: String, _ secretKey: String) -> Void
+    @State private var page = URL(string: "https://huggingface.co/settings/tokens")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Get keys from Hugging Face").font(.system(size: 16, weight: .semibold))
-                Text("1. Sign in below.\n2. If you have no token yet, click Create new token and give it Write access.\n3. Open the token's ⋮ menu and choose Generate S3 credentials.")
-                    .font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(2)
-                Text("The keys are filled in for you as soon as they appear. If they are not, copy them into the form yourself.")
+                Text(steps).font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(2)
+                Text("The keys are filled in for you as soon as they appear. If they are not, copy the AWS access key ID and AWS secret access key into the form yourself.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack {
+                    if let bucket {
+                        Button("New Token for \(bucket.bucket)") {
+                            page = Drive.tokenFormURL(namespace: bucket.namespace, bucket: bucket.bucket)
+                        }
+                    }
+                    Button("My Tokens") { page = URL(string: "https://huggingface.co/settings/tokens")! }
+                }
+                .padding(.top, 2)
             }
             .padding(16)
             Divider()
-            TokenPage { access, secret in onKeys(access, secret); dismiss() }
+            TokenPage(page: page) { access, secret in onKeys(access, secret); dismiss() }
             Divider()
             HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }.padding(12)
         }
-        .frame(width: 760, height: 680)
+        .frame(width: 760, height: 700)
+    }
+
+    private var steps: String {
+        if let bucket {
+            return "1. Sign in below.\n2. Click New Token for \(bucket.bucket). The form opens already set to read and write this one bucket: check it and click Create token. You do not need to copy the token.\n3. Click My Tokens, open the new token's ⋮ menu and choose Generate S3 credentials."
+        }
+        return "1. Sign in below.\n2. Create a token that may read and write your bucket. For a fine-grained token, select the bucket (or its organization and resource group) and give it write access.\n3. Open the token's ⋮ menu and choose Generate S3 credentials."
     }
 }
 
 struct TokenPage: NSViewRepresentable {
+    var page: URL
     var onKeys: (String, String) -> Void
 
     /// Finds an S3 key pair shown on the page: an id starting HFAK and the secret shown with
@@ -68,16 +88,22 @@ struct TokenPage: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let view = WKWebView(frame: .zero)
-        view.load(URLRequest(url: URL(string: "https://huggingface.co/settings/tokens")!))
+        context.coordinator.asked = page
+        view.load(URLRequest(url: page))
         context.coordinator.watch(view)
         return view
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    func updateNSView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.asked != page else { return }
+        context.coordinator.asked = page
+        view.load(URLRequest(url: page))
+    }
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { coordinator.timer?.invalidate() }
 
     @MainActor final class Coordinator {
         var timer: Timer?
+        var asked: URL?
         let onKeys: (String, String) -> Void
         init(onKeys: @escaping (String, String) -> Void) { self.onKeys = onKeys }
 

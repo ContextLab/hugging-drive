@@ -207,7 +207,7 @@ public final class DriveEngine {
             return "Hugging Face did not accept these keys for \(bucket): access was denied. Give the token they came from read and write access to that bucket."
         }
         if text.contains("NoSuchBucket") || text.contains("StatusCode: 404") || text.contains("directory not found") {
-            return "Hugging Face has no bucket \(bucket) that these keys can see. Check the name, and that the token may use that bucket."
+            return "Hugging Face has no bucket \(bucket) that these keys can see. If the name is right, the token behind the keys is not allowed to use it: a fine-grained token needs read and write access to the bucket's owner, and to its resource group if it is in one. Change the token's permissions, then generate S3 credentials again."
         }
         if text.contains("no such host") || text.contains("dial tcp") || text.contains("timeout") || text.contains("i/o timeout") {
             return "Hugging Face could not be reached. Check the internet connection and try again."

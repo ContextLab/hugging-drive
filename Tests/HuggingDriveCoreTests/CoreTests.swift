@@ -479,4 +479,17 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(Credentials(accessKey: "AKIAEXAMPLE", secretKey: "s3cretS3cretS3cretS3cret").mixUpOnHuggingFace?
             .contains("starts with HFAK") ?? false)
     }
+
+    /// The form address was checked by hand on 2026-12-08: Hugging Face opened its new-token
+    /// form with this bucket selected and read and write permissions ticked.
+    func testTokenFormIsFilledInForOneBucketOnly() {
+        let url = Drive.tokenFormURL(namespace: "contextlab", bucket: "my-backup").absoluteString
+        XCTAssertTrue(url.hasPrefix("https://huggingface.co/settings/tokens/new?"), url)
+        XCTAssertTrue(url.contains("tokenType=fineGrained"), url)
+        XCTAssertTrue(url.contains("repos=bucket:contextlab/my-backup"), url)
+        XCTAssertTrue(url.contains("repoPermissions=repo.content.read"), url)
+        XCTAssertTrue(url.contains("repoPermissions=repo.write"), url)
+        XCTAssertFalse(url.contains("orgPermissions"), url)
+        XCTAssertFalse(url.contains("ownUserPermissions"), url)
+    }
 }

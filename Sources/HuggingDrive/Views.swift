@@ -291,7 +291,7 @@ struct AddDriveSheet: View {
         .padding(.horizontal, 28).padding(.vertical, 24)
         .frame(width: 480)
         .sheet(isPresented: $fetchingKeys) {
-            KeyFetcherSheet { access, secret in accessKey = access; secretKey = secret }
+            KeyFetcherSheet(bucket: try? Drive.parseBucketID(bucket)) { access, secret in accessKey = access; secretKey = secret }
         }
     }
 
