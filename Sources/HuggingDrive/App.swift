@@ -60,7 +60,7 @@ struct HuggingDriveApp: App {
         Window("Hugging Drive", id: "main") {
             MainWindow().environmentObject(model)
         }
-        .defaultSize(width: 760, height: 540)
+        .defaultSize(width: 860, height: 560)
 
         Settings {
             Form {

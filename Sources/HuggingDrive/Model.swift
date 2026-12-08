@@ -219,6 +219,9 @@ final class AppModel: ObservableObject {
         if shares[drive.id]?.isRunning == true { return nil }
         guard ShareServer.isInstalled else { return "Samba is not installed (brew install samba)" }
         guard var current = drives.first(where: { $0.id == drive.id }), current.backup != nil else { return "Set up the backup disk first." }
+        // A new password under a name macOS has already signed in with would be refused (see
+        // ShareServer.account), so a lost password also means a new port and so a new name.
+        if store.keychain.get("\(drive.id).share-password") == nil { current.backup?.sharePort = nil }
         if current.backup?.sharePort == nil {
             let taken = Set(drives.compactMap { $0.backup?.sharePort })
             var port = ShareServer.freePort()
@@ -319,7 +322,7 @@ final class AppModel: ObservableObject {
         if let problem = await startShare(drive, on: volume) { return problem }
         guard let server = shares[drive.id],
               let password = store.keychain.get("\(drive.id).share-password") else { return "The backup share is not running." }
-        let port = server.port, share = server.share, user = server.user
+        let port = server.port, share = server.share, user = server.account
         if TimeMachine.hasShareDestination(port: port, share: share) { return nil }
         guard hasFullDiskAccess else {
             openFullDiskAccessSettings()

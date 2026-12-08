@@ -306,16 +306,22 @@ final class CoreTests: XCTestCase {
         defer { server.stop() }
         XCTAssertTrue(server.isRunning)
         XCTAssertTrue(ShareServer.accepts(port: port))
+        // A second server must not take over, or share, a port that is already answered.
+        let squatter = try ShareServer(folder: volume.appendingPathComponent("Other"), port: port, password: password,
+                                       directory: FileManager.default.temporaryDirectory.appendingPathComponent("hd\(port)b"))
+        XCTAssertThrowsError(try squatter.start())
+        XCTAssertTrue(server.isRunning)
 
         // Connect the way macOS does, with the login.
         let mount = Self.work.appendingPathComponent("share-mount")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
         let connected = Shell.run("/sbin/mount_smbfs",
-                                  ["//\(server.user):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+                                  ["//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
         XCTAssertTrue(connected.succeeded, connected.error)
         defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+        XCTAssertEqual(server.account, "hd\(port)")
         let refused = Shell.run("/sbin/mount_smbfs",
-                                ["//\(server.user):wrong@127.0.0.1:\(port)/\(server.share)", mount.path + "-no"])
+                                ["//\(server.account):wrong@127.0.0.1:\(port)/\(server.share)", mount.path + "-no"])
         XCTAssertFalse(refused.succeeded)
 
         // Delete while open, keep writing, flush to disk, read back.
@@ -406,12 +412,12 @@ final class CoreTests: XCTestCase {
         defer { server.stop() }
 
         XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))
-        try TimeMachine.addShareDestination(user: server.user, password: password, port: port, share: server.share)
+        try TimeMachine.addShareDestination(user: server.account, password: password, port: port, share: server.share)
         var removed = false
         defer {
             if !removed {
                 TimeMachine.stopBackup(); sleep(15)
-                try? TimeMachine.removeShareDestination(user: server.user, port: port, share: server.share)
+                try? TimeMachine.removeShareDestination(user: server.account, port: port, share: server.share)
             }
         }
         XCTAssertTrue(TimeMachine.hasShareDestination(port: port, share: server.share))
@@ -430,7 +436,7 @@ final class CoreTests: XCTestCase {
 
         TimeMachine.stopBackup()
         sleep(15)
-        try TimeMachine.removeShareDestination(user: server.user, port: port, share: server.share)
+        try TimeMachine.removeShareDestination(user: server.account, port: port, share: server.share)
         removed = true
         XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))
     }

@@ -259,3 +259,21 @@ app's exact settings, start the backup once as the user and once as root, and du
 attributes of all 127.0.0.1 entries in the System keychain before and after.
 Do NOT read such an entry back with `security find-internet-password -w` from a shell: the
 access list excludes `security`, so macOS shows the user a keychain password prompt.
+
+## Wrong-password cause found (2026-12-07, ~23:00)
+NetAuthSysAgent log (read by a research agent): the root session caches an NTLM credential keyed
+`ntlm:<account>@\127.0.0.1` (no port, no share). 21:05 hand run: cache miss, keychain read, OK.
+22:03 hand run: "already have cred for ntlm client", OK without the keychain. App runs (new
+password, same account): cached credential used, refused, then "MechType already used" and the
+keychain entry found but not used -> error 80. Root diagnostic at 22:54 confirmed: the app's way,
+start as user, start as root, and the exact hand recipe ALL failed with the new password.
+Fix in code: per-share account name (ShareServer.account = hd<port>) via Samba `username map`
+(file `<unix user> = hd<port>`); tested with mount_smbfs (sign-in, files owned by the user,
+wrong password refused). A lost share password forces a new port, hence a new name.
+NOT yet verified with Time Machine: needs HD_TIME_MACHINE_TEST=1 run (two password prompts).
+How to clear the stale cache is unverified (candidates: reboot, `sudo kdestroy -A`).
+Also done: sidebar clipping (detail pane min width 560, window min 800, default 860x560);
+hook fix in ~/.claude/settings.json lines 462 and 510 (miniforge python), with the user's yes.
+Security review items: share server now verifies it owns its port (lsof) and refuses a taken
+port; password in tmutil argv still open (try `tmutil setdestination -p` with stdin, needs root).
+s3-smb's own test (macOS 15) runs everything as root, relies on -U, no -l, no -D.

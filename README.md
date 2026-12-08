@@ -62,8 +62,8 @@ The app checks that the bucket is private and that the keys can list it, saves t
 Time Machine on macOS 27 accepts a real disk or a network share. It refused every disk image tried as a destination ("Operation not supported (error 45)"), and a share whose folder is the mounted bucket fails Time Machine's own write test, because on an rclone mount a file that is renamed or deleted while open can no longer be written or flushed ("Stale NFS file handle"). The app therefore stacks three things:
 
 1. An encrypted disk image stored in the bucket (`TimeMachine.sparsebundle`), attached as a local volume that is not shown in Finder. Its pieces are only ever rewritten in place, which the mount handles.
-2. A Samba server run by the app as the logged-in user, sharing a folder on that volume. It listens on 127.0.0.1 only, on a port chosen at setup (4455 or the next free one), with a generated password kept in the keychain.
-3. Time Machine, pointed at `smb://<user>@127.0.0.1:<port>/hd<port>`. It creates and manages its own backup disk image on the share, in whatever format this macOS uses.
+2. A Samba server run by the app as the logged-in user, sharing a folder on that volume. It listens on 127.0.0.1 only, on a port chosen at setup (4455 or the next free one), with a generated password kept in the keychain. The server checks that it is the program listening on that port and refuses to start if another program already answers there.
+3. Time Machine, pointed at `smb://hd<port>@127.0.0.1:<port>/hd<port>`. It creates and manages its own backup disk image on the share, in whatever format this macOS uses.
 
 Adding the destination takes one administrator password. Besides `tmutil setdestination -a`, the app replaces the login Time Machine saves in the system keychain, because that entry leaves out the port and the backup then fails with an authentication error. (macOS also refuses to connect to its own address on the standard port, which is why a port is always used.)
 
@@ -74,7 +74,8 @@ Adding the destination takes one administrator password. Besides `tmutil setdest
 
 ### What does not work yet
 
-- Started from the app's own code, the backup does not begin: Time Machine signs in to the share when the destination is added, and is then refused with a wrong-password error when the backup starts. The cause is not found yet. `HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket` reproduces it (it asks for an administrator password twice and needs Full Disk Access for the terminal).
+- Started from the app's own code, the backup has not run yet. In three test runs Time Machine signed in to the share when the destination was added and was then refused with a wrong-password error when the backup started. The cause found in macOS's log: it keeps a sign-in in memory under "account at 127.0.0.1", without the port, and reuses it without reading the keychain; earlier hand tests had left one with a different password for the same account. Each share now signs in under its own account name (`hd<port>`, which the server maps to the logged-in user), so an old sign-in cannot match. That change is tested for file sharing but has not been run with Time Machine. `HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket` runs it (it asks for an administrator password twice and needs Full Disk Access for the terminal).
+- The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
 - No restore of a real Time Machine backup has been run, with Migration Assistant or otherwise.
 - Nothing here has run against Hugging Face's own S3 gateway.
 

@@ -13,6 +13,11 @@ public final class ShareServer {
     public let port: Int
     public let user: String
     public var share: String { Self.shareName(port: port) }
+    /// The name Time Machine signs in with. macOS remembers a sign-in under "name at address"
+    /// without the port, and keeps using it without looking in the keychain again; a second
+    /// share, or a new password, under the same name is then refused as a wrong password.
+    /// So each share has its own name, which the server maps to the logged-in user.
+    public var account: String { share }
     public var isRunning: Bool { process?.isRunning == true }
     /// How much the server writes to its log (1 is quiet; 3 shows each sign-in and file opened).
     public var logLevel = 1
@@ -67,6 +72,7 @@ public final class ShareServer {
           max log size = 2000
           log level = \(logLevel)
           security = user
+          username map = \(d)/usermap
           map to guest = never
           server role = standalone server
           server min protocol = SMB3
@@ -104,9 +110,14 @@ public final class ShareServer {
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         let conf = directory.appendingPathComponent("smb.conf")
         try configuration.write(to: conf, atomically: true, encoding: .utf8)
+        try "\(user) = \(account)\n".write(to: directory.appendingPathComponent("usermap"), atomically: true, encoding: .utf8)
         let added = Shell.run(pdbedit, ["-s", conf.path, "-a", "-t", "-u", user], input: "\(password)\n\(password)\n")
         guard added.succeeded else { throw DriveError.command("Could not set up the backup share's login.") }
 
+        // Another program on the port would receive Time Machine's sign-in instead of this server.
+        guard !Self.accepts(port: port) else {
+            throw DriveError.command("Port \(port) on this Mac is in use by another program, so the backup share cannot start.")
+        }
         let launch = Process()
         launch.executableURL = URL(fileURLWithPath: smbd)
         launch.arguments = ["-s", conf.path, "-F", "--no-process-group", "-l", directory.path]
@@ -118,7 +129,7 @@ public final class ShareServer {
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if !launch.isRunning { break }
-            if Self.accepts(port: port) { return }
+            if Self.listens(pid: launch.processIdentifier, port: port) { return }
             usleep(200_000)
         }
         stop()
@@ -144,6 +155,13 @@ public final class ShareServer {
         }
         let deadline = Date().addingTimeInterval(8)
         while Self.accepts(port: port) && Date() < deadline { usleep(200_000) }
+    }
+
+    /// True when the process `pid` itself is the one listening on `port`. A port that merely
+    /// answers could belong to some other program.
+    static func listens(pid: Int32, port: Int) -> Bool {
+        Shell.run("/usr/sbin/lsof", ["-a", "-nP", "-p", "\(pid)", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"])
+            .output.split(separator: "\n").contains { Int32($0) == pid }
     }
 
     /// True when something on this Mac accepts connections on `port`.

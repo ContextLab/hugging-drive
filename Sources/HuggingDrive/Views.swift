@@ -41,13 +41,19 @@ struct MainWindow: View {
                 .padding(.vertical, 4)
                 .tag(drive.id)
             }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 280)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 300)
         } detail: {
-            if let drive = model.drives.first(where: { $0.id == model.selection }) {
-                DriveDetail(drive: drive)
-            } else {
-                EmptyState(adding: $adding)
+            // The detail states the room it needs. Without it the window could be narrower than
+            // sidebar plus detail, and the sidebar slid under the window's left edge.
+            Group {
+                if let drive = model.drives.first(where: { $0.id == model.selection }) {
+                    DriveDetail(drive: drive)
+                } else {
+                    EmptyState(adding: $adding)
+                }
             }
+            .frame(minWidth: 560)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -57,7 +63,7 @@ struct MainWindow: View {
         }
         .navigationTitle("Hugging Drive")
         .sheet(isPresented: $adding) { AddDriveSheet() }
-        .frame(minWidth: 720, minHeight: 500)
+        .frame(minWidth: 800, minHeight: 500)
     }
 }
 
