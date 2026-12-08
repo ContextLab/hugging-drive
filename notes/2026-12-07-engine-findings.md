@@ -161,3 +161,21 @@ The encrypted disk image is still useful as a private encrypted volume inside a 
   The user's constraint stands: data must live in the bucket, only the bounded cache locally.
 - Open: xattrs/locking of smbd on the rclone NFS mount; why the backup did not start;
   storing the share password (keychain); smbd lifecycle; Samba as a new dependency.
+
+## Samba over the bucket mount: not working yet (2026-12-07, ~20:15)
+- Folder modes: Homebrew smbd on macOS made every new folder mode 000 until
+  `nt acl support = no`, `store dos attributes = no`, `map archive = no`, `map readonly = no`.
+  With those, `hdiutil create` of a sparsebundle works on a share over a PLAIN local folder.
+- Over the rclone NFS bucket mount the same create fails:
+  * fruit + streams_xattr: error 512; fruit's ad_convert trips over the `._name` AppleDouble files
+    that the macOS NFS client makes for xattrs.
+  * fruit + streams_depot, metadata netatalk/file: 513, ad_pwrite AFP_AfpInfo ACCESS_DENIED.
+  * fruit + streams_depot, metadata stream: 513, NT_STATUS_ACCESS_DENIED / INVALID_PARAMETER on
+    creates inside the bundle; cause not isolated.
+- smbd run with --debug-stdout logs to stdout, not to `log file`.
+- `xattr -w` on a plain file through the depot share works (stored under .streams).
+- Ideas not tried: an rclone mount that is not NFS for Samba's backing (macFUSE needs a kernel
+  extension); running smbd without fruit and letting Time Machine fail or pass on capability
+  checks; `fruit:time machine` with `vfs objects = fruit streams_depot` minus catia; finding the
+  exact failing create with log level 10.
+- Third backup-start diagnostic was cancelled after its password prompt sat unanswered 30 min.
