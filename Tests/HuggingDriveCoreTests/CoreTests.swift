@@ -437,6 +437,7 @@ final class CoreTests: XCTestCase {
         TimeMachine.stopBackup()
         sleep(15)
         try TimeMachine.removeShareDestination(user: server.account, port: port, share: server.share)
+        XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))   // really gone
         removed = true
         XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))
     }

@@ -173,15 +173,30 @@ public enum TimeMachine {
         let script = folder.appendingPathComponent("remove.sh")
         let text = """
         #!/bin/sh
-        ID=$(\(tmutil) destinationinfo | /usr/bin/awk '/^URL/ {hit = index($0, "@127.0.0.1:\(port)/\(share)") > 0} /^ID/ {if (hit) print $3; hit = 0}')
-        [ -n "$ID" ] && \(tmutil) removedestination "$ID" 2>&1
+        find() { \(tmutil) destinationinfo | /usr/bin/awk '/^URL/ {hit = index($0, "@127.0.0.1:\(port)/\(share)") > 0} /^ID/ {if (hit) print $3; hit = 0}'; }
+        # A destination with a backup still running or stopping is not removed, so stop first.
+        if [ -n "$(find)" ]; then
+          \(tmutil) stopbackup >/dev/null 2>&1
+          n=0; while \(tmutil) status | /usr/bin/grep -q "Running = 1" && [ $n -lt 60 ]; do sleep 1; n=$((n+1)); done
+        fi
+        n=0
+        while [ $n -lt 6 ]; do
+          ID=$(find); [ -z "$ID" ] && break
+          for one in $ID; do \(tmutil) removedestination "$one" 2>&1; done
+          sleep 2; n=$((n+1))
+        done
+        [ -n "$(find)" ] && echo "HD-REMOVE-FAILED"
         for path in /\(share) \(share); do
           /usr/bin/security delete-internet-password -s 127.0.0.1 -a \(quoted(user)) -p "$path" /Library/Keychains/System.keychain >/dev/null 2>&1
         done
         exit 0
         """
         try text.write(to: script, atomically: true, encoding: .utf8)
-        try runAsAdministrator("/bin/sh", [script.path])
+        let output = try runAsAdministrator("/bin/sh", [script.path])
+        if output.contains("Full Disk Access") { throw DriveError.command(needsFullDiskAccess) }
+        if output.contains("HD-REMOVE-FAILED") {
+            throw DriveError.command("Time Machine would not let go of the backup share. Try again in a minute.")
+        }
     }
 
     /// Start a backup to the share on `port` only, whatever other destinations exist.
