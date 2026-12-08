@@ -159,10 +159,46 @@ public final class DriveEngine {
 
     /// Check that the keys can list the bucket, before anything is saved or mounted.
     public static func canOpen(_ drive: Drive, with credentials: Credentials) throws -> Bool {
+        try openProblem(drive, with: credentials) == nil
+    }
+
+    /// Try to list the bucket. Returns nil when it opens, or what the storage service said.
+    public static func openProblem(_ drive: Drive, with credentials: Credentials) throws -> String? {
         guard let rclone = Shell.find("rclone") else { throw DriveError.rcloneNotInstalled }
-        return Shell.run(rclone, ["lsf", "HD:\(drive.bucket)", "--max-depth", "1",
-                                  "--retries", "1", "--low-level-retries", "2", "--contimeout", "10s"],
-                         environment: environment(for: drive, credentials: credentials)).succeeded
+        let result = Shell.run(rclone, ["lsf", "HD:\(drive.bucket)", "--max-depth", "1",
+                                        "--retries", "1", "--low-level-retries", "2", "--contimeout", "10s"],
+                               environment: environment(for: drive, credentials: credentials))
+        return result.succeeded ? nil : explain(result.error + result.output, bucket: drive.bucketID)
+    }
+
+    /// Turn the storage service's answer into a sentence that says which part to fix.
+    /// The codes are the S3 ones Hugging Face's gateway returns.
+    static func explain(_ text: String, bucket: String) -> String {
+        let sentence = sentence(for: text, bucket: bucket)
+        // The service's own words go along, so a report of the message is enough to diagnose it.
+        guard let range = text.range(of: "api error ") else { return sentence }
+        let said = text[range.upperBound...].prefix { $0 != "\n" }.prefix(80)
+        return "\(sentence) (Hugging Face said: \(said))"
+    }
+
+    private static func sentence(for text: String, bucket: String) -> String {
+        if text.contains("InvalidAccessKeyId") {
+            return "Hugging Face did not accept these keys for \(bucket): it does not recognize this access key ID. Generate S3 credentials again and use the new pair."
+        }
+        if text.contains("SignatureDoesNotMatch") {
+            return "Hugging Face did not accept these keys for \(bucket): the secret access key does not match the access key ID. Copy both again from the same pair."
+        }
+        if text.contains("AccessDenied") || text.contains("StatusCode: 403") {
+            return "Hugging Face did not accept these keys for \(bucket): access was denied. Give the token they came from read and write access to that bucket."
+        }
+        if text.contains("NoSuchBucket") || text.contains("StatusCode: 404") || text.contains("directory not found") {
+            return "Hugging Face has no bucket \(bucket) that these keys can see. Check the name, and that the token may use that bucket."
+        }
+        if text.contains("no such host") || text.contains("dial tcp") || text.contains("timeout") || text.contains("i/o timeout") {
+            return "Hugging Face could not be reached. Check the internet connection and try again."
+        }
+        let last = text.split(separator: "\n").last.map(String.init) ?? "no details"
+        return "The bucket \(bucket) could not be opened: \(last)"
     }
 
     // MARK: - Supervision (always on `queue`)

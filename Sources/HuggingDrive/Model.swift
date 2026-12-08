@@ -83,10 +83,8 @@ final class AppModel: ObservableObject {
             if onHuggingFace, Privacy.isPubliclyReadable(namespace: drive.namespace, bucket: drive.bucket) {
                 return DriveError.bucketIsPublic(drive.bucketID).localizedDescription
             }
-            if (try? DriveEngine.canOpen(drive, with: credentials)) != true {
-                return "Hugging Face did not accept these keys for \(drive.bucketID). Check the bucket name and both keys."
-            }
-            return nil
+            do { return try DriveEngine.openProblem(drive, with: credentials) }
+            catch { return error.localizedDescription }
         }.value
         if let problem { return problem }
         do {

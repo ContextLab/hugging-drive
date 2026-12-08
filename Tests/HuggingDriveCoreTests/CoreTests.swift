@@ -449,4 +449,14 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(result.succeeded)
         XCTAssertTrue(Shell.run("/bin/echo", ["ok"], timeout: 5).succeeded)
     }
+
+    /// Fake keys sent to Hugging Face's real gateway: the app must say the key ID is the problem.
+    func testHuggingFaceRefusalNamesTheKeyID() throws {
+        let drive = Drive(name: "Probe", namespace: "huggingface", bucket: "no-such-bucket-for-probing",
+                          cacheLimitGB: 1, mountAtLogin: false, endpoint: nil)
+        let fake = Credentials(accessKey: "HFAKnotARealKeyForProbing000", secretKey: "notarealsecretnotarealsecret")
+        let problem = try XCTUnwrap(try DriveEngine.openProblem(drive, with: fake))
+        XCTAssertTrue(problem.contains("does not recognize this access key ID"), problem)
+        XCTAssertFalse(try DriveEngine.canOpen(drive, with: fake))
+    }
 }
