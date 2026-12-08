@@ -80,11 +80,12 @@ final class AppModel: ObservableObject {
         let credentials = Credentials(accessKey: accessKey.trimmingCharacters(in: .whitespacesAndNewlines),
                                       secretKey: secretKey.trimmingCharacters(in: .whitespacesAndNewlines))
         if onHuggingFace, let mixUp = credentials.mixUpOnHuggingFace { return mixUp }
+        let log = store.paths.logs.appendingPathComponent("add-drive.log")
         let problem: String? = await Task.detached {
             if onHuggingFace, Privacy.isPubliclyReadable(namespace: drive.namespace, bucket: drive.bucket) {
                 return DriveError.bucketIsPublic(drive.bucketID).localizedDescription
             }
-            do { return try DriveEngine.openProblem(drive, with: credentials) }
+            do { return try DriveEngine.openProblem(drive, with: credentials, log: log) }
             catch { return error.localizedDescription }
         }.value
         if let problem { return problem }

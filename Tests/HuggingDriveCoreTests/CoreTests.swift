@@ -457,6 +457,14 @@ final class CoreTests: XCTestCase {
         let fake = Credentials(accessKey: "HFAKnotARealKeyForProbing000", secretKey: "notarealsecretnotarealsecret")
         let problem = try XCTUnwrap(try DriveEngine.openProblem(drive, with: fake))
         XCTAssertTrue(problem.contains("does not recognize this access key ID"), problem)
+        // With a log file, Hugging Face's full answer is kept and the keys are not in it.
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("hd-add-\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: log) }
+        _ = try DriveEngine.openProblem(drive, with: fake, log: log)
+        let kept = try String(contentsOf: log, encoding: .utf8)
+        XCTAssertTrue(kept.contains("InvalidAccessKeyId"), kept)
+        XCTAssertFalse(kept.contains(fake.secretKey))
+        XCTAssertFalse(kept.contains(fake.accessKey))
         XCTAssertFalse(try DriveEngine.canOpen(drive, with: fake))
     }
 

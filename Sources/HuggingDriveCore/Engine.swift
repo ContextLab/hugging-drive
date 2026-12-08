@@ -163,12 +163,27 @@ public final class DriveEngine {
     }
 
     /// Try to list the bucket. Returns nil when it opens, or what the storage service said.
-    public static func openProblem(_ drive: Drive, with credentials: Credentials) throws -> String? {
+    public static func openProblem(_ drive: Drive, with credentials: Credentials,
+                                   log: URL? = nil) throws -> String? {
         guard let rclone = Shell.find("rclone") else { throw DriveError.rcloneNotInstalled }
-        let result = Shell.run(rclone, ["lsf", "HD:\(drive.bucket)", "--max-depth", "1",
-                                        "--retries", "1", "--low-level-retries", "2", "--contimeout", "10s"],
-                               environment: environment(for: drive, credentials: credentials))
-        return result.succeeded ? nil : explain(result.error + result.output, bucket: drive.bucketID)
+        let arguments = ["lsf", "HD:\(drive.bucket)", "--max-depth", "1",
+                         "--retries", "1", "--low-level-retries", "2", "--contimeout", "10s"]
+        let environment = environment(for: drive, credentials: credentials)
+        let result = Shell.run(rclone, arguments, environment: environment)
+        if result.succeeded { return nil }
+        if let log {
+            // Ask once more and keep the service's full answer, so a refusal can be diagnosed.
+            // rclone leaves the sign-in header out of this unless told otherwise; the secret key
+            // is never sent at all, and both keys are removed from the text to be sure.
+            let detail = Shell.run(rclone, arguments + ["-vv", "--dump", "responses"], environment: environment)
+            var text = "\(Date()) could not open \(drive.bucketID) at \(drive.resolvedEndpoint)\n\(detail.error)\n"
+            for secret in [credentials.secretKey, credentials.accessKey] where !secret.isEmpty {
+                text = text.replacingOccurrences(of: secret, with: "<removed>")
+            }
+            try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? text.write(to: log, atomically: true, encoding: .utf8)
+        }
+        return explain(result.error + result.output, bucket: drive.bucketID)
     }
 
     /// Turn the storage service's answer into a sentence that says which part to fix.
