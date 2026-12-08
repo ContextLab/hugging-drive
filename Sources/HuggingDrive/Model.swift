@@ -239,19 +239,21 @@ final class AppModel: ObservableObject {
         case needsFullDiskAccess(String)
     }
 
-    /// macOS lets `tmutil setdestination` run only for apps with Full Disk Access.
-    /// Reading the privacy database is the usual way to tell whether this app has it.
+    /// macOS lets `tmutil setdestination` run only for apps with Full Disk Access. There is
+    /// no call that reports it, so this tries two places only such an app can read.
     var hasFullDiskAccess: Bool {
-        let database = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
-        return (try? FileHandle(forReadingFrom: database)) != nil
+        if (try? FileHandle(forReadingFrom: URL(fileURLWithPath: "/Library/Application Support/com.apple.TCC/TCC.db"))) != nil {
+            return true
+        }
+        let safari = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Safari").path
+        return (try? FileManager.default.contentsOfDirectory(atPath: safari)) != nil
     }
 
     func openFullDiskAccessSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
     }
 
-    static let fullDiskAccessMessage = "Turn on Hugging Drive under Full Disk Access, reopen the app when macOS offers to, then click Add to Time Machine."
+    static let fullDiskAccessMessage = TimeMachine.needsFullDiskAccess
 
     /// The whole Time Machine setup: prepare the disk, then add it as a destination.
     /// Time Machine's own settings do not list a disk like this one; only `tmutil` can

@@ -22,4 +22,6 @@ trap 'kill "$server" 2>/dev/null || true' EXIT
 sleep 1
 
 echo "Demo data in $dir. Quit the app to stop."
-"$app/Contents/MacOS/HuggingDrive" --demo "$dir" "${@:2}"
+# Opened through LaunchServices (not run from this shell), so macOS treats the app as
+# itself for privacy permissions such as Full Disk Access.
+open -W -n -a "$app" --args --demo "$dir" "${@:2}"

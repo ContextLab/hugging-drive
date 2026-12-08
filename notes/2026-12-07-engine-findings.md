@@ -109,3 +109,25 @@ Copying the whole backup locally is not acceptable (would halve usable disk).
   The engine replaces such leftovers at the next start (tested).
 - Files written from a sandboxed shell get `._name` AppleDouble twins on the NFS mount.
 - VERSION is 0.2.0. 17 tests.
+
+## Time Machine destination: what the tests with the user showed (evening)
+1. `osascript ... with administrator privileges` + tmutil setdestination -> "requires Full Disk
+   Access", even when the calling process HAS Full Disk Access (tested from an FDA shell).
+2. Time Machine settings pane does not list a disk-image volume ("No Available Time Machine
+   Destinations").
+3. AuthorizationExecuteWithPrivileges from an FDA process gets past the FDA gate; tmutil then said
+   "/Volumes/Backups Backup: Operation not supported (error 45). The backup destination could not
+   be added." for an encrypted, NOT case-sensitive APFS sparsebundle whose file is on the rclone
+   NFS mount.
+4. Untested hypotheses for error 45: needs Case-sensitive APFS (now the default in DiskImage.create);
+   or images hosted on a network filesystem are refused; or encrypted images are refused.
+   Next test (needs root + FDA; the auto-mode classifier blocked a root script, so the user must
+   run it or approve it): local images in APFS / Case-sensitive APFS / HFS+J, then the same on the
+   mount, each with `sudo tmutil setdestination -a /Volumes/NAME` from a Terminal with FDA.
+5. ~/Library/Application Support/com.apple.TCC/TCC.db does not exist on this macOS 27 install; the
+   FDA probe now reads the system TCC.db or lists ~/Library/Safari.
+6. FDA grants are tied to the ad hoc CDHash: each rebuild needs the grant toggled again. A stable
+   signing identity would fix this and the keychain trade-off (user decision, not made).
+7. An app binary started from a shell inherits the shell's privacy permissions; start it with
+   `open` (demo.sh does now) to test as itself.
+- Defaults per user: menu bar item on, Dock icon off (LSUIElement), both configurable in Settings.

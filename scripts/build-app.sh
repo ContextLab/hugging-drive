@@ -51,6 +51,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Hugging Drive asks macOS to add your backup disk to Time Machine.</string>
 </dict>
 </plist>

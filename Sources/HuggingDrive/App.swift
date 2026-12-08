@@ -5,8 +5,9 @@ import HuggingDriveCore
 struct HuggingDriveApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model: AppModel
-    // The menu bar item is off unless the person turns it on in Settings.
-    @AppStorage("showMenuBarItem") private var showMenuBarItem = false
+    // By default the app lives in the menu bar and stays out of the Dock; both can be changed.
+    @AppStorage("menuBarItem") private var showMenuBarItem = true
+    @AppStorage("showInDock") private var showInDock = false
 
     init() {
         // `--render-icon FILE` draws the app icon to a PNG and exits (used by the build script).
@@ -64,10 +65,17 @@ struct HuggingDriveApp: App {
         Settings {
             Form {
                 Toggle("Show Hugging Drive in the menu bar", isOn: $showMenuBarItem)
-                Text("Drives stay mounted when the window is closed. Click the Dock icon to open it again.")
+                Toggle("Show Hugging Drive in the Dock", isOn: $showInDock)
+                Text("At least one stays on, so the app can always be reached. Drives stay mounted when the window is closed.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            .padding(24).frame(width: 420)
+            .padding(24).frame(width: 440)
+            .onChange(of: showMenuBarItem) { _, on in if !on { showInDock = true } }
+            .onChange(of: showInDock) { _, on in
+                if !on { showMenuBarItem = true }
+                NSApp.setActivationPolicy(on ? .regular : .accessory)
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
 
         MenuBarExtra(isInserted: $showMenuBarItem) {
@@ -88,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // macOS 26 and later put a gray plate behind an app icon file that is not its
         // rounded-square shape. An icon set by the running app is shown in the Dock as given.
         NSApp.applicationIconImage = DriveArtwork.image(pixels: 1024)
+        // Out of the Dock unless the person asked for it (Info.plist starts the app without one).
+        if UserDefaults.standard.bool(forKey: "showInDock") { NSApp.setActivationPolicy(.regular) }
+        if !CommandLine.arguments.contains("--background") { NSApp.activate(ignoringOtherApps: true) }
         // `kill`, logout and shutdown must unmount too, not only Quit.
         for number in [SIGTERM, SIGINT, SIGHUP] {
             signal(number, SIG_IGN)

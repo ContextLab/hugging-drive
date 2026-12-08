@@ -524,6 +524,10 @@ struct MenuBarContent: View {
                 openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
             }
             if model.backupVolumes.isEmpty == false { menuButton("Back Up Now") { model.backUpNow() } }
+            SettingsLink {
+                Text("Settings…").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 6)
             menuButton("Quit") { model.unmountAll(); NSApp.terminate(nil) }
         }
         .padding(.vertical, 6)

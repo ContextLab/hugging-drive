@@ -62,7 +62,7 @@ The app checks that the bucket is private and that the keys can list it, saves t
 4. Click **Create Backup Disk**. A second drive named `<drive> Backup` appears: this is the encrypted disk, stored inside the bucket.
 5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), reopen the app if macOS asks, then click **Add to Time Machine** and enter your macOS password.
 
-Step 5 exists because the Time Machine settings do not list a disk image as a destination ("No Available Time Machine Destinations"); it can only be added with `tmutil setdestination`, and macOS refuses that command from an app without Full Disk Access. The app runs `tmutil setdestination -a`, which keeps your existing destinations. Because the app is signed ad hoc, macOS may ask for Full Disk Access again after an update.
+Step 5 exists because the Time Machine settings do not list a disk image as a destination ("No Available Time Machine Destinations"); it can only be added with `tmutil setdestination`, and macOS refuses that command from an app without Full Disk Access. The app runs `tmutil setdestination -a` as administrator through Authorization Services, which keeps your existing destinations. (AppleScript's "with administrator privileges" was tried first: `tmutil` then fails even when the caller has Full Disk Access.) Because the app is signed ad hoc, macOS may ask for Full Disk Access again after an update.
 
 After that the backup disk is attached whenever the drive is mounted, and Time Machine backs up to it on its own schedule.
 
@@ -73,7 +73,7 @@ Select the drive and click **Restore From This Drive…**. On a Mac that did not
 ## Settings
 
 - **Mount when I log in** (per drive) installs a launch agent at `~/Library/LaunchAgents/com.contextlab.hugging-drive.plist` that opens the app in the background at login.
-- **Show Hugging Drive in the menu bar** (app Settings, ⌘,) adds a menu bar item listing each drive with a mount switch. It is off by default.
+- **Show Hugging Drive in the menu bar** (on by default) and **Show Hugging Drive in the Dock** (off by default) are in the app's Settings, reached from the menu bar item or with ⌘,. At least one of the two stays on.
 
 Closing the window leaves drives mounted. Quitting the app unmounts them.
 
@@ -108,6 +108,6 @@ The tests use no mocks: they start a local S3 server (`rclone serve s3`), make r
 ## Not yet tested
 
 - The engine has been tested against a local S3 server, not yet against Hugging Face's gateway.
-- Time Machine: the app creates, attaches and re-attaches the backup disk, and without Full Disk Access `tmutil` refuses it with the message the app now handles. Adding the disk with Full Disk Access granted, a full backup, and a restore with Migration Assistant have not been run.
+- Time Machine: the app creates, attaches and re-attaches the backup disk. Adding it as a destination has not succeeded yet. With Full Disk Access in effect, `tmutil setdestination` refused a plain APFS disk image with "Operation not supported (error 45)". The disk is now created as case-sensitive APFS, the format Time Machine uses for its own disks; whether Time Machine accepts that has not been tested. A full backup and a restore with Migration Assistant have not been run.
 - The key pick-up in **Get Keys From Hugging Face…** is tested against a stand-in page, not against Hugging Face's signed-in page.
 - Upload speed and storage cost for a full-size backup have not been measured.

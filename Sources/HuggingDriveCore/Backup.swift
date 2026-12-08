@@ -1,14 +1,16 @@
 import Foundation
+import Security
 
 /// The encrypted disk image that Time Machine backs up to. It is a "sparse bundle":
 /// a folder of 8 MB pieces, so a backup only uploads the pieces that changed.
 public enum DiskImage {
     private static let hdiutil = "/usr/bin/hdiutil"
 
-    /// Create a new encrypted APFS image at `url` that can grow to `sizeGB`.
+    /// Create a new encrypted image at `url` that can grow to `sizeGB`. Case-sensitive APFS
+    /// is the format Time Machine itself uses for backup disks.
     public static func create(at url: URL, sizeGB: Int, volumeName: String, password: String) throws {
         let result = Shell.run(hdiutil, [
-            "create", "-size", "\(sizeGB)g", "-type", "SPARSEBUNDLE", "-fs", "APFS",
+            "create", "-size", "\(sizeGB)g", "-type", "SPARSEBUNDLE", "-fs", "Case-sensitive APFS",
             "-volname", volumeName, "-encryption", "AES-256", "-stdinpass", url.path,
         ], input: password)
         guard result.succeeded else { throw DriveError.command("Could not create the backup disk: \(lastLine(result.error))") }
@@ -80,10 +82,18 @@ public enum TimeMachine {
     }
 
     /// Add `volume` as a destination. macOS asks for an administrator password.
+    /// The calling app needs Full Disk Access, or `tmutil` refuses.
     public static func addDestination(volume: URL) throws {
-        try runAsAdministrator(addDestinationCommand(volume: volume),
-                               prompt: "Hugging Drive wants to add this drive as a Time Machine backup disk.")
+        let output = try runAsAdministrator(tmutil, ["setdestination", "-a", volume.path])
+        if output.contains("Full Disk Access") { throw DriveError.command(needsFullDiskAccess) }
+        if output.contains("could not be added") || output.contains("requires") {
+            let text = output.split(separator: "\n").joined(separator: " ")
+            throw DriveError.command("Time Machine did not accept the disk: \(text)")
+        }
     }
+
+    public static let needsFullDiskAccess =
+        "Turn on Hugging Drive under Full Disk Access, reopen the app when macOS offers to, then click Add to Time Machine."
 
     /// Mount points of the destinations Time Machine currently has.
     public static func destinationMountPoints() -> [String] {
@@ -97,15 +107,41 @@ public enum TimeMachine {
     public static func startBackup() { Shell.run(tmutil, ["startbackup", "--auto"]) }
     public static func stopBackup() { Shell.run(tmutil, ["stopbackup"]) }
 
-    static func runAsAdministrator(_ command: String, prompt: String) throws {
-        let escaped = command.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = "do shell script \"\(escaped)\" with prompt \"\(prompt)\" with administrator privileges"
-        let result = Shell.run("/usr/bin/osascript", ["-e", script])
-        guard result.succeeded else {
-            if result.error.contains("-128") { return }       // the person pressed Cancel
-            throw DriveError.command("Time Machine did not accept the drive: \(result.error.trimmingCharacters(in: .whitespacesAndNewlines))")
+    /// Run one tool as root and return what it printed. Uses Authorization Services, which
+    /// starts the tool as a child of this app, so the app's privacy permissions (Full Disk
+    /// Access) still apply to it. AppleScript's "with administrator privileges" does not
+    /// keep them: `tmutil` then fails even when the app has Full Disk Access.
+    /// Returns an empty string when the person cancels the password prompt.
+    @discardableResult
+    static func runAsAdministrator(_ tool: String, _ arguments: [String]) throws -> String {
+        typealias Execute = @convention(c) (AuthorizationRef, UnsafePointer<CChar>, AuthorizationFlags,
+                                            UnsafePointer<UnsafeMutablePointer<CChar>?>,
+                                            UnsafeMutablePointer<UnsafeMutablePointer<FILE>?>?) -> OSStatus
+        guard let library = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW),
+              let symbol = dlsym(library, "AuthorizationExecuteWithPrivileges") else {
+            throw DriveError.command("This macOS cannot ask for an administrator password here.")
         }
+        let execute = unsafeBitCast(symbol, to: Execute.self)
+        var reference: AuthorizationRef?
+        guard AuthorizationCreate(nil, nil, [], &reference) == errAuthorizationSuccess, let reference else {
+            throw DriveError.command("macOS did not allow an administrator request.")
+        }
+        defer { AuthorizationFree(reference, [.destroyRights]) }
+        var cArguments: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
+        defer { cArguments.forEach { free($0) } }
+        var pipe: UnsafeMutablePointer<FILE>?
+        let status = execute(reference, tool, [], &cArguments, &pipe)
+        if status == errAuthorizationCanceled { return "" }
+        guard status == errAuthorizationSuccess else {
+            throw DriveError.command("The administrator request failed (\(status)).")
+        }
+        var output = ""
+        if let pipe {
+            var buffer = [CChar](repeating: 0, count: 4096)
+            while fgets(&buffer, 4096, pipe) != nil { output += String(cString: buffer) }
+            fclose(pipe)
+        }
+        return output
     }
 
     static func quoted(_ path: String) -> String {
