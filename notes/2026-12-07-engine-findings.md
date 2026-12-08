@@ -143,3 +143,21 @@ Remaining supported kinds: a physical local disk, or a network share (the user's
 sharing the mounted bucket folder; Time Machine then makes its own sparsebundle on the share.
 Unknowns: non-root smbd on a high port, xattrs on the rclone NFS mount, Tahoe-era SMB TM bugs.
 The encrypted disk image is still useful as a private encrypted volume inside a bucket.
+
+## Network-share route: first results (2026-12-07, late)
+- User-level Samba 4.25.2 (brew install samba; binary /opt/homebrew/sbin/samba-dot-org-smbd) runs
+  as the normal user with `-F --no-process-group` (plain -F fails: "Failed to create session"),
+  smb ports = 4455 on lo0, private/state/lock/pid/cache dirs in a scratch folder, tdbsam user made
+  with `pdbedit -a -t -u <user>`, share with vfs objects = catia fruit streams_xattr and
+  fruit:time machine = yes. macOS mounts it (mount_smbfs //user:pw@localhost:4455/tm), writes work.
+- `tmutil setdestination -a smb://user:pw@localhost:4455/tm` (root + FDA): ACCEPTED, listed as
+  "Kind: Network". This is the same idea as the user's QNAP share.
+- `tmutil startbackup --block --destination ID` returned at once with "Total copied: 0 bytes";
+  no backup ran and Samba logged no connection from Time Machine. Cause not found yet (a third
+  run with a proper log filter was waiting on the password prompt when this was written).
+- Design if this pans out: app supervises smbd next to rclone; share path = the bucket mount;
+  Time Machine makes and manages its own sparsebundle there (its format choice, so it follows
+  whatever macOS 28 expects); encryption via Time Machine's own "encrypt backups" option.
+  The user's constraint stands: data must live in the bucket, only the bounded cache locally.
+- Open: xattrs/locking of smbd on the rclone NFS mount; why the backup did not start;
+  storing the share password (keychain); smbd lifecycle; Samba as a new dependency.
