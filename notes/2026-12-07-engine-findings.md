@@ -309,3 +309,17 @@ README screenshots (all three) retaken from the demo.
 HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket passed (607 s):
 per-share account name fixed the wrong-password refusal. Destination removed by the test; no
 leftovers. Still open: a COMPLETED backup and a restore from it; real Hugging Face bucket; signing.
+
+## 2026-12-08: stable signing (user's decision) + leftover destination
+User chose stable signing and asked that NEW users get it automatically during setup, with a
+notice that they will be asked for their password (signing, and later Time Machine setup).
+Done: scripts/signing.sh (self-signed cert "Hugging Drive Local Signing" in its own keychain
+~/Library/Keychains/hugging-drive-signing.keychain-db; password generated, stored in login keychain
+service hugging-drive-signing; pipefail trap: `tr | head` killed the script, use openssl rand);
+build-app.sh signs with it (falls back to ad hoc); install.sh prints the one-time notice.
+Designated requirement is now identifier + certificate leaf hash, stable across builds.
+Not yet verified: that Full Disk Access survives a rebuild (needs user to grant once, then rebuild).
+Also: the e2e test left destination hd14555 (removal ran while backup was stopping; script exited 0).
+Removed with user's approval; removeShareDestination now stops backup, retries, verifies, throws.
+HF gateway check without keys: https://<ns>.s3.hf.co answers 403 AccessDenied "Signature is
+required"; /api/buckets/<ns>/<missing> answers 401.

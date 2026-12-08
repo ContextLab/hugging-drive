@@ -62,6 +62,23 @@ if pgrep -x HuggingDrive >/dev/null 2>&1; then
   done
 fi
 
+if ! "$source_dir/scripts/signing.sh" --check >/dev/null 2>&1; then
+  cat <<'NOTE'
+
+==> One-time setup: signing the app on this Mac
+    macOS remembers an app's permissions by who signed it. So that Hugging Drive keeps
+    its permissions when it is updated, this installer makes a signing certificate that
+    exists only on this Mac and signs the app with it. Nothing is sent anywhere.
+
+    You may be asked for your Mac password now, to trust that certificate.
+
+    Later, inside the app, setting up a Time Machine backup asks for an administrator
+    password once more (to add the backup disk to Time Machine), and needs Full Disk
+    Access for Hugging Drive in System Settings > Privacy & Security.
+
+NOTE
+fi
+
 say "Building"
 "$source_dir/scripts/build-app.sh" --install
 

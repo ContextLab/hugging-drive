@@ -38,7 +38,11 @@ curl -fsSL https://raw.githubusercontent.com/ContextLab/hugging-drive/main/insta
 
 The script installs rclone and Samba with Homebrew if they are missing, fetches the source into `~/.hugging-drive`, builds `Hugging Drive.app` and copies it to `/Applications`. Running it again updates the app; drives, keys and the cache are left as they are. If the app is running, the script quits it (which unmounts its drives) and reopens it afterwards.
 
-From a checkout, `./install.sh` does the same using that checkout, and `scripts/build-app.sh` alone leaves the app in `dist/`. The app is signed ad hoc (it is not notarized).
+From a checkout, `./install.sh` does the same using that checkout, and `scripts/build-app.sh` alone leaves the app in `dist/`. 
+
+**Signing.** The first install on a Mac makes a signing certificate that exists only on that Mac (`scripts/signing.sh`) and signs the app with it; you may be asked for your Mac password once, to trust the certificate. macOS remembers an app's permissions by who signed it, so with this the app keeps Full Disk Access and its other permissions when it is updated. The certificate's key is in its own keychain (`hugging-drive-signing`), whose generated password is in your login keychain. The app is not notarized. If the certificate cannot be made, the app is signed ad hoc and macOS asks for its permissions again after each update.
+
+**Passwords you will be asked for.** Your Mac password once during the first install (above), and an administrator password when you set up or remove a Time Machine backup in the app.
 
 ## Add a drive
 
@@ -76,7 +80,7 @@ Adding the destination takes one administrator password. Besides `tmutil setdest
 
 - Started from the app's own code, Time Machine backs up into the bucket: `HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket` passed on 2026-12-08 on macOS 27.2 (it asks for an administrator password twice, needs Full Disk Access for the terminal, and waits until more than 200 MB has been copied). Earlier runs were refused with a wrong-password error because macOS keeps a sign-in in memory under "account at 127.0.0.1", without the port, and reuses it without reading the keychain; each share now signs in under its own account name (`hd<port>`, which the server maps to the logged-in user). The test uses a local test server, not Hugging Face, and stops the backup before it completes.
 - The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
-- The app is signed ad hoc, so macOS sees every new build as a different app and asks again whether it may "access files on a network volume" (and forgets Full Disk Access). Until that question is answered, the app's first access to a mounted drive waits, and unmounting or quitting can take up to 75 seconds.
+- macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can take up to 75 seconds.
 - No restore of a real Time Machine backup has been run, with Migration Assistant or otherwise.
 - Nothing here has run against Hugging Face's own S3 gateway.
 

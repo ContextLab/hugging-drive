@@ -4,7 +4,8 @@
 #   scripts/build-app.sh [--install]
 #
 # --install also copies the app to /Applications (replacing an earlier copy).
-# Needs Xcode's command-line tools (swift, iconutil, codesign).
+# Needs Xcode's command-line tools (swift, iconutil, codesign). The first build on a Mac
+# makes that Mac's signing identity (scripts/signing.sh), which may ask for your password.
 
 set -euo pipefail
 
@@ -56,7 +57,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app" >/dev/null 2>&1
+# Signed with this Mac's own identity (scripts/signing.sh), the app keeps its macOS
+# permissions across updates. Without one it is signed ad hoc and loses them on each build.
+if identity="$("$root/scripts/signing.sh")"; then
+  codesign --force --sign "$identity" --keychain "$HOME/Library/Keychains/hugging-drive-signing.keychain-db" \
+    --identifier com.contextlab.hugging-drive "$app" >/dev/null
+  echo "    signed as $identity"
+else
+  codesign --force --sign - "$app" >/dev/null 2>&1
+  echo "    signed ad hoc (no signing identity): macOS will ask for its permissions again after each update"
+fi
 echo "    built $app"
 
 if [ "${1:-}" = "--install" ]; then
