@@ -31,20 +31,29 @@ struct KeyFetcherSheet: View {
 struct TokenPage: NSViewRepresentable {
     var onKeys: (String, String) -> Void
 
-    /// Finds an S3 key pair shown on the page: an id starting HFAK and, beside it, one
-    /// other long secret-like value. Returns nothing until both are present.
+    /// Finds an S3 key pair shown on the page: an id starting HFAK and the secret shown with
+    /// it. Returns nothing until both are present. A page holds other long values too (hidden
+    /// form fields, tokens), so only values the person can see count, and of those the one
+    /// that sits closest to the id on the page is taken as its secret.
     static let finder = """
     (() => {
-      const values = [...document.querySelectorAll('input, textarea, code, pre')]
-        .map(e => (e.value || e.textContent || '').trim());
-      // The id may be plain text or inside an input box.
-      const everything = document.body.innerText + ' ' + values.join(' ');
-      const ids = everything.match(/HFAK[A-Za-z0-9]{8,}/g) || [];
-      if (!ids.length) return null;
-      const id = values.find(v => /^HFAK[A-Za-z0-9]{8,}$/.test(v)) || ids[ids.length - 1];
-      const secret = values.find(v => v !== id && !v.startsWith('HFAK') && !v.startsWith('hf_')
-        && /^[A-Za-z0-9+\\/=_-]{24,}$/.test(v));
-      return secret ? JSON.stringify({ id, secret }) : null;
+      const text = e => (e.value || (e.children.length ? '' : e.textContent) || '').trim();
+      const visible = e => e.type !== 'hidden' && e.getClientRects().length > 0
+        && getComputedStyle(e).visibility !== 'hidden';
+      const shown = [...document.querySelectorAll('input, textarea, code, pre, span, div, p, td')].filter(visible);
+      const idElement = shown.find(e => /^HFAK[A-Za-z0-9]{8,}$/.test(text(e)));
+      if (!idElement) return null;
+      const id = text(idElement);
+      const looksSecret = v => v !== id && !v.startsWith('HFAK') && !v.startsWith('hf_')
+        && /^[A-Za-z0-9+\\/=_-]{24,}$/.test(v);
+      // Walk up from the id; the first enclosing block that also shows a secret-like value wins.
+      for (let box = idElement.parentElement; box; box = box.parentElement) {
+        const found = shown.filter(e => box.contains(e) && looksSecret(text(e)));
+        const values = [...new Set(found.map(text))];
+        if (values.length === 1) return JSON.stringify({ id, secret: values[0] });
+        if (values.length > 1) return null;   // cannot tell which is the secret: leave it to the person
+      }
+      return null;
     })()
     """
 

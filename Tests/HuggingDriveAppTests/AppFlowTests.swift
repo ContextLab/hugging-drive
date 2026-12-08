@@ -91,6 +91,21 @@ final class AppFlowTests: XCTestCase {
             """)
         XCTAssertEqual(pair?.0, "HFAKEXAMPLE0002")
         XCTAssertEqual(pair?.1, "s3cretS3cretS3cretS3cretS3cret+/=")
+        // Other long values on the page (a hidden form field, a value elsewhere) are not the secret.
+        let decoys = try await find(in: """
+            <body><form><input type="hidden" name="csrf" value="DECOYdecoyDECOYdecoyDECOYdecoy01"></form>
+            <div><input value="OTHERotherOTHERotherOTHERother02"></div>
+            <div role="dialog"><div><span>HFAKEXAMPLE0003</span></div>
+            <div><input readonly value="realSecretRealSecretRealSecret03"></div></div></body>
+            """)
+        XCTAssertEqual(decoys?.0, "HFAKEXAMPLE0003")
+        XCTAssertEqual(decoys?.1, "realSecretRealSecretRealSecret03")
+        // Two candidates beside the id: the app does not guess.
+        let unclear = try await find(in: """
+            <body><div role="dialog"><input value="HFAKEXAMPLE0004">
+            <input value="firstFirstFirstFirstFirstFirst04"><input value="secondSecondSecondSecondSecond04"></div></body>
+            """)
+        XCTAssertNil(unclear)
     }
 
     func testAddDriveRejectsBadInputWithAMessageAndSavesNothing() async {
