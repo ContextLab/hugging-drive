@@ -346,3 +346,10 @@ required"; /api/buckets/<ns>/<missing> answers 401.
 - The cache went to 21 GB against a 20 GB limit: `--vfs-cache-max-size` cannot evict files not yet uploaded.
 - A wait written as `mount | grep "localhost:/ on"` was fooled by the test suite's own mount; match the drive's full mount path.
 - Still owed: delete the corrupt image and start the backup again (ask first); re-run the interruption test with the orderly quit.
+
+## 2026-12-08 (later): orderly quit verified; re-download thrash against Hugging Face
+
+- Damaged image deleted with the user's approval; fresh backup started 09:53. Image creation took 14 minutes because of the thrash below.
+- Thrash: for any file already in the bucket rclone logged "Failed to read last modified", then "removed cache file as stale (remote is different)" and downloaded it again (2,112 stale removals, 189 "failed to download ... invalid argument" in about ten minutes). Added `--vfs-fast-fingerprint --use-server-modtime`. In the first 2.5 minutes after the restart: 26 stale removals, 42 last-modified failures, 0 download errors. Not zero; watch whether they continue.
+- Orderly quit test at 10:07:43 with the backup copying (0.76 GB): installer quit the app; Time Machine was stopped and the share released (Running = 0, share not mounted at 10:08:27). `fsck_apfs -n` on Time Machine's image afterwards: volume and container "appears to be OK". Backup restarted at 10:09:43 on the same image, passed HealthCheckFsck and reached Copying in 30 s.
+- Still owed: a completed backup; a restore; hard-interruption durability; cache ceiling; clearing cache entries for files deleted from the drive.
