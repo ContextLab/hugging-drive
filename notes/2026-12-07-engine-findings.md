@@ -179,3 +179,17 @@ The encrypted disk image is still useful as a private encrypted volume inside a 
   checks; `fruit:time machine` with `vfs objects = fruit streams_depot` minus catia; finding the
   exact failing create with log level 10.
 - Third backup-start diagnostic was cancelled after its password prompt sat unanswered 30 min.
+
+## Samba over the bucket mount: WORKS with xattr_tdb (2026-12-07, ~20:20)
+Share section that works over the rclone NFS mount:
+  vfs objects = catia fruit streams_xattr xattr_tdb
+  xattr_tdb:file = <local file>      (Mac metadata kept in a local tdb, not as xattrs on NFS)
+  fruit:metadata = stream ; fruit:resource = stream ; ea support = yes ; fruit:time machine = yes
+plus the global permission settings above. Through the SMB mount of that share: hdiutil created
+a 20 GB case-sensitive APFS sparsebundle, attached it, 150 MB written, detached, bands arrived
+in the bucket (rclone serve s3 store), re-attached read-only, sha256 matched.
+`._name` files still appear in the bucket folder (the NFS client's AppleDouble); harmless so far.
+streams_depot (even with streams_depot:directory outside the bucket) fails: stream dirs get
+marked "lost-…", ACCESS_DENIED. rclone NFS inode numbers are sequential handles, so anything
+keyed by inode (xattr_tdb entries) will not survive a remount; consequences not yet tested.
+STILL OPEN: Time Machine starting a backup to the share (needs root + the user at the keyboard).
