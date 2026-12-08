@@ -1,6 +1,6 @@
 # Hugging Drive
 
-A macOS app that mounts a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) as a drive in Finder, and can set that drive up as a Time Machine backup destination.
+A macOS app that mounts a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) as a drive in Finder. Backing up to it with Time Machine is not working yet (see [Time Machine](#time-machine-not-working-yet)).
 
 | Main window | Adding a drive | Time Machine setup |
 |-|-|-|
@@ -16,8 +16,7 @@ The screenshots show the demo mode (`scripts/demo.sh`), which uses sample drives
 - Gives each mounted drive the gray drive icon in Finder and on the desktop.
 - Mounts drives when you log in (optional, per drive).
 - Reconnects by itself after the network drops or the Mac wakes. Problems are shown as a status line on the drive; the app does not raise alert dialogs.
-- Creates an encrypted disk (AES-256 sparse bundle, APFS) inside the bucket and adds it to Time Machine. A backup uploads only the 8 MB pieces of the disk that changed.
-- Opens an existing backup disk read-only for restoring, on the same Mac or another one, using the recovery key.
+- Creates an encrypted disk (AES-256 sparse bundle, case-sensitive APFS) inside the bucket, and opens it again, read-only if wanted, on the same Mac or another one using the recovery key. Only the 8 MB pieces of the disk that changed are uploaded. Time Machine does not accept this disk as a destination (see below).
 - Pauses a running backup when local disk space runs low while uploads are behind.
 
 Files written to a drive are saved to a local cache first and uploaded in the background. The cache has a size limit you choose per drive, so the Mac does not need room for a full copy of the bucket. Files that have not finished uploading stay in the cache across unmounts, crashes and restarts, and are uploaded at the next mount.
@@ -54,21 +53,13 @@ You can also paste an access key ID and secret access key you already have. Hugg
 
 The app checks that the bucket is private and that the keys can list it, saves the keys in the keychain, and mounts the drive.
 
-## Back up with Time Machine
+## Time Machine (not working yet)
 
-1. Select a mounted drive and click **Set Up…** in the Time Machine card.
-2. Choose the largest size the backup disk may grow to.
-3. Save the recovery key somewhere other than this Mac. It is the disk's password. It is also kept in this Mac's keychain, which is no help if the Mac is lost.
-4. Click **Create Backup Disk**. A second drive named `<drive> Backup` appears: this is the encrypted disk, stored inside the bucket.
-5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), reopen the app if macOS asks, then click **Add to Time Machine** and enter your macOS password.
+The **Set Up…** button in the Time Machine card creates the encrypted disk described above and then tries to add it to Time Machine. On macOS 27.2.1 that last step fails: `tmutil setdestination -a`, run as administrator with Full Disk Access, refused every disk image tried (APFS, case-sensitive APFS, Mac OS Extended journaled, and its case-sensitive variant, on the local disk and inside a mounted bucket) with "Operation not supported (error 45). The backup destination could not be added." The Time Machine settings do not list disk images either.
 
-Step 5 exists because the Time Machine settings do not list a disk image as a destination ("No Available Time Machine Destinations"); it can only be added with `tmutil setdestination`, and macOS refuses that command from an app without Full Disk Access. The app runs `tmutil setdestination -a` as administrator through Authorization Services, which keeps your existing destinations. (AppleScript's "with administrator privileges" was tried first: `tmutil` then fails even when the caller has Full Disk Access.) Because the app is signed ad hoc, macOS may ask for Full Disk Access again after an update.
+What Time Machine did accept in the same tests is a network share: a Samba server run on this Mac by the normal user, with `fruit:time machine = yes`, added with `tmutil setdestination -a smb://…@localhost:<port>/<share>` and listed as a "Network" destination. Two things are unsolved on that route: a backup started against the share ended at once with nothing copied, and macOS could not create a disk image on a share whose folder is the mounted bucket (it could on a share over a plain folder). The details are in `notes/2026-12-07-engine-findings.md`.
 
-After that the backup disk is attached whenever the drive is mounted, and Time Machine backs up to it on its own schedule.
-
-## Restore
-
-Select the drive and click **Restore From This Drive…**. On a Mac that did not make the backup, add the drive first, then enter the recovery key. The backup disk opens read-only; from there you can open Migration Assistant or browse the dated backups in Finder.
+**Restore From This Drive…** opens an encrypted disk made by the app, read-only, with the recovery key. Until backups can be made, there is no Time Machine backup on it to restore.
 
 ## Settings
 
@@ -108,6 +99,6 @@ The tests use no mocks: they start a local S3 server (`rclone serve s3`), make r
 ## Not yet tested
 
 - The engine has been tested against a local S3 server, not yet against Hugging Face's gateway.
-- Time Machine: the app creates, attaches and re-attaches the backup disk. Adding it as a destination has not succeeded yet. With Full Disk Access in effect, `tmutil setdestination` refused a plain APFS disk image with "Operation not supported (error 45)". The disk is now created as case-sensitive APFS, the format Time Machine uses for its own disks; whether Time Machine accepts that has not been tested. A full backup and a restore with Migration Assistant have not been run.
+- Time Machine: no backup has been made to a bucket and none restored. See [Time Machine](#time-machine-not-working-yet).
 - The key pick-up in **Get Keys From Hugging Face…** is tested against a stand-in page, not against Hugging Face's signed-in page.
 - Upload speed and storage cost for a full-size backup have not been measured.
