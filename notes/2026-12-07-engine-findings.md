@@ -131,3 +131,15 @@ Copying the whole backup locally is not acceptable (would halve usable disk).
 7. An app binary started from a shell inherits the shell's privacy permissions; start it with
    `open` (demo.sh does now) to test as itself.
 - Defaults per user: menu bar item on, Dock icon off (LSUIElement), both configurable in Settings.
+
+## DECISIVE (2026-12-07 late): macOS 27.2.1 Time Machine rejects every disk image
+Root + Full Disk Access (Authorization Services from an FDA shell), `tmutil setdestination -a`:
+APFS, Case-sensitive APFS, HFS+J, Case-sensitive HFS+ sparsebundles on the LOCAL disk, and a
+case-sensitive APFS one on the bucket mount: all "Operation not supported (error 45). The backup
+destination could not be added." So the sparsebundle design cannot be a Time Machine destination
+on this macOS, regardless of format, location or the app's permissions.
+Remaining supported kinds: a physical local disk, or a network share (the user's TMBackup is
+"Kind: Network"). Next idea: a local SMB server (Samba, vfs_fruit, `fruit:time machine = yes`)
+sharing the mounted bucket folder; Time Machine then makes its own sparsebundle on the share.
+Unknowns: non-root smbd on a high port, xattrs on the rclone NFS mount, Tahoe-era SMB TM bugs.
+The encrypted disk image is still useful as a private encrypted volume inside a bucket.

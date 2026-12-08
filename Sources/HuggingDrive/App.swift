@@ -74,6 +74,7 @@ struct HuggingDriveApp: App {
             .onChange(of: showInDock) { _, on in
                 if !on { showMenuBarItem = true }
                 NSApp.setActivationPolicy(on ? .regular : .accessory)
+                if on { NSApp.applicationIconImage = DriveArtwork.image(pixels: 1024) }
                 NSApp.activate(ignoringOtherApps: true)
             }
         }
@@ -97,7 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // rounded-square shape. An icon set by the running app is shown in the Dock as given.
         NSApp.applicationIconImage = DriveArtwork.image(pixels: 1024)
         // Out of the Dock unless the person asked for it (Info.plist starts the app without one).
-        if UserDefaults.standard.bool(forKey: "showInDock") { NSApp.setActivationPolicy(.regular) }
+        if UserDefaults.standard.bool(forKey: "showInDock") {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.applicationIconImage = DriveArtwork.image(pixels: 1024)   // again: the Dock tile is new
+        }
         if !CommandLine.arguments.contains("--background") { NSApp.activate(ignoringOtherApps: true) }
         // `kill`, logout and shutdown must unmount too, not only Quit.
         for number in [SIGTERM, SIGINT, SIGHUP] {
