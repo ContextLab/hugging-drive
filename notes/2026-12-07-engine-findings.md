@@ -277,3 +277,9 @@ hook fix in ~/.claude/settings.json lines 462 and 510 (miniforge python), with t
 Security review items: share server now verifies it owns its port (lsof) and refuses a taken
 port; password in tmutil argv still open (try `tmutil setdestination -p` with stdin, needs root).
 s3-smb's own test (macOS 15) runs everything as root, relies on -U, no -l, no -D.
+
+## Quit could hang (found and fixed 2026-12-07, ~23:40)
+A demo copy did not exit on SIGTERM: rclone's own `diskutil umount force` hung, then the app's
+`umount -f` on the dead NFS mount never returned. Fix: Shell.run(timeout:), 20 s limit on the
+forced unmount, 60 s on hdiutil detach, and a 75 s watchdog that exits the app on quit or signal
+whatever the unmount does. Why diskutil hung in the first place is not known (not reproduced).

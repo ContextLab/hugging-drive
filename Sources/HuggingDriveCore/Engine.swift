@@ -251,7 +251,7 @@ public final class DriveEngine {
             while kill(pid, 0) == 0 && Date() < deadline { usleep(100_000) }
             if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
         }
-        if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path]) }
+        if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path], timeout: 20) }
     }
 
     /// Process ids of every rclone serving this mount point, whoever started it.

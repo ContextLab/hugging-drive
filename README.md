@@ -120,7 +120,7 @@ The icon is made at run time from the Mac's own network-drive icon, turned gray,
 ## Develop
 
 ```bash
-swift test            # 20 integration tests (one needs a person and is skipped by default)
+swift test            # 21 integration tests (one needs a person and is skipped by default)
 scripts/demo.sh       # run the app with sample drives on a local test server
 ```
 

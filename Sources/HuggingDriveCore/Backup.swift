@@ -39,10 +39,10 @@ public enum DiskImage {
         var arguments = ["detach", volume.path]
         if force { arguments.append("-force") }
         let deadline = Date().addingTimeInterval(patience)
-        var result = Shell.run(hdiutil, arguments)
+        var result = Shell.run(hdiutil, arguments, timeout: 60)
         while !result.succeeded && FileManager.default.fileExists(atPath: volume.path) && Date() < deadline {
             sleep(2)
-            result = Shell.run(hdiutil, arguments)
+            result = Shell.run(hdiutil, arguments, timeout: 60)
         }
         guard result.succeeded || !FileManager.default.fileExists(atPath: volume.path) else {
             throw DriveError.command("Could not eject the backup disk: \(lastLine(result.error))")

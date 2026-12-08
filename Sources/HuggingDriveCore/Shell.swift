@@ -9,12 +9,14 @@ public struct ShellResult {
 }
 
 public enum Shell {
-    /// Run `executable` with `arguments`, optionally feeding `input` on stdin, and wait.
+    /// Run `executable` with `arguments`, optionally feeding `input` on stdin, and wait
+    /// (for at most `timeout` seconds, when one is given).
     /// Output is read on background queues so a chatty tool cannot fill a pipe and hang.
     @discardableResult
     public static func run(_ executable: String, _ arguments: [String],
                            input: String? = nil,
-                           environment: [String: String]? = nil) -> ShellResult {
+                           environment: [String: String]? = nil,
+                           timeout: TimeInterval? = nil) -> ShellResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -35,6 +37,17 @@ public enum Shell {
         if let input {
             stdin.fileHandleForWriting.write(Data(input.utf8))
             try? stdin.fileHandleForWriting.close()
+        }
+        // Some tools never return (unmounting a drive whose server is gone). With a time limit
+        // the tool is stopped and reported as failed, so the caller is not stuck with it.
+        if let timeout {
+            let deadline = Date().addingTimeInterval(timeout)
+            while process.isRunning && Date() < deadline { usleep(50_000) }
+            if process.isRunning {
+                process.terminate()
+                usleep(500_000)
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
         }
         process.waitUntilExit()
         group.wait()

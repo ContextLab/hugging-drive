@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             // Not NSApp.terminate: that is refused while a sheet is open.
             source.setEventHandler {
+                Self.quitEvenIfUnmountingStalls()
                 MainActor.assumeIsolated { Self.model?.unmountAll() }
                 exit(0)
             }
@@ -125,7 +126,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Self.quitEvenIfUnmountingStalls()
         MainActor.assumeIsolated { Self.model?.unmountAll() }
+    }
+
+    /// Unmounting can stall when a drive's connection is gone. The app must still quit:
+    /// anything not yet uploaded is safe in the cache and goes up at the next mount.
+    static func quitEvenIfUnmountingStalls(after seconds: TimeInterval = 75) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { exit(0) }
     }
 }
 

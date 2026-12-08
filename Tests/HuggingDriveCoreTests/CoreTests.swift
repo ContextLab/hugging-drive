@@ -440,4 +440,12 @@ final class CoreTests: XCTestCase {
         removed = true
         XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))
     }
+
+    func testAToolThatNeverReturnsIsStoppedAtItsTimeLimit() {
+        let started = Date()
+        let result = Shell.run("/bin/sleep", ["60"], timeout: 1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+        XCTAssertFalse(result.succeeded)
+        XCTAssertTrue(Shell.run("/bin/echo", ["ok"], timeout: 5).succeeded)
+    }
 }
