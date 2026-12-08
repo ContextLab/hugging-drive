@@ -135,7 +135,7 @@ struct DriveDetail: View {
                             ProgressView().controlSize(.small)
                         } else if drive.backup != nil && model.backupVolumes[drive.id] != nil {
                             if model.isTimeMachineDestination(drive) {
-                                Button("Back Up Now") { model.backUpNow() }
+                                Button("Back Up Now") { model.backUpNow(drive) }
                             } else {
                                 Button("Add to Time Machine…") {
                                     Task { model.notes[drive.id] = await model.addToTimeMachine(drive) }
@@ -307,7 +307,7 @@ struct BackupSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     var drive: Drive
-    @State private var size = 1000
+    @State private var size = 4000
     @State private var key = Keychain.generateRecoveryKey()
     @State private var saved = false
     @State private var problem: String?
@@ -326,7 +326,7 @@ struct BackupSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Back up this Mac to \(drive.name)").font(.system(size: 18, weight: .semibold))
-                Text("Hugging Drive creates an encrypted disk inside the bucket for Time Machine. Only the parts that change are uploaded.")
+                Text("Hugging Drive creates an encrypted disk inside the bucket and shares it with Time Machine on this Mac. Only the parts that change are uploaded.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -371,7 +371,7 @@ struct BackupSheet: View {
     private func lastStep(_ disk: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("One step left").font(.system(size: 18, weight: .semibold))
-            Text("The backup disk \u{201C}\(disk)\u{201D} is ready. macOS lets an app add a disk like this to Time Machine only if the app has Full Disk Access.")
+            Text("The backup disk \u{201C}\(disk)\u{201D} is ready. macOS lets an app add a backup destination to Time Machine only if the app has Full Disk Access.")
                 .fixedSize(horizontal: false, vertical: true)
             Text("1. In the settings that just opened, turn on Hugging Drive under Full Disk Access. If it is not listed, add it with the + button.\n2. Reopen Hugging Drive if macOS asks.\n3. Click Add to Time Machine and enter your password.")
                 .font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(3)
@@ -449,16 +449,21 @@ struct RestoreSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Restore from \(drive.name)").font(.system(size: 18, weight: .semibold))
-            if let volume {
-                Text("The backup disk is open as \u{201C}\(volume.lastPathComponent)\u{201D}. Use it like any Time Machine disk.")
+            if volume != nil {
+                Text("The backup disk is open. Open its backups to use them like any Time Machine disk.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 8) {
+                    Button("Open the Backups") {
+                        Task { model.notes[drive.id] = await model.openBackups(drive) }
+                    }
+                    hint("Opens them read-only in Finder, and makes them available to Migration Assistant.")
                     Button("Open Migration Assistant") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Migration Assistant.app"))
                     }
                     hint("Moves a whole account, apps and settings onto this Mac.")
-                    Button("Show the Backup Disk in Finder") { NSWorkspace.shared.open(volume) }
-                    hint("Copy single files or folders out of any dated backup.")
+                    if let note = model.notes[drive.id] {
+                        Label(note, systemImage: "exclamationmark.circle").font(.system(size: 12.5)).foregroundStyle(.orange)
+                    }
                 }
             } else {
                 Text("Enter the recovery key that was shown when this backup was set up.")
@@ -523,7 +528,9 @@ struct MenuBarContent: View {
             menuButton("Open Hugging Drive…") {
                 openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
             }
-            if model.backupVolumes.isEmpty == false { menuButton("Back Up Now") { model.backUpNow() } }
+            if model.backupVolumes.isEmpty == false {
+                menuButton("Back Up Now") { model.drives.filter { model.backupVolumes[$0.id] != nil }.forEach { model.backUpNow($0) } }
+            }
             SettingsLink {
                 Text("Settings…").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }

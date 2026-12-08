@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/ContextLab/hugging-drive/main/install.sh | bash
 #
-# It installs rclone with Homebrew if it is missing, fetches the source into
+# It installs rclone and Samba with Homebrew if they are missing, fetches the source into
 # ~/.hugging-drive (or uses the checkout this script sits in), builds the app and
 # copies it to /Applications. Your drives, keys and cache are not touched.
 
@@ -22,6 +22,14 @@ if ! command -v rclone >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/rclone ] && [
   command -v brew >/dev/null 2>&1 || fail "rclone is needed. Install Homebrew (https://brew.sh) and run this again."
   say "Installing rclone"
   brew install rclone
+fi
+
+# Samba serves the share Time Machine backs up to. Mounting drives works without it.
+if [ ! -x /opt/homebrew/sbin/samba-dot-org-smbd ] && [ ! -x /usr/local/sbin/samba-dot-org-smbd ]; then
+  if command -v brew >/dev/null 2>&1; then
+    say "Installing Samba (for Time Machine backups)"
+    brew install samba || say "Samba could not be installed; Time Machine backups will not be available."
+  fi
 fi
 
 # Use the checkout this script is in, or fetch one.

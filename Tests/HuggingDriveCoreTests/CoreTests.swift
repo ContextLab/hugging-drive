@@ -275,7 +275,163 @@ final class CoreTests: XCTestCase {
     }
 
     func testTimeMachineCommandQuotesTheVolume() {
-        XCTAssertEqual(TimeMachine.addDestinationCommand(volume: URL(fileURLWithPath: "/Volumes/Jeremy's Backup")),
-                       "/usr/bin/tmutil setdestination -a '/Volumes/Jeremy'\\''s Backup'")
+        XCTAssertEqual(TimeMachine.addDestinationCommand(volume: URL(fileURLWithPath: "/Volumes/Sam's Backup")),
+                       "/usr/bin/tmutil setdestination -a '/Volumes/Sam'\\''s Backup'")
+    }
+
+    /// The chain Time Machine backs up through: bucket mount -> disk image -> local share.
+    /// Time Machine's own write test deletes a file while it is open and keeps writing; the
+    /// bucket mount alone cannot do that (or a rename), so this checks both through the share.
+    func testBackupShareOnTheBackupDiskTakesOpenFileRenamesAndDeletes() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("share")
+        drive.backup = BackupImage(imageName: "Share.sparsebundle",
+                                   volumeName: "HDShare-\(UUID().uuidString.prefix(6))", sizeGB: 1)
+        let paths = self.paths("share")
+        let key = Keychain.generateRecoveryKey()
+        let engine = try engine("share", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let image = paths.imageURL(for: drive)!
+        try DiskImage.create(at: image, sizeGB: 1, volumeName: drive.backup!.volumeName, password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+
+        let port = ShareServer.freePort(from: 14455)
+        let password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: volume.appendingPathComponent("TimeMachine"),
+                                     port: port, password: password)
+        try server.start()
+        defer { server.stop() }
+        XCTAssertTrue(server.isRunning)
+        XCTAssertTrue(ShareServer.accepts(port: port))
+
+        // Connect the way macOS does, with the login.
+        let mount = Self.work.appendingPathComponent("share-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs",
+                                  ["//\(server.user):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+        let refused = Shell.run("/sbin/mount_smbfs",
+                                ["//\(server.user):wrong@127.0.0.1:\(port)/\(server.share)", mount.path + "-no"])
+        XCTAssertFalse(refused.succeeded)
+
+        // Delete while open, keep writing, flush to disk, read back.
+        let doomed = mount.appendingPathComponent(".iotest").path
+        var descriptor = open(doomed, O_RDWR | O_CREAT | O_EXCL, 0o600)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        XCTAssertEqual(unlink(doomed), 0)
+        let block = [UInt8](repeating: 7, count: 1 << 20)
+        XCTAssertEqual(write(descriptor, block, block.count), block.count)
+        XCTAssertEqual(fcntl(descriptor, F_FULLFSYNC), 0, String(cString: strerror(errno)))
+        var back = [UInt8](repeating: 0, count: 16)
+        XCTAssertEqual(pread(descriptor, &back, 16, 0), 16)
+        XCTAssertEqual(back, [UInt8](repeating: 7, count: 16))
+        XCTAssertEqual(close(descriptor), 0)
+
+        // Rename while open: what is written afterwards must be in the renamed file.
+        let before = mount.appendingPathComponent("a.bin"), after = mount.appendingPathComponent("b.bin")
+        descriptor = open(before.path, O_RDWR | O_CREAT | O_EXCL, 0o600)
+        XCTAssertEqual(rename(before.path, after.path), 0)
+        let data = randomData(24)
+        let written = data.withUnsafeBytes { write(descriptor, $0.baseAddress, data.count) }
+        XCTAssertEqual(written, data.count)
+        XCTAssertEqual(fsync(descriptor), 0, String(cString: strerror(errno)))
+        XCTAssertEqual(close(descriptor), 0)
+        XCTAssertEqual(try Data(contentsOf: after), data)
+
+        // Time Machine keeps its backups as a disk image of its own on the share. Make one the
+        // same way, and find and open it again from the backup disk, as a restore does.
+        let inner = mount.appendingPathComponent("somemac.sparsebundle")
+        let made = Shell.run("/usr/bin/hdiutil", ["create", "-size", "200m", "-type", "SPARSEBUNDLE", "-fs", "Case-sensitive APFS",
+                                                    "-volname", "HDInner-\(UUID().uuidString.prefix(6))", inner.path])
+        XCTAssertTrue(made.succeeded, made.error)
+        let innerVolume = try DiskImage.attach(inner, password: "")
+        try data.write(to: innerVolume.appendingPathComponent("restored.bin"))
+        try DiskImage.detach(innerVolume)
+        let found = try DiskImage.backupBundles(in: volume.appendingPathComponent("TimeMachine"))
+        XCTAssertEqual(found.map(\.lastPathComponent), ["somemac.sparsebundle"])
+        let reopened = try DiskImage.attach(found[0], password: "", readOnly: true)
+        XCTAssertEqual(try Data(contentsOf: reopened.appendingPathComponent("restored.bin")), data)
+        try DiskImage.detach(reopened)
+
+        // The data lands on the backup disk, whose pieces go to the bucket.
+        XCTAssertEqual(try Data(contentsOf: volume.appendingPathComponent("TimeMachine/b.bin")), data)
+        Shell.run("/sbin/umount", ["-f", mount.path])
+        server.stop()
+        XCTAssertFalse(ShareServer.accepts(port: port))
+        try DiskImage.detach(volume)
+        let bands = Self.work.appendingPathComponent("store/testbucket/Share.sparsebundle/bands")
+        wait("pieces reach the bucket", seconds: 90) {
+            ((try? FileManager.default.contentsOfDirectory(atPath: bands.path))?.count ?? 0) >= 3
+        }
+    }
+
+    func testBackupShareAddressAndPasswordAreSafeInAnAddress() {
+        XCTAssertEqual(ShareServer.shareName(port: 4455), "hd4455")
+        let password = ShareServer.generatePassword()
+        XCTAssertEqual(password.count, 28)
+        XCTAssertTrue(password.allSatisfy { $0.isLetter || $0.isNumber })
+        XCTAssertNotEqual(password, ShareServer.generatePassword())
+    }
+
+    /// The real thing, start to finish: Time Machine backs this Mac up into the test bucket.
+    /// It needs a person (two administrator password prompts) and Full Disk Access for the
+    /// program running the tests, so it runs only when HD_TIME_MACHINE_TEST=1 is set.
+    /// It stops the backup after data has arrived and removes the destination again.
+    func testTimeMachineBacksUpIntoTheBucket() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["HD_TIME_MACHINE_TEST"] == "1",
+                          "set HD_TIME_MACHINE_TEST=1 to run (asks for an administrator password twice)")
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("tm")
+        drive.backup = BackupImage(imageName: "TM.sparsebundle",
+                                   volumeName: "HDTM-\(UUID().uuidString.prefix(6))", sizeGB: 100)
+        let paths = self.paths("tm")
+        let key = Keychain.generateRecoveryKey()
+        let engine = try engine("tm", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let image = paths.imageURL(for: drive)!
+        try DiskImage.create(at: image, sizeGB: 100, volumeName: drive.backup!.volumeName, password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+        let port = ShareServer.freePort(from: 14555)
+        let password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: volume.appendingPathComponent("TimeMachine"), port: port, password: password)
+        server.logLevel = 3
+        try server.start()
+        defer { server.stop() }
+
+        XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))
+        try TimeMachine.addShareDestination(user: server.user, password: password, port: port, share: server.share)
+        var removed = false
+        defer {
+            if !removed {
+                TimeMachine.stopBackup(); sleep(15)
+                try? TimeMachine.removeShareDestination(user: server.user, port: port, share: server.share)
+            }
+        }
+        XCTAssertTrue(TimeMachine.hasShareDestination(port: port, share: server.share))
+
+        let said = TimeMachine.startBackup(port: port, share: server.share)
+        XCTAssertEqual(said.trimmingCharacters(in: .whitespacesAndNewlines), "", "tmutil startbackup complained")
+        wait("Time Machine copies data", seconds: 300) { TimeMachine.progress().bytes > 200_000_000 }
+        XCTAssertGreaterThan(TimeMachine.progress().bytes, 200_000_000)
+        let bundles = try DiskImage.backupBundles(in: volume.appendingPathComponent("TimeMachine"))
+        XCTAssertEqual(bundles.count, 1, "Time Machine makes one disk image for this Mac")
+        let bands = Self.work.appendingPathComponent("store/testbucket/TM.sparsebundle/bands")
+        wait("backup data reaches the bucket", seconds: 180) {
+            ((try? FileManager.default.contentsOfDirectory(atPath: bands.path))?.count ?? 0) >= 20
+        }
+        XCTAssertGreaterThanOrEqual(try FileManager.default.contentsOfDirectory(atPath: bands.path).count, 20)
+
+        TimeMachine.stopBackup()
+        sleep(15)
+        try TimeMachine.removeShareDestination(user: server.user, port: port, share: server.share)
+        removed = true
+        XCTAssertFalse(TimeMachine.hasShareDestination(port: port, share: server.share))
     }
 }

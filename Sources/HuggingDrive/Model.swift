@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     let store: DriveStore
     private let endpoint: String?
     private var engines: [String: DriveEngine] = [:]
+    private var shares: [String: ShareServer] = [:]       // the share Time Machine connects to, per drive
     private var timer: Timer?
     private let loginItem: LoginItem
 
@@ -140,9 +141,11 @@ final class AppModel: ObservableObject {
     func unmount(_ drive: Drive) {
         let engine = engines.removeValue(forKey: drive.id)
         let volume = backupVolumes.removeValue(forKey: drive.id)
+        let share = shares.removeValue(forKey: drive.id)
         states[drive.id] = .stopped
         uploads[drive.id] = nil
         Task.detached {
+            share?.stop()
             if let volume { try? DiskImage.detach(volume) }
             engine?.stop()
         }
@@ -150,7 +153,11 @@ final class AppModel: ObservableObject {
 
     func unmountAll() {
         for drive in drives {
-            if let volume = backupVolumes[drive.id] { try? DiskImage.detach(volume, patience: 10) }
+            shares.removeValue(forKey: drive.id)?.stop()
+            if let volume = backupVolumes[drive.id] {
+                do { try DiskImage.detach(volume, patience: 10) }
+                catch { try? DiskImage.detach(volume, force: true, patience: 10) }
+            }
             engines[drive.id]?.stop()
         }
     }
@@ -200,8 +207,41 @@ final class AppModel: ObservableObject {
 
     func recoveryKey(_ drive: Drive) -> String? { store.recoveryKey(for: drive) }
     func isTimeMachineDestination(_ drive: Drive) -> Bool {
-        guard let volume = backupVolumes[drive.id] else { return false }
-        return TimeMachine.destinationMountPoints().contains(volume.path)
+        guard let port = drive.backup?.sharePort else { return false }
+        return TimeMachine.hasShareDestination(port: port, share: ShareServer.shareName(port: port))
+    }
+
+    /// Start the share Time Machine backs up to, on the attached backup disk. The port is
+    /// chosen once and kept, because it is part of the destination Time Machine remembers.
+    /// Returns a message when it could not start.
+    @discardableResult
+    func startShare(_ drive: Drive, on volume: URL) async -> String? {
+        if shares[drive.id]?.isRunning == true { return nil }
+        guard ShareServer.isInstalled else { return "Samba is not installed (brew install samba)" }
+        guard var current = drives.first(where: { $0.id == drive.id }), current.backup != nil else { return "Set up the backup disk first." }
+        if current.backup?.sharePort == nil {
+            let taken = Set(drives.compactMap { $0.backup?.sharePort })
+            var port = ShareServer.freePort()
+            while taken.contains(port) { port = ShareServer.freePort(from: port + 1) }
+            current.backup?.sharePort = port
+            update(current)
+        }
+        let port = current.backup!.sharePort!
+        let account = "\(drive.id).share-password"
+        let password = store.keychain.get(account) ?? ShareServer.generatePassword()
+        try? store.keychain.set(password, for: account)
+        let folder = volume.appendingPathComponent("TimeMachine")
+        let result: Result<ShareServer, Error> = await Task.detached {
+            Result {
+                let server = try ShareServer(folder: folder, port: port, password: password)
+                try server.start()
+                return server
+            }
+        }.value
+        switch result {
+        case .success(let server): shares[drive.id] = server; return nil
+        case .failure(let error): notes[drive.id] = error.localizedDescription; return error.localizedDescription
+        }
     }
 
     /// Create the encrypted disk in the bucket (or reuse the one there), attach it, and
@@ -217,7 +257,7 @@ final class AppModel: ObservableObject {
                 if !FileManager.default.fileExists(atPath: image.path) {
                     try DiskImage.create(at: image, sizeGB: sizeGB, volumeName: volumeName, password: recoveryKey)
                 }
-                return try DiskImage.attachedVolume(of: image) ?? DiskImage.attach(image, password: recoveryKey)
+                return try DiskImage.attachedVolume(of: image) ?? DiskImage.attach(image, password: recoveryKey, hidden: true)
             }
         }.value
         switch result {
@@ -226,7 +266,7 @@ final class AppModel: ObservableObject {
             try? store.saveRecoveryKey(recoveryKey, for: updated)
             update(updated)
             backupVolumes[drive.id] = volume
-            giveDriveIcon(to: volume)
+            if let problem = await startShare(updated, on: volume) { return .failure(.command(problem)) }
             return .success(volume)
         }
     }
@@ -273,21 +313,25 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Add the attached backup disk to Time Machine. Nil when it is a destination afterwards.
+    /// Add the drive's backup share to Time Machine. Nil when it is a destination afterwards.
     func addToTimeMachine(_ drive: Drive) async -> String? {
         guard let volume = backupVolumes[drive.id] else { return "Mount the drive first." }
-        if TimeMachine.destinationMountPoints().contains(volume.path) { return nil }
+        if let problem = await startShare(drive, on: volume) { return problem }
+        guard let server = shares[drive.id],
+              let password = store.keychain.get("\(drive.id).share-password") else { return "The backup share is not running." }
+        let port = server.port, share = server.share, user = server.user
+        if TimeMachine.hasShareDestination(port: port, share: share) { return nil }
         guard hasFullDiskAccess else {
             openFullDiskAccessSettings()
             return Self.fullDiskAccessMessage
         }
         let failure: String? = await Task.detached {
-            do { try TimeMachine.addDestination(volume: volume); return nil }
+            do { try TimeMachine.addShareDestination(user: user, password: password, port: port, share: share); return nil }
             catch { return error.localizedDescription }
         }.value
         if let failure { return failure }
-        return TimeMachine.destinationMountPoints().contains(volume.path)
-            ? nil : "The disk was not added. Try again and enter your password when macOS asks."
+        return TimeMachine.hasShareDestination(port: port, share: share)
+            ? nil : "The backup was not added. Try again and enter your password when macOS asks."
     }
 
     /// Attach the backup disk: read-write for backing up, read-only for restoring.
@@ -298,7 +342,8 @@ final class AppModel: ObservableObject {
         let image = store.paths.imageURL(for: known)!
         Task.detached {
             let volume = DiskImage.attachedVolume(of: image)
-                ?? (try? DiskImage.attach(image, password: password, readOnly: readOnly))
+                ?? (try? DiskImage.attach(image, password: password, readOnly: readOnly, hidden: !readOnly))
+            if let volume, !readOnly { await self.startShare(known, on: volume) }
             await MainActor.run {
                 if let volume {
                     self.backupVolumes[drive.id] = volume
@@ -313,7 +358,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func backUpNow() { Task.detached { TimeMachine.startBackup() } }
+    /// Open the Time Machine backups kept on the backup disk, read-only, and show them in
+    /// Finder. Nil when they opened; otherwise a message.
+    func openBackups(_ drive: Drive) async -> String? {
+        guard let volume = backupVolumes[drive.id] else { return "Open the backup disk first." }
+        let outcome: Result<[URL], Error> = await Task.detached {
+            Result { try DiskImage.backupBundles(in: volume.appendingPathComponent("TimeMachine")).map {
+                try DiskImage.attachedVolume(of: $0) ?? DiskImage.attach($0, password: "", readOnly: true)
+            } }
+        }.value
+        switch outcome {
+        case .failure: return "The backups are in use. If this Mac is backing up to them, use Time Machine's own browser."
+        case .success(let volumes):
+            guard !volumes.isEmpty else { return "No Time Machine backup has been made to this drive yet." }
+            volumes.forEach { NSWorkspace.shared.open($0) }
+            return nil
+        }
+    }
+
+    /// Back up to this drive now (not to whichever disk Time Machine would pick next).
+    func backUpNow(_ drive: Drive) {
+        guard let port = drive.backup?.sharePort else { return }
+        Task.detached { TimeMachine.startBackup(port: port, share: ShareServer.shareName(port: port)) }
+    }
 
     // MARK: - Login
 

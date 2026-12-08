@@ -5,8 +5,11 @@ public struct BackupImage: Codable, Equatable {
     public var imageName: String      // file name inside the bucket, e.g. "Backup.sparsebundle"
     public var volumeName: String     // name of the volume when the image is attached
     public var sizeGB: Int
-    public init(imageName: String = "TimeMachine.sparsebundle", volumeName: String, sizeGB: Int) {
-        self.imageName = imageName; self.volumeName = volumeName; self.sizeGB = sizeGB
+    /// Local port of the share Time Machine connects to. It is part of the destination's
+    /// address, so it stays the same once chosen.
+    public var sharePort: Int?
+    public init(imageName: String = "TimeMachine.sparsebundle", volumeName: String, sizeGB: Int, sharePort: Int? = nil) {
+        self.imageName = imageName; self.volumeName = volumeName; self.sizeGB = sizeGB; self.sharePort = sharePort
     }
 }
 

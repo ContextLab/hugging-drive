@@ -18,9 +18,10 @@ public enum DiskImage {
 
     /// Attach the image and return where its volume is mounted.
     @discardableResult
-    public static func attach(_ url: URL, password: String, readOnly: Bool = false) throws -> URL {
+    public static func attach(_ url: URL, password: String, readOnly: Bool = false, hidden: Bool = false) throws -> URL {
         var arguments = ["attach", "-stdinpass", "-plist", "-owners", "on"]
         if readOnly { arguments.append("-readonly") }
+        if hidden { arguments.append("-nobrowse") }       // not on the desktop or in Finder's sidebar
         arguments.append(url.path)
         let result = Shell.run(hdiutil, arguments, input: password)
         guard result.succeeded,
@@ -46,6 +47,13 @@ public enum DiskImage {
         guard result.succeeded || !FileManager.default.fileExists(atPath: volume.path) else {
             throw DriveError.command("Could not eject the backup disk: \(lastLine(result.error))")
         }
+    }
+
+    /// The disk images Time Machine keeps in a share's folder, one per Mac backed up.
+    public static func backupBundles(in folder: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { ["sparsebundle", "backupbundle"].contains($0.pathExtension) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     /// Where the image at `url` is attached right now, if it is.
@@ -102,6 +110,103 @@ public enum TimeMachine {
             .filter { $0.hasPrefix("Mount Point") }
             .compactMap { $0.split(separator: ":", maxSplits: 1).last }
             .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// True when Time Machine has the share on `port` as a destination.
+    public static func hasShareDestination(port: Int, share: String) -> Bool {
+        Shell.run(tmutil, ["destinationinfo"]).output.contains("@127.0.0.1:\(port)/\(share)")
+    }
+
+    /// Add this Mac's own share as a destination. macOS asks for an administrator password.
+    ///
+    /// Two things are needed beyond `tmutil setdestination`. The address must be 127.0.0.1
+    /// with the port written out: macOS refuses to connect to its own address on the standard
+    /// port. And the login Time Machine saves in the system keychain leaves the port out, so
+    /// the backup later cannot find it; it is replaced with one that names the port and lets
+    /// the two system programs that mount the share read it.
+    public static func addShareDestination(user: String, password: String, port: Int, share: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let secret = folder.appendingPathComponent("p"), script = folder.appendingPathComponent("add.sh")
+        FileManager.default.createFile(atPath: secret.path, contents: Data(password.utf8), attributes: [.posixPermissions: 0o600])
+        let keychain = "/Library/Keychains/System.keychain"
+        // The system programs that mount the share for a backup. Their place differs between
+        // macOS versions, and naming one that is not there makes the whole entry fail.
+        let readers = ["/System/Library/CoreServices/NetAuthAgent.app/Contents/MacOS/NetAuthSysAgent",
+                       "/System/Library/CoreServices/TimeMachine/backupd",
+                       "/System/Library/CoreServices/backupd.bundle/Contents/Resources/backupd"]
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map { "-T \(quoted($0))" }.joined(separator: " ")
+        let text = """
+        #!/bin/sh
+        P=$(/bin/cat \(quoted(secret.path))); /bin/rm -f \(quoted(secret.path))
+        \(tmutil) setdestination -a "smb://\(user):$P@127.0.0.1:\(port)/\(share)" 2>&1
+        for path in /\(share) \(share); do
+          /usr/bin/security delete-internet-password -s 127.0.0.1 -a \(quoted(user)) -p "$path" \(keychain) >/dev/null 2>&1
+        done
+        /usr/bin/security add-internet-password -U -s 127.0.0.1 -a \(quoted(user)) -P \(port) -r "smb " -p \(share) \\
+          -D "Time Machine Network Password" -l "Hugging Drive backup share" \\
+          \(readers) \\
+          -w "$P" \(keychain) 2>&1 || echo "HD-KEYCHAIN-FAILED"
+        """
+        try text.write(to: script, atomically: true, encoding: .utf8)
+        let output = try runAsAdministrator("/bin/sh", [script.path])
+        if output.contains("HD-KEYCHAIN-FAILED") {
+            throw DriveError.command("Time Machine's login for the backup share could not be saved.")
+        }
+        if output.contains("Full Disk Access") { throw DriveError.command(needsFullDiskAccess) }
+        if output.contains("could not be added") || output.contains("requires") {
+            let text = output.split(separator: "\n").joined(separator: " ")
+            throw DriveError.command("Time Machine did not accept the backup share: \(text)")
+        }
+    }
+
+    /// Take the share off Time Machine's list and delete its login from the system keychain.
+    /// macOS asks for an administrator password. The backups themselves are not touched.
+    public static func removeShareDestination(user: String, port: Int, share: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("remove.sh")
+        let text = """
+        #!/bin/sh
+        ID=$(\(tmutil) destinationinfo | /usr/bin/awk '/^URL/ {hit = index($0, "@127.0.0.1:\(port)/\(share)") > 0} /^ID/ {if (hit) print $3; hit = 0}')
+        [ -n "$ID" ] && \(tmutil) removedestination "$ID" 2>&1
+        for path in /\(share) \(share); do
+          /usr/bin/security delete-internet-password -s 127.0.0.1 -a \(quoted(user)) -p "$path" /Library/Keychains/System.keychain >/dev/null 2>&1
+        done
+        exit 0
+        """
+        try text.write(to: script, atomically: true, encoding: .utf8)
+        try runAsAdministrator("/bin/sh", [script.path])
+    }
+
+    /// Start a backup to the share on `port` only, whatever other destinations exist.
+    @discardableResult
+    public static func startBackup(port: Int, share: String) -> String {
+        let info = Shell.run(tmutil, ["destinationinfo"]).output
+        var hit = false
+        for line in info.split(separator: "\n") {
+            if line.hasPrefix("URL") { hit = line.contains("@127.0.0.1:\(port)/\(share)") }
+            if line.hasPrefix("ID"), hit, let id = line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) {
+                let result = Shell.run(tmutil, ["startbackup", "--destination", id])
+                return result.output + result.error
+            }
+        }
+        return "Time Machine does not list this drive's backup share."
+    }
+
+    /// What Time Machine is doing right now: whether a backup runs and how much it has copied.
+    public static func progress() -> (running: Bool, bytes: Int64) {
+        let status = Shell.run(tmutil, ["status"]).output
+        var bytes: Int64 = 0
+        for line in status.split(separator: "\n") where line.contains(" bytes = ") {
+            bytes = Int64(line.split(separator: "=").last?.trimmingCharacters(in: CharacterSet(charactersIn: " ;")) ?? "") ?? 0
+        }
+        return (status.contains("Running = 1"), bytes)
     }
 
     public static func startBackup() { Shell.run(tmutil, ["startbackup", "--auto"]) }

@@ -1,6 +1,6 @@
 # Hugging Drive
 
-A macOS app that mounts a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) as a drive in Finder. Backing up to it with Time Machine is not working yet (see [Time Machine](#time-machine-not-working-yet)).
+A macOS app that mounts a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) as a drive in Finder, with a way to make it a Time Machine backup destination (see [Time Machine](#time-machine) for what works so far).
 
 | Main window | Adding a drive | Time Machine setup |
 |-|-|-|
@@ -16,7 +16,8 @@ The screenshots show the demo mode (`scripts/demo.sh`), which uses sample drives
 - Gives each mounted drive the gray drive icon in Finder and on the desktop.
 - Mounts drives when you log in (optional, per drive).
 - Reconnects by itself after the network drops or the Mac wakes. Problems are shown as a status line on the drive; the app does not raise alert dialogs.
-- Creates an encrypted disk (AES-256 sparse bundle, case-sensitive APFS) inside the bucket, and opens it again, read-only if wanted, on the same Mac or another one using the recovery key. Only the 8 MB pieces of the disk that changed are uploaded. Time Machine does not accept this disk as a destination (see below).
+- Creates an encrypted disk (AES-256 sparse bundle) inside the bucket and serves a folder on it to Time Machine as a private network share on this Mac. Only the 8 MB pieces of the disk that changed are uploaded.
+- Opens that disk read-only on the same Mac or another one, using the recovery key, and opens the Time Machine backups on it.
 - Pauses a running backup when local disk space runs low while uploads are behind.
 
 Files written to a drive are saved to a local cache first and uploaded in the background. The cache has a size limit you choose per drive, so the Mac does not need room for a full copy of the bucket. Files that have not finished uploading stay in the cache across unmounts, crashes and restarts, and are uploaded at the next mount.
@@ -25,6 +26,7 @@ Files written to a drive are saved to a local cache first and uploaded in the ba
 
 - macOS 14 or later
 - [rclone](https://rclone.org) (tested with 1.76): `brew install rclone`
+- [Samba](https://www.samba.org) (tested with 4.25.2), for Time Machine only: `brew install samba`
 - Xcode command-line tools: `xcode-select --install`
 - A Hugging Face account with a private bucket
 
@@ -34,7 +36,7 @@ Files written to a drive are saved to a local cache first and uploaded in the ba
 curl -fsSL https://raw.githubusercontent.com/ContextLab/hugging-drive/main/install.sh | bash
 ```
 
-The script installs rclone with Homebrew if it is missing, fetches the source into `~/.hugging-drive`, builds `Hugging Drive.app` and copies it to `/Applications`. Running it again updates the app; drives, keys and the cache are left as they are. If the app is running, the script quits it (which unmounts its drives) and reopens it afterwards.
+The script installs rclone and Samba with Homebrew if they are missing, fetches the source into `~/.hugging-drive`, builds `Hugging Drive.app` and copies it to `/Applications`. Running it again updates the app; drives, keys and the cache are left as they are. If the app is running, the script quits it (which unmounts its drives) and reopens it afterwards.
 
 From a checkout, `./install.sh` does the same using that checkout, and `scripts/build-app.sh` alone leaves the app in `dist/`. The app is signed ad hoc (it is not notarized).
 
@@ -53,13 +55,40 @@ You can also paste an access key ID and secret access key you already have. Hugg
 
 The app checks that the bucket is private and that the keys can list it, saves the keys in the keychain, and mounts the drive.
 
-## Time Machine (not working yet)
+## Time Machine
 
-The **Set Up…** button in the Time Machine card creates the encrypted disk described above and then tries to add it to Time Machine. On macOS 27.2.1 that last step fails: `tmutil setdestination -a`, run as administrator with Full Disk Access, refused every disk image tried (APFS, case-sensitive APFS, Mac OS Extended journaled, and its case-sensitive variant, on the local disk and inside a mounted bucket) with "Operation not supported (error 45). The backup destination could not be added." The Time Machine settings do not list disk images either.
+### How it is put together
 
-What Time Machine did accept in the same tests is a network share: a Samba server run on this Mac by the normal user, with `fruit:time machine = yes`, added with `tmutil setdestination -a smb://…@localhost:<port>/<share>` and listed as a "Network" destination. Two things are unsolved on that route: a backup started against the share ended at once with nothing copied, and macOS could not create a disk image on a share whose folder is the mounted bucket (it could on a share over a plain folder). The details are in `notes/2026-12-07-engine-findings.md`.
+Time Machine on macOS 27 accepts a real disk or a network share. It refused every disk image tried as a destination ("Operation not supported (error 45)"), and a share whose folder is the mounted bucket fails Time Machine's own write test, because on an rclone mount a file that is renamed or deleted while open can no longer be written or flushed ("Stale NFS file handle"). The app therefore stacks three things:
 
-**Restore From This Drive…** opens an encrypted disk made by the app, read-only, with the recovery key. Until backups can be made, there is no Time Machine backup on it to restore.
+1. An encrypted disk image stored in the bucket (`TimeMachine.sparsebundle`), attached as a local volume that is not shown in Finder. Its pieces are only ever rewritten in place, which the mount handles.
+2. A Samba server run by the app as the logged-in user, sharing a folder on that volume. It listens on 127.0.0.1 only, on a port chosen at setup (4455 or the next free one), with a generated password kept in the keychain.
+3. Time Machine, pointed at `smb://<user>@127.0.0.1:<port>/hd<port>`. It creates and manages its own backup disk image on the share, in whatever format this macOS uses.
+
+Adding the destination takes one administrator password. Besides `tmutil setdestination -a`, the app replaces the login Time Machine saves in the system keychain, because that entry leaves out the port and the backup then fails with an authentication error. (macOS also refuses to connect to its own address on the standard port, which is why a port is always used.)
+
+### What works
+
+- By hand, with these same pieces, Time Machine backed up 9.8 GB (more than 52,000 files) in four minutes into a test bucket on a local S3 server, creating its own backup image on the share.
+- The app's code for the disk image, the share, and reading the backups back is covered by the tests, including the open-file rename and delete that the bucket mount alone cannot do.
+
+### What does not work yet
+
+- Started from the app's own code, the backup does not begin: Time Machine signs in to the share when the destination is added, and is then refused with a wrong-password error when the backup starts. The cause is not found yet. `HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket` reproduces it (it asks for an administrator password twice and needs Full Disk Access for the terminal).
+- No restore of a real Time Machine backup has been run, with Migration Assistant or otherwise.
+- Nothing here has run against Hugging Face's own S3 gateway.
+
+### Steps in the app
+
+1. Select a mounted drive and click **Set Up…** in the Time Machine card.
+2. Choose the largest size the backup disk may grow to (4 TB by default).
+3. Save the recovery key somewhere other than this Mac. It is the disk's password. It is also kept in this Mac's keychain, which is no help if the Mac is lost.
+4. Click **Create Backup Disk**.
+5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), reopen the app if macOS asks, then click **Add to Time Machine** and enter your macOS password. macOS allows `tmutil setdestination` only from an app with Full Disk Access; because the app is signed ad hoc, macOS may ask for it again after an update.
+
+## Restore
+
+Select the drive and click **Restore From This Drive…**. On a Mac that did not make the backup, add the drive first, then enter the recovery key. The backup disk opens read-only. **Open the Backups** then opens the Time Machine backup images on it, read-only, for Finder and Migration Assistant.
 
 ## Settings
 
@@ -90,7 +119,7 @@ The icon is made at run time from the Mac's own network-drive icon, turned gray,
 ## Develop
 
 ```bash
-swift test            # 17 integration tests
+swift test            # 20 integration tests (one needs a person and is skipped by default)
 scripts/demo.sh       # run the app with sample drives on a local test server
 ```
 
@@ -99,6 +128,6 @@ The tests use no mocks: they start a local S3 server (`rclone serve s3`), make r
 ## Not yet tested
 
 - The engine has been tested against a local S3 server, not yet against Hugging Face's gateway.
-- Time Machine: no backup has been made to a bucket and none restored. See [Time Machine](#time-machine-not-working-yet).
+- Time Machine: see [what does not work yet](#what-does-not-work-yet).
 - The key pick-up in **Get Keys From Hugging Face…** is tested against a stand-in page, not against Hugging Face's signed-in page.
 - Upload speed and storage cost for a full-size backup have not been measured.

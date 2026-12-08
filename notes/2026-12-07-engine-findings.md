@@ -240,3 +240,22 @@ To build: outer image encrypted (the app's existing backup disk, attach -nobrows
 supervised by the app, share password in the keychain, one administrator step for tmutil +
 keychain, 4 TB default limit / 20 GB cache (user's request), restore = attach outer image
 read-only then open the inner <host>.sparsebundle.
+
+## State at end of 2026-12-07 (user asleep; no passwords available)
+In the app now: ShareServer (Samba supervised by the app, runtime dir in the short per-user temp
+folder because Unix socket paths over ~100 chars make smbd exit silently), TimeMachine
+.addShareDestination / removeShareDestination / startBackup(port:share:) / progress(),
+DiskImage.attach(hidden:) and backupBundles(in:), model wiring, 4 TB default, restore opens the
+inner backup images. 20 tests, all passing; testTimeMachineBacksUpIntoTheBucket is opt-in.
+OPEN BUG: via the app's code Time Machine is refused with NT_STATUS_WRONG_PASSWORD when the
+backup starts (18 attempts within 2 s of setdestination; the setdestination sign-in itself
+succeeds). Ruled out: a missing -T path (fixed; it made the keychain add fail in run 1).
+Not ruled out: (1) `tmutil startbackup` run as the normal user, where the hand-run test ran it
+as root (a different agent may fetch the password, and the entry's access list names only
+NetAuthSysAgent and backupd); (2) the path-specific keychain delete leaving Time Machine's own
+port-0 entry in a form it does not match (the hand-run test deleted every 127.0.0.1 entry);
+(3) the -l label; (4) share name/port. Next run needs root: capture backupd's log with the
+app's exact settings, start the backup once as the user and once as root, and dump the
+attributes of all 127.0.0.1 entries in the System keychain before and after.
+Do NOT read such an entry back with `security find-internet-password -w` from a shell: the
+access list excludes `security`, so macOS shows the user a keychain password prompt.

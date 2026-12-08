@@ -1,0 +1,176 @@
+import Foundation
+
+/// A private file-sharing server (Samba) on this Mac that Time Machine backs up to.
+///
+/// Time Machine accepts only a real disk or a network share, not a disk image, and it
+/// needs a filesystem where an open file can be renamed or deleted, which a mounted bucket
+/// is not. So the share's folder sits on the attached backup disk (a disk image whose
+/// pieces are stored in the bucket), and Time Machine reaches it at 127.0.0.1.
+/// The server runs as the logged-in user and accepts connections from this Mac only.
+public final class ShareServer {
+    public let folder: URL            // what is shared
+    public let directory: URL         // the server's own files (settings, state, log)
+    public let port: Int
+    public let user: String
+    public var share: String { Self.shareName(port: port) }
+    public var isRunning: Bool { process?.isRunning == true }
+    /// How much the server writes to its log (1 is quiet; 3 shows each sign-in and file opened).
+    public var logLevel = 1
+
+    private let password: String
+    private let smbd: String
+    private let pdbedit: String
+    private var process: Process?
+
+    /// One share name per port, so two drives' logins never collide in the keychain.
+    public static func shareName(port: Int) -> String { "hd\(port)" }
+
+    public static var smbdPath: String? {
+        ["/opt/homebrew/sbin/samba-dot-org-smbd", "/usr/local/sbin/samba-dot-org-smbd",
+         "/opt/homebrew/sbin/smbd", "/usr/local/sbin/smbd"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+    public static var isInstalled: Bool { smbdPath != nil && Shell.find("pdbedit") != nil }
+
+    /// The server's own folder holds Unix sockets, whose full path must stay under about
+    /// 100 characters, or the server exits without a word. So it lives in the short per-user
+    /// temporary folder, not under Application Support.
+    public static func directory(port: Int) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("hd\(port)")
+    }
+
+    public init(folder: URL, port: Int, password: String, user: String = NSUserName(), directory: URL? = nil) throws {
+        let directory = directory ?? Self.directory(port: port)
+        guard let smbd = Self.smbdPath, let pdbedit = Shell.find("pdbedit") else {
+            throw DriveError.command("Samba is not installed (brew install samba)")
+        }
+        self.folder = folder; self.directory = directory; self.port = port
+        self.password = password; self.user = user; self.smbd = smbd; self.pdbedit = pdbedit
+    }
+
+    var configuration: String {
+        let d = directory.path
+        return """
+        [global]
+          smb ports = \(port)
+          bind interfaces only = yes
+          interfaces = lo0
+          hosts allow = 127.0.0.1 ::1
+          hosts deny = ALL
+          private dir = \(d)/private
+          state directory = \(d)/state
+          lock directory = \(d)/lock
+          pid directory = \(d)/pid
+          cache directory = \(d)/cache
+          ncalrpc dir = \(d)/rpc
+          log file = \(d)/log
+          max log size = 2000
+          log level = \(logLevel)
+          security = user
+          map to guest = never
+          server role = standalone server
+          server min protocol = SMB3
+          vfs objects = catia fruit streams_xattr
+          fruit:metadata = stream
+          fruit:model = MacSamba
+          fruit:aapl = yes
+          ea support = yes
+          nt acl support = no
+          store dos attributes = no
+          map archive = no
+          map readonly = no
+          disable spoolss = yes
+          load printers = no
+        [\(share)]
+          path = \(folder.path)
+          read only = no
+          valid users = \(user)
+          force user = \(user)
+          fruit:time machine = yes
+
+        """
+    }
+
+    /// Start the server and wait until it accepts connections.
+    public func start() throws {
+        stop()
+        stopLeftovers()
+        let manager = FileManager.default
+        try? manager.removeItem(at: directory)             // a fresh login database every start
+        for name in ["private", "state", "lock", "pid", "cache", "rpc"] {
+            try manager.createDirectory(at: directory.appendingPathComponent(name), withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+        }
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let conf = directory.appendingPathComponent("smb.conf")
+        try configuration.write(to: conf, atomically: true, encoding: .utf8)
+        let added = Shell.run(pdbedit, ["-s", conf.path, "-a", "-t", "-u", user], input: "\(password)\n\(password)\n")
+        guard added.succeeded else { throw DriveError.command("Could not set up the backup share's login.") }
+
+        let launch = Process()
+        launch.executableURL = URL(fileURLWithPath: smbd)
+        launch.arguments = ["-s", conf.path, "-F", "--no-process-group", "-l", directory.path]
+        launch.standardInput = FileHandle.nullDevice
+        launch.standardOutput = FileHandle.nullDevice
+        launch.standardError = FileHandle.nullDevice
+        try launch.run()
+        process = launch
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if !launch.isRunning { break }
+            if Self.accepts(port: port) { return }
+            usleep(200_000)
+        }
+        stop()
+        throw DriveError.command("The backup share did not start. See \(directory.path)/log.")
+    }
+
+    public func stop() {
+        guard let process else { return }
+        self.process = nil
+        guard process.isRunning else { return }
+        process.terminate()
+        let deadline = Date().addingTimeInterval(10)
+        while process.isRunning && Date() < deadline { usleep(100_000) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
+
+    /// A server left by an app that was force-quit still holds the port. Stop it.
+    private func stopLeftovers() {
+        let conf = directory.appendingPathComponent("smb.conf").path
+        let listing = Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output
+        for line in listing.split(separator: "\n") where line.contains("smbd") && line.contains("-s \(conf) ") {
+            if let pid = Int32(line.split(separator: " ").first ?? "") { kill(pid, SIGTERM) }
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while Self.accepts(port: port) && Date() < deadline { usleep(200_000) }
+    }
+
+    /// True when something on this Mac accepts connections on `port`.
+    public static func accepts(port: Int) -> Bool {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = in_port_t(port).bigEndian
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+            }
+        }
+    }
+
+    /// A port nothing is using, starting from the customary one for this app.
+    public static func freePort(from first: Int = 4455) -> Int {
+        (first..<(first + 200)).first { !accepts(port: $0) } ?? first
+    }
+
+    /// A password of letters and digits only, so it can sit in an address unescaped.
+    public static func generatePassword() -> String {
+        let letters = Array("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        var generator = SystemRandomNumberGenerator()
+        return String((0..<28).map { _ in letters.randomElement(using: &generator)! })
+    }
+}
