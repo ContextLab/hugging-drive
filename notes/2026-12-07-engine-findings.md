@@ -304,3 +304,8 @@ Tests: 21 pass; suite ran ~105 s instead of ~55 s after the stuck processes appe
 slowdown not proven; the 5 s/15 s gentle-unmount limit made no difference).
 A stable signing identity would stop the repeated prompts: user's decision, still open.
 README screenshots (all three) retaken from the demo.
+
+## 2026-12-08: app-path Time Machine test PASSED
+HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket passed (607 s):
+per-share account name fixed the wrong-password refusal. Destination removed by the test; no
+leftovers. Still open: a COMPLETED backup and a restore from it; real Hugging Face bucket; signing.
