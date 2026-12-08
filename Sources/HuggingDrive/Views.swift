@@ -253,7 +253,7 @@ struct AddDriveSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Keys").font(.system(size: 12.5, weight: .semibold))
                 Button("Get Keys From Hugging Face…") { fetchingKeys = true }
-                hint("Sign in on Hugging Face's own page and generate S3 credentials; they are filled in below. Or paste a pair you already have.")
+                hint("Sign in on Hugging Face's own page and generate S3 credentials; they are filled in below. Or paste the pair yourself: Hugging Face labels them AWS access key ID (starts with HFAK) and AWS secret access key. The token itself (starts with hf_) is not one of them.")
             }
             field("Access key ID") {
                 TextField("HFAK…", text: $accessKey).font(.system(.body, design: .monospaced))

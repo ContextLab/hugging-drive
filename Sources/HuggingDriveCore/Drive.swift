@@ -58,6 +58,21 @@ public struct Credentials: Equatable {
     public init(accessKey: String, secretKey: String) {
         self.accessKey = accessKey; self.secretKey = secretKey
     }
+
+    /// A mix-up that can be told from the keys' shape, before asking Hugging Face: its S3
+    /// access key IDs start with HFAK, and its access tokens (which are not S3 keys) with hf_.
+    public var mixUpOnHuggingFace: String? {
+        if accessKey.hasPrefix("hf_") || secretKey.hasPrefix("hf_") {
+            return "That is a Hugging Face access token (it starts with hf_), not an S3 key. On the token's menu choose Generate S3 credentials, and enter the AWS access key ID and AWS secret access key it shows."
+        }
+        if secretKey.hasPrefix("HFAK") {
+            return "The secret access key field holds an access key ID (it starts with HFAK). Enter the AWS secret access key shown beside it."
+        }
+        if !accessKey.hasPrefix("HFAK") {
+            return "A Hugging Face access key ID starts with HFAK. Enter the AWS access key ID from Generate S3 credentials."
+        }
+        return nil
+    }
 }
 
 /// Where a drive keeps things on this Mac.

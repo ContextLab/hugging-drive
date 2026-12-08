@@ -459,4 +459,16 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(problem.contains("does not recognize this access key ID"), problem)
         XCTAssertFalse(try DriveEngine.canOpen(drive, with: fake))
     }
+
+    func testKeyMixUpsAreNamedBeforeAskingHuggingFace() {
+        XCTAssertNil(Credentials(accessKey: "HFAKEXAMPLE0001", secretKey: "s3cretS3cretS3cretS3cret").mixUpOnHuggingFace)
+        XCTAssertTrue(Credentials(accessKey: "HFAKEXAMPLE0001", secretKey: "hf_abcdefghijklmnop").mixUpOnHuggingFace?
+            .contains("access token") ?? false)
+        XCTAssertTrue(Credentials(accessKey: "hf_abcdefghijklmnop", secretKey: "x").mixUpOnHuggingFace?
+            .contains("access token") ?? false)
+        XCTAssertTrue(Credentials(accessKey: "HFAKEXAMPLE0001", secretKey: "HFAKEXAMPLE0001").mixUpOnHuggingFace?
+            .contains("secret access key field") ?? false)
+        XCTAssertTrue(Credentials(accessKey: "AKIAEXAMPLE", secretKey: "s3cretS3cretS3cretS3cret").mixUpOnHuggingFace?
+            .contains("starts with HFAK") ?? false)
+    }
 }

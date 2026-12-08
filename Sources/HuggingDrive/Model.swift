@@ -79,6 +79,7 @@ final class AppModel: ObservableObject {
         let onHuggingFace = endpoint == nil
         let credentials = Credentials(accessKey: accessKey.trimmingCharacters(in: .whitespacesAndNewlines),
                                       secretKey: secretKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        if onHuggingFace, let mixUp = credentials.mixUpOnHuggingFace { return mixUp }
         let problem: String? = await Task.detached {
             if onHuggingFace, Privacy.isPubliclyReadable(namespace: drive.namespace, bucket: drive.bucket) {
                 return DriveError.bucketIsPublic(drive.bucketID).localizedDescription
