@@ -80,9 +80,12 @@ public final class DriveEngine {
         queue.sync {
             wanted = false
             if let process, process.isRunning {
-                process.terminate()                       // rclone unmounts on SIGTERM
-                let deadline = Date().addingTimeInterval(20)
-                while process.isRunning && Date() < deadline { usleep(100_000) }
+                unmountDirectly()
+                if isMounted {                            // last resort: rclone's own unmount
+                    process.terminate()
+                    let deadline = Date().addingTimeInterval(20)
+                    while process.isRunning && Date() < deadline { usleep(100_000) }
+                }
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
             process = nil
@@ -245,12 +248,22 @@ public final class DriveEngine {
     /// it (the app was force-quit), and a dead mount point that would block the next mount.
     /// Stopping that rclone loses nothing: its pending uploads are in the cache.
     private func forceUnmountIfStale() {
-        for pid in Self.mountProcesses(bucket: drive.bucket, mountPoint: mountPoint.path) {
-            kill(pid, SIGTERM)
-            let deadline = Date().addingTimeInterval(15)
-            while kill(pid, 0) == 0 && Date() < deadline { usleep(100_000) }
-            if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
-        }
+        let leftovers = Self.mountProcesses(bucket: drive.bucket, mountPoint: mountPoint.path)
+        if !leftovers.isEmpty { unmountDirectly() }
+        for pid in leftovers { kill(pid, SIGKILL) }
+        if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path], timeout: 20) }
+    }
+
+    /// Unmount with the system's own tool while rclone is still serving, so the unmount can
+    /// finish its writes. rclone is not asked to unmount: when it is told to stop it runs
+    /// `diskutil umount force` on the folder, and diskutil, given a folder that is no longer
+    /// a mount point, targets the volume the folder is on.
+    /// rclone is stopped outright afterwards; what it had not uploaded is in its cache.
+    /// Any unmount stalls while a program is held in a first access to the drive by macOS's
+    /// unanswered "files on a network volume" question, hence the time limits.
+    private func unmountDirectly() {
+        guard isMounted else { return }
+        Shell.run("/sbin/umount", [mountPoint.path], timeout: 5)
         if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path], timeout: 20) }
     }
 

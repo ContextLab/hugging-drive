@@ -10,6 +10,9 @@ final class AppModel: ObservableObject {
     @Published var uploads: [String: UploadStatus] = [:]
     @Published var notes: [String: String] = [:]          // per-drive status line for trouble
     @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
+    @Published var images: [String: Bool] = [:]           // drives that hold a backup image
+    private var looking: Set<String> = []
+    private var changes: [String: Int] = [:]              // counts state changes per drive
     @Published var busy: Set<String> = []                 // drives with a long action running
     @Published var selection: String?
     @Published var mountAtLogin = false
@@ -163,24 +166,57 @@ final class AppModel: ObservableObject {
     }
 
     private func stateChanged(_ id: String, _ state: DriveState) {
-        states[id] = state
-        guard state == .mounted, let drive = drives.first(where: { $0.id == id }) else { return }
-        giveDriveIcon(to: mountPoint(drive))
-        if drive.backup != nil { attachBackup(drive, readOnly: false) }
+        changes[id, default: 0] += 1
+        guard state == .mounted, let drive = drives.first(where: { $0.id == id }) else {
+            states[id] = state
+            return
+        }
+        // "Mounted" is shown once the drive has said whether it holds a backup image (or has
+        // taken more than two seconds to say), so the window never shows the wrong offer.
+        let change = changes[id]
+        Task {
+            if let found = await Self.exists(imagePath(drive), within: 2) { images[id] = found }
+            guard changes[id] == change else { return }    // the state moved on meanwhile
+            states[id] = .mounted
+            giveDriveIcon(to: mountPoint(drive))
+            if drive.backup != nil { attachBackup(drive, readOnly: false) }
+        }
+    }
+
+    private func imagePath(_ drive: Drive) -> String {
+        let name = drive.backup?.imageName ?? BackupImage(volumeName: "", sizeGB: 0).imageName
+        return mountPoint(drive).appendingPathComponent(name).path
+    }
+
+    /// Whether a file exists, asked off the main thread; nil when the answer takes too long.
+    nonisolated private static func exists(_ path: String, within seconds: TimeInterval) async -> Bool? {
+        await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var answered = false
+            func answer(_ value: Bool?) {
+                lock.lock(); defer { lock.unlock() }
+                if !answered { answered = true; continuation.resume(returning: value) }
+            }
+            DispatchQueue.global().async { answer(FileManager.default.fileExists(atPath: path)) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { answer(nil) }
+        }
     }
 
     /// Make a mounted volume show the gray drive icon in Finder and on the desktop, like
     /// other mounted drives. macOS keeps a volume's icon in the volume itself, so this
     /// writes `.VolumeIcon.icns` (and two small `._` files) once, at the top of the drive.
     func giveDriveIcon(to volume: URL) {
-        guard !FileManager.default.fileExists(atPath: volume.appendingPathComponent(".VolumeIcon.icns").path) else { return }
         let icon = DriveArtwork.image(pixels: 512)
-        Task.detached { _ = NSWorkspace.shared.setIcon(icon, forFile: volume.path, options: []) }
+        Task.detached {                                   // off the main thread: see imageExists
+            guard !FileManager.default.fileExists(atPath: volume.appendingPathComponent(".VolumeIcon.icns").path) else { return }
+            _ = NSWorkspace.shared.setIcon(icon, forFile: volume.path, options: [])
+        }
     }
 
     private func refresh() {
         for drive in drives {
             guard let engine = engines[drive.id], state(drive) == .mounted else { continue }
+            lookForImage(drive)
             Task.detached {
                 let status = engine.uploadStatus()
                 await MainActor.run { self.uploads[drive.id] = status }
@@ -200,9 +236,22 @@ final class AppModel: ObservableObject {
 
     // MARK: - Time Machine
 
-    func imageExists(_ drive: Drive) -> Bool {
-        let name = drive.backup?.imageName ?? BackupImage(volumeName: "", sizeGB: 0).imageName
-        return FileManager.default.fileExists(atPath: mountPoint(drive).appendingPathComponent(name).path)
+    /// Whether the drive holds a backup image, as last looked up. The window reads this while
+    /// drawing, so it must not touch the drive: a drive can be slow to answer, and macOS holds a
+    /// first access back until its "files on a network volume" question is answered.
+    func imageExists(_ drive: Drive) -> Bool { images[drive.id] ?? false }
+
+    private func lookForImage(_ drive: Drive) {
+        guard !looking.contains(drive.id) else { return }   // one question at a time per drive
+        looking.insert(drive.id)
+        let path = imagePath(drive)
+        Task.detached {
+            let found = FileManager.default.fileExists(atPath: path)
+            await MainActor.run {
+                self.looking.remove(drive.id)
+                if self.images[drive.id] != found { self.images[drive.id] = found }
+            }
+        }
     }
 
     func recoveryKey(_ drive: Drive) -> String? { store.recoveryKey(for: drive) }
@@ -266,6 +315,7 @@ final class AppModel: ObservableObject {
         switch result {
         case .failure(let error): return .failure(.command(error.localizedDescription))
         case .success(let volume):
+            images[drive.id] = true
             try? store.saveRecoveryKey(recoveryKey, for: updated)
             update(updated)
             backupVolumes[drive.id] = volume

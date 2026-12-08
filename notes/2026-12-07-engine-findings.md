@@ -283,3 +283,24 @@ A demo copy did not exit on SIGTERM: rclone's own `diskutil umount force` hung, 
 `umount -f` on the dead NFS mount never returned. Fix: Shell.run(timeout:), 20 s limit on the
 forced unmount, 60 s on hdiutil detach, and a 75 s watchdog that exits the app on quit or signal
 whatever the unmount does. Why diskutil hung in the first place is not known (not reproduced).
+
+## Correction: why quit hung (2026-12-07, ~23:55)
+The earlier note blamed diskutil. Real cause, from samples and the TCC log: the app's first file
+access on the mounted drive (NSWorkspace.setIcon in giveDriveIcon, and an lstat in imageExists ON
+THE MAIN THREAD from a view body) blocks in the kernel until the user answers macOS's
+"access files on a network volume" prompt (kTCCServiceSystemPolicyNetworkVolumes). tccd logs
+"Failed to match existing code requirement for subject com.contextlab.hugging-drive": ad hoc
+signing gives each build a new identity, so each build prompts again. While that access is
+pending, unmount (umount, umount -f, diskutil) stalls and the blocked process is unkillable
+(state U) until the prompt is answered. Each demo launch of a new build tonight left a prompt on
+screen; pids 3626 (demo) and 3679 (umount) are stuck until those are answered or the Mac restarts.
+Do NOT launch more demo copies of new builds while the user is away.
+Fixes: no drive access on the main thread (cached `images`, looked up off-main; "Mounted" waits
+at most 2 s for the first answer); Engine.stop unmounts with /sbin/umount itself (5 s gentle, then
+-f, 20 s) and then kills rclone, because rclone's own `diskutil umount force <folder>` targets the
+containing volume when the folder is no longer a mount point (seen by hand: "Volume Macintosh HD -
+Data on disk3s1 failed to unmount"; never run that by hand on a path not verified as mounted).
+Tests: 21 pass; suite ran ~105 s instead of ~55 s after the stuck processes appeared (cause of the
+slowdown not proven; the 5 s/15 s gentle-unmount limit made no difference).
+A stable signing identity would stop the repeated prompts: user's decision, still open.
+README screenshots (all three) retaken from the demo.

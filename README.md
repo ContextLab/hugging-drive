@@ -76,6 +76,7 @@ Adding the destination takes one administrator password. Besides `tmutil setdest
 
 - Started from the app's own code, the backup has not run yet. In three test runs Time Machine signed in to the share when the destination was added and was then refused with a wrong-password error when the backup started. The cause found in macOS's log: it keeps a sign-in in memory under "account at 127.0.0.1", without the port, and reuses it without reading the keychain; earlier hand tests had left one with a different password for the same account. Each share now signs in under its own account name (`hd<port>`, which the server maps to the logged-in user), so an old sign-in cannot match. That change is tested for file sharing but has not been run with Time Machine. `HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket` runs it (it asks for an administrator password twice and needs Full Disk Access for the terminal).
 - The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
+- The app is signed ad hoc, so macOS sees every new build as a different app and asks again whether it may "access files on a network volume" (and forgets Full Disk Access). Until that question is answered, the app's first access to a mounted drive waits, and unmounting or quitting can take up to 75 seconds.
 - No restore of a real Time Machine backup has been run, with Migration Assistant or otherwise.
 - Nothing here has run against Hugging Face's own S3 gateway.
 
