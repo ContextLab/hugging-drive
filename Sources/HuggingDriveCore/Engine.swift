@@ -288,6 +288,11 @@ public final class DriveEngine {
             "--volname", drive.name,
             "--vfs-cache-mode", "full",                   // every write lands on disk first
             "--vfs-cache-max-size", "\(drive.cacheLimitGB)G",
+            // Hugging Face's gateway keeps no modification time on an object. Without these,
+            // rclone fails to read one each time it opens a file that is already in the bucket,
+            // takes its cached copy for out of date and downloads the file again (seen 2026-12-08:
+            // 2,100 re-downloads of 8 MB pieces in ten minutes). Compare by size and checksum.
+            "--vfs-fast-fingerprint", "--use-server-modtime",
             "--vfs-write-back", "\(writeBackSeconds)s",
             "--cache-dir", paths.cache(for: drive).path,
             "--log-file", paths.log(for: drive).path, "--log-level", "INFO",
