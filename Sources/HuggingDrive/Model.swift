@@ -22,6 +22,7 @@ final class AppModel: ObservableObject {
     private let endpoint: String?
     private var engines: [String: DriveEngine] = [:]
     private var shares: [String: ShareServer] = [:]       // the share Time Machine connects to, per drive
+    private var pausedForUploads: Set<String> = []        // drives whose backup the cache limit paused
     private var timer: Timer?
     private let loginItem: LoginItem
 
@@ -231,20 +232,44 @@ final class AppModel: ObservableObject {
             }
             preparing[drive.id] = nil
             lookForImage(drive)
+            let caches = store.paths.caches
             Task.detached {
                 let status = engine.uploadStatus()
-                await MainActor.run { self.uploads[drive.id] = status }
+                let free = DiskGuard.freeBytes(at: caches)
+                await MainActor.run {
+                    self.uploads[drive.id] = status
+                    if let status { self.pace(drive, unsentBytes: status.unsentBytes, freeBytes: free) }
+                }
             }
-            // Keep local disk from filling while uploads lag behind a backup.
-            if backupVolumes[drive.id] != nil,
-               DiskGuard.shouldPauseBackup(freeBytes: DiskGuard.freeBytes(at: store.paths.caches),
-                                           pendingUploads: uploads[drive.id]?.pending ?? 0) {
+        }
+    }
+
+    private static let pausedNote = "Backup paused until uploads catch up"
+
+    /// Keep the drive's cache within its limit, data not yet uploaded included: pause this
+    /// drive's Time Machine backup while the bucket catches up, and go on once it has.
+    private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64) {
+        guard let port = drive.backup?.sharePort else { return }
+        let share = ShareServer.shareName(port: port), id = drive.id
+        switch DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: Int64(drive.cacheLimitGB) * 1_000_000_000,
+                              freeBytes: freeBytes, paused: pausedForUploads.contains(id)) {
+        case .pause:
+            Task.detached {
+                // Stop only a backup to this drive; other destinations are not ours to hold up.
+                guard let running = TimeMachine.runningDestinationID(),
+                      running == TimeMachine.destinationID(port: port, share: share) else { return }
                 TimeMachine.stopBackup()
-                notes[drive.id] = "Backup paused until uploads catch up"
-            } else if notes[drive.id] == "Backup paused until uploads catch up",
-                      (uploads[drive.id]?.pending ?? 0) == 0 {
-                notes[drive.id] = nil
+                await MainActor.run {
+                    self.pausedForUploads.insert(id)
+                    self.notes[id] = Self.pausedNote
+                }
             }
+        case .resume:
+            pausedForUploads.remove(id)
+            if notes[id] == Self.pausedNote { notes[id] = nil }
+            Task.detached { TimeMachine.startBackup(port: port, share: share) }
+        case .keep:
+            break
         }
     }
 

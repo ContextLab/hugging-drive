@@ -24,7 +24,8 @@ public enum DriveState: Equatable {
 public struct UploadStatus: Equatable {
     public var inProgress: Int
     public var queued: Int
-    public var cacheBytes: Int64
+    public var cacheBytes: Int64      // everything in the cache, uploaded or not
+    public var unsentBytes: Int64     // written here and not yet in the bucket
     public var pending: Int { inProgress + queued }
 }
 
@@ -160,8 +161,21 @@ public final class DriveEngine {
     }
 
     public func uploadStatus() -> UploadStatus? {
+        guard let stats = control("vfs/stats"), let cache = stats["diskCache"] as? [String: Any],
+              let queue = control("vfs/queue") else { return nil }
+        let unsent = (queue["queue"] as? [[String: Any]] ?? [])
+            .reduce(Int64(0)) { $0 + ((($1["size"]) as? NSNumber)?.int64Value ?? 0) }
+        return UploadStatus(
+            inProgress: (cache["uploadsInProgress"] as? NSNumber)?.intValue ?? 0,
+            queued: (cache["uploadsQueued"] as? NSNumber)?.intValue ?? 0,
+            cacheBytes: (cache["bytesUsed"] as? NSNumber)?.int64Value ?? 0,
+            unsentBytes: unsent)
+    }
+
+    /// One call to rclone's control port; nil if rclone is not running or does not answer.
+    private func control(_ command: String) -> [String: Any]? {
         let port = queue.sync { controlPort }
-        guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)/vfs/stats") else { return nil }
+        guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)/\(command)") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpMethod = "POST"
         let login = Data("hd:\(controlPassword)".utf8).base64EncodedString()
@@ -169,20 +183,15 @@ public final class DriveEngine {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data("{}".utf8)
         let semaphore = DispatchSemaphore(value: 0)
-        var status: UploadStatus?
-        URLSession(configuration: .ephemeral).dataTask(with: request) { data, _, _ in
-            if let data,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let cache = json["diskCache"] as? [String: Any] {
-                status = UploadStatus(
-                    inProgress: (cache["uploadsInProgress"] as? NSNumber)?.intValue ?? 0,
-                    queued: (cache["uploadsQueued"] as? NSNumber)?.intValue ?? 0,
-                    cacheBytes: (cache["bytesUsed"] as? NSNumber)?.int64Value ?? 0)
+        var answer: [String: Any]?
+        URLSession(configuration: .ephemeral).dataTask(with: request) { data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200, let data {
+                answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             }
             semaphore.signal()
         }.resume()
         semaphore.wait()
-        return status
+        return answer
     }
 
     /// rclone's settings for a drive. The keys travel in the environment: not on the

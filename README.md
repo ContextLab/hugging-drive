@@ -67,7 +67,7 @@ The app checks that the bucket is private and that the keys can list it, saves t
 5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), and reopen the app if macOS asks.
 6. Click **Add to Time Machine** and enter an administrator password.
 
-Time Machine then backs up to the drive like any other destination. The first backup uploads everything and moves at the speed of your connection.
+Time Machine then backs up to the drive like any other destination. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see Known limits).
 
 ## Restore
 
@@ -115,7 +115,7 @@ The drive icon is made at run time from the Mac's own network-drive icon, turned
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - Quitting, unmounting or updating the app stops a running Time Machine backup first and waits for Time Machine to close it. If the app crashes or is force-quit, its helpers keep serving the backup, and the next launch takes them down in the same order. If the Mac loses power or the helpers themselves are killed in the middle of a backup, that backup can be damaged beyond repair and has to be started again.
 - After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache holds around 5,000). The window shows the progress.
-- The cache limit is not a hard ceiling: files that have not uploaded yet cannot be dropped, so the cache can pass the limit while a backup writes faster than the connection uploads.
+- Files that have not uploaded yet cannot be dropped from the cache. Time Machine usually writes faster than a home connection uploads, so the app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; the drive shows "Backup paused until uploads catch up" meanwhile. It also pauses the backup when the Mac has less than 5 GB free. Ordinary copies into the drive are not held back and can still take the cache past its limit.
 - Each piece of the backup disk has a 4 KB companion file beside it in the bucket, so the bucket holds about twice as many objects as pieces.
 
 ## Develop

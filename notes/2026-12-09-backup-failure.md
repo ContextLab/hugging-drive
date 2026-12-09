@@ -58,3 +58,29 @@
   backpressure (unknown whether Time Machine's flush timeout survives the waits); app pauses
   Time Machine (tmutil stopbackup / startbackup) when the backlog passes a limit; cache on an
   external disk.
+
+# 2026-12-09 ~16:45-17:10: fix 3, unsent data counts against the cache limit
+
+- User: "the cache should be included in whatever limit is in the app (in this case 20GB)".
+  User ran `sudo tmutil disable` (automatic backups off) until the fix is in; I stopped the
+  16:44 hourly attempt with `tmutil stopbackup`.
+- Free space: Finder said 66 GB ("important usage" counts purgeable snapshots/caches); actually
+  free was 40 GB (18.7 GB at the failure). The old DiskGuard used Finder's figure and a 5 GB
+  floor, so it never fired.
+- Tried and ruled out: cache inside a fixed-size disk image (scratch boundedcache.sh, 1 GB
+  image, 5 MB/s upload, 3 GB of 8 MB bands with fsync): rclone returned "no space left on
+  device" to NFS writes after 124 bands. It waits for space only when opening/resetting files
+  (item.go), never in WriteAt.
+- rclone's `vfs/queue` control command lists every waiting upload with its size: 93,411 entries,
+  370.5 GiB, answered in 0.16 s on the live drive. `vfs/stats` bytesUsed counts uploaded files
+  too and refreshes only once a minute.
+- Fix: UploadStatus.unsentBytes (sum of vfs/queue sizes). DiskGuard.pace: pause at 75% of the
+  limit or < 5 GB actually free (volumeAvailableCapacity), resume a backup it paused at 50%.
+  The app stops only a backup running to this drive's destination (tmutil status DestinationID
+  vs destinationinfo), and restarts it with startbackup --destination.
+- Tests: testUnsentBytesAreCountedUntilUploaded (real mount; macOS adds a 4 KB "._" file per
+  file over NFS, so the queue holds 24 MiB + 12 KB for three 8 MB files),
+  testBackupPausesWhenUnsentDataNearsTheCacheLimitAndResumesWhenItDrains,
+  testTimeMachineDestinationAndRunningBackupAreReadFromItsOutput.
+- The 370 GiB backlog must drain (~13 h at ~8 MB/s) before the guard lets a backup run again.
+- scripts/rclone-rc.sh PID COMMAND: calls the live rclone's control port without printing the login.

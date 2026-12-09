@@ -29,17 +29,37 @@ public struct LoginItem {
     public func disable() { try? FileManager.default.removeItem(at: plist) }
 }
 
-/// Decides when a running backup should pause so local disk does not fill while
-/// uploads lag behind what Time Machine is writing.
+public enum BackupPace: Equatable { case pause, resume, keep }
+
+/// Decides when a backup should pause so the drive's cache stays within its limit, and when
+/// it may go on. Hugging Face took ~8-15 MB/s while Time Machine wrote 40-60 MB/s: data not
+/// yet uploaded cannot leave the cache, so it grew to 397 GB against a 20 GB limit and filled
+/// the disk (2026-12-09). rclone has no way to make writes wait, so the app pauses Time
+/// Machine instead.
 public enum DiskGuard {
     public static let minimumFreeBytes: Int64 = 5_000_000_000
+    /// Pause at 75% of the limit: the rest is room for what Time Machine writes while it stops.
+    public static let pauseFraction = 0.75
+    /// Go on at 50%: each restart spends minutes checking before it copies, and uploads keep
+    /// going meanwhile, so the bucket never waits on the backup.
+    public static let resumeFraction = 0.5
 
-    public static func shouldPauseBackup(freeBytes: Int64, pendingUploads: Int) -> Bool {
-        pendingUploads > 0 && freeBytes < minimumFreeBytes
+    /// `.pause` whenever the backup must not run (also when Time Machine has started again on
+    /// its own); `.resume` only for a backup this guard paused.
+    public static func pace(unsentBytes: Int64, limitBytes: Int64, freeBytes: Int64,
+                            paused: Bool) -> BackupPace {
+        let overLimit = Double(unsentBytes) >= Double(limitBytes) * pauseFraction
+        let diskLow = unsentBytes > 0 && freeBytes < minimumFreeBytes
+        if overLimit || diskLow { return .pause }
+        if paused, Double(unsentBytes) <= Double(limitBytes) * resumeFraction,
+           freeBytes >= minimumFreeBytes { return .resume }
+        return .keep
     }
 
+    /// Space that is free now. Finder's figure also counts what macOS could purge (local
+    /// snapshots, caches): 66 GB there when only 19 GB was free.
     public static func freeBytes(at url: URL) -> Int64 {
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? .max
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return values?.volumeAvailableCapacity.map(Int64.init) ?? .max
     }
 }

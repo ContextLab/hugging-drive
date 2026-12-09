@@ -202,16 +202,40 @@ public enum TimeMachine {
     /// Start a backup to the share on `port` only, whatever other destinations exist.
     @discardableResult
     public static func startBackup(port: Int, share: String) -> String {
-        let info = Shell.run(tmutil, ["destinationinfo"]).output
+        guard let id = destinationID(port: port, share: share) else {
+            return "Time Machine does not list this drive's backup share."
+        }
+        let result = Shell.run(tmutil, ["startbackup", "--destination", id])
+        return result.output + result.error
+    }
+
+    /// Time Machine's ID for the share on `port`, if it is one of its destinations.
+    public static func destinationID(port: Int, share: String) -> String? {
+        destinationID(in: Shell.run(tmutil, ["destinationinfo"]).output, port: port, share: share)
+    }
+
+    public static func destinationID(in info: String, port: Int, share: String) -> String? {
         var hit = false
         for line in info.split(separator: "\n") {
             if line.hasPrefix("URL") { hit = line.contains("@127.0.0.1:\(port)/\(share)") }
-            if line.hasPrefix("ID"), hit, let id = line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) {
-                let result = Shell.run(tmutil, ["startbackup", "--destination", id])
-                return result.output + result.error
-            }
+            if line.hasPrefix("ID"), hit,
+               let id = line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) { return id }
         }
-        return "Time Machine does not list this drive's backup share."
+        return nil
+    }
+
+    /// The destination a running backup is going to, or nil when none runs.
+    public static func runningDestinationID() -> String? {
+        runningDestinationID(in: Shell.run(tmutil, ["status"]).output)
+    }
+
+    public static func runningDestinationID(in status: String) -> String? {
+        guard status.contains("Running = 1") else { return nil }
+        for line in status.split(separator: "\n") where line.contains("DestinationID = ") {
+            return line.split(separator: "=").last?
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ;\""))
+        }
+        return nil
     }
 
     /// What Time Machine is doing right now: whether a backup runs and how much it has copied.

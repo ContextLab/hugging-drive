@@ -151,10 +151,76 @@ final class CoreTests: XCTestCase {
     }
 
     func testBackupPausesOnlyWhenDiskIsLowAndUploadsAreBehind() {
-        XCTAssertTrue(DiskGuard.shouldPauseBackup(freeBytes: 1_000_000_000, pendingUploads: 12))
-        XCTAssertFalse(DiskGuard.shouldPauseBackup(freeBytes: 1_000_000_000, pendingUploads: 0))
-        XCTAssertFalse(DiskGuard.shouldPauseBackup(freeBytes: 80_000_000_000, pendingUploads: 500))
+        let limit: Int64 = 20_000_000_000
+        XCTAssertEqual(DiskGuard.pace(unsentBytes: 96_000_000, limitBytes: limit,
+                                      freeBytes: 1_000_000_000, paused: false), .pause)
+        XCTAssertEqual(DiskGuard.pace(unsentBytes: 0, limitBytes: limit,
+                                      freeBytes: 1_000_000_000, paused: false), .keep)
+        XCTAssertEqual(DiskGuard.pace(unsentBytes: 4_000_000_000, limitBytes: limit,
+                                      freeBytes: 80_000_000_000, paused: false), .keep)
         XCTAssertGreaterThan(DiskGuard.freeBytes(at: Self.work), 0)
+    }
+
+    /// Hugging Face took ~8-15 MB/s while Time Machine wrote 40-60 MB/s: unsent data grew to
+    /// 397 GB against a 20 GB cache limit and the backup failed (2026-12-09). Unsent data
+    /// counts against the drive's cache limit.
+    func testBackupPausesWhenUnsentDataNearsTheCacheLimitAndResumesWhenItDrains() {
+        let limit: Int64 = 20_000_000_000, plenty: Int64 = 500_000_000_000
+        func pace(_ unsent: Int64, paused: Bool, free: Int64 = plenty) -> BackupPace {
+            DiskGuard.pace(unsentBytes: unsent, limitBytes: limit, freeBytes: free, paused: paused)
+        }
+        XCTAssertEqual(pace(14_000_000_000, paused: false), .keep)
+        XCTAssertEqual(pace(15_000_000_000, paused: false), .pause)       // 75% of the limit
+        XCTAssertEqual(pace(397_000_000_000, paused: false), .pause)
+        // Paused: wait for the backlog to fall to half the limit, not just under 75%,
+        // so each restart of Time Machine buys a real stretch of copying.
+        XCTAssertEqual(pace(15_000_000_000, paused: true), .pause)        // Time Machine may restart itself
+        XCTAssertEqual(pace(12_000_000_000, paused: true), .keep)
+        XCTAssertEqual(pace(10_000_000_000, paused: true), .resume)
+        XCTAssertEqual(pace(0, paused: true), .resume)
+        XCTAssertEqual(pace(0, paused: true, free: 1_000_000_000), .keep)  // disk still low
+        XCTAssertEqual(pace(0, paused: false), .keep)
+    }
+
+    func testTimeMachineDestinationAndRunningBackupAreReadFromItsOutput() {
+        let info = """
+        ====================================================
+        Name          : TMBackup
+        Kind          : Network
+        URL           : smb://USER@ChamNAS%28TimeMachine%29._smb._tcp.local./TMBackup
+        ID            : 48C9984F-F826-4ED6-9A98-93A6FFD55DE2
+        ====================================================
+        Name          : array
+        Kind          : Local
+        ID            : 4E599D0F-89B8-4E68-A015-EECDA6B159A6
+        > ==================================================
+        Name          : hd4455
+        Kind          : Network
+        URL           : smb://USER@127.0.0.1:4455/hd4455
+        ID            : 5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70
+        """
+        XCTAssertEqual(TimeMachine.destinationID(in: info, port: 4455, share: "hd4455"),
+                       "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70")
+        XCTAssertNil(TimeMachine.destinationID(in: info, port: 4456, share: "hd4456"))
+        let running = """
+        Backup session status:
+        {
+            BackupPhase = Copying;
+            ClientID = "com.apple.backupd";
+            DestinationID = "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70";
+            Running = 1;
+        }
+        """
+        XCTAssertEqual(TimeMachine.runningDestinationID(in: running), "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70")
+        let idle = """
+        Backup session status:
+        {
+            ClientID = "com.apple.backupd";
+            Percent = "-1";
+            Running = 0;
+        }
+        """
+        XCTAssertNil(TimeMachine.runningDestinationID(in: idle))
     }
 
     func testKeysAreCheckedBeforeADriveIsAdded() throws {
@@ -198,6 +264,27 @@ final class CoreTests: XCTestCase {
         }
         engine.stop()
         XCTAssertFalse(engine.isMounted)
+    }
+
+    /// The cache limit guard needs the bytes not yet in the bucket, not the cache's size:
+    /// files already uploaded stay in the cache until the cleaner needs their room.
+    func testUnsentBytesAreCountedUntilUploaded() throws {
+        let engine = try engine("unsent")
+        engine.writeBackSeconds = 25
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        for i in 0..<3 {
+            try randomData(8).write(to: engine.mountPoint.appendingPathComponent("unsent-\(i).bin"))
+        }
+        // The three files, plus a 4 KB "._" file macOS writes beside each over NFS.
+        let written: Int64 = 3 * 8 * 1_048_576
+        wait("queued") { (written...written + 65_536).contains(engine.uploadStatus()?.unsentBytes ?? 0) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.appendingPathComponent("unsent-0.bin").path))
+        wait("uploaded", seconds: 90) { engine.uploadStatus()?.unsentBytes == 0 }
+        for i in 0..<3 {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: store.appendingPathComponent("unsent-\(i).bin").path))
+        }
+        engine.stop()
     }
 
     func testKilledMountComesBackAndFinishesUploads() throws {
