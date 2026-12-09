@@ -37,3 +37,24 @@
 - Rate between checks: 1-2 GB/10 min early on (small files), later 25-35 GB/10 min
   (~40-60 MB/s). Time Machine estimated ~5.6 h remaining.
 - A second watch runs until the backup ends or fails.
+
+# 2026-12-09 16:07: failed after 557 GB (5 h 13 min copying): the cache filled the disk
+
+- Same -60 flush timeouts in diskimagesiod at 16:07:20. Not the per-request slowness this time.
+- rclone's cache: 397 GiB, 100,250 files waiting to upload, "uploading 4" (default --transfers 4).
+  `--vfs-cache-max-size 20G` cannot evict dirty files, so the cache grows without limit.
+  Internal disk (2 TB container): 99.1% used, 18.7 GB free. A first backup of 1.5 TB cannot fit
+  on the disk alongside its own source data.
+- Upload rate from the log: ~100-150 bands/min (~7-10 MB/s). Time Machine wrote 40-60 MB/s.
+- scripts/upload-throughput.sh (8 MB objects, real bucket, _hd_speedtest/ removed afterwards,
+  live rclone also uploading): transfers 4: 2.5 MB/s, 16: 8.7 MB/s, 32: 8.0 MB/s. The uplink
+  caps near ~15 MB/s total, so more parallel uploads cannot keep up: writes need backpressure.
+- rclone v1.76.0 source (vfs/vfscache): writers block in KickCleaner only on a real ENOSPC from
+  the cache filesystem, then wait while the cleaner frees space (uploads make items clean).
+  No flag throttles writes by dirty size.
+- Draining the backlog at ~8 MB/s: ~14 h. AutoBackup is on (3600 s): the next hourly attempt
+  resumes and can fill the boot disk.
+- Options: cache on a size-limited volume (APFS quota volume or fixed-size image) so ENOSPC gives
+  backpressure (unknown whether Time Machine's flush timeout survives the waits); app pauses
+  Time Machine (tmutil stopbackup / startbackup) when the backlog passes a limit; cache on an
+  external disk.
