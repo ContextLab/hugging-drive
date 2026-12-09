@@ -266,6 +266,26 @@ final class CoreTests: XCTestCase {
         XCTAssertLessThan(big, max(small * 2, 0.5), "writes slow down with the number of files in the folder")
     }
 
+    func testMountMovesDataInLargeRequests() throws {
+        // rclone's NFS server opens the file and saves its cache record for every request.
+        // At macOS's default 32 KB that is ~32,000 of each per GB, and the backup disk's
+        // writes could not keep up with Time Machine (2026-12-09). The kernel must report
+        // 1 MB requests for the mount.
+        let engine = try engine("bigrequests")
+        engine.start()
+        defer { engine.stop() }
+        wait("mount") { engine.state == .mounted }
+        let stats = Shell.run("/usr/bin/nfsstat", ["-m", engine.mountPoint.path]).output
+        XCTAssertTrue(stats.contains("rsize=1048576"), stats)
+        XCTAssertTrue(stats.contains("wsize=1048576"), stats)
+        let data = randomData(64)
+        let file = engine.mountPoint.appendingPathComponent("big-requests.bin")
+        try data.write(to: file)
+        wait("upload") { FileManager.default.fileExists(atPath: self.store.appendingPathComponent("big-requests.bin").path) }
+        wait("whole file uploaded") { self.sha(self.store.appendingPathComponent("big-requests.bin")) ==
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    }
+
     func testMountLeftByAForceQuitAppIsReplaced() throws {
         // First engine mounts; then it is abandoned without stop(), as when the app is force-quit.
         let first = try engine("orphan")

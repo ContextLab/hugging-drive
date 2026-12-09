@@ -287,6 +287,11 @@ public final class DriveEngine {
         launch.arguments = [
             "nfsmount", "HD:\(drive.bucket)", mountPoint.path,
             "-o", "locallocks",                           // disk images need file locks
+            // rclone opens the file and saves its cache record for every NFS request. At the
+            // default 32 KB that is ~32,000 of each per GB (each also inspected by any
+            // real-time malware scanner): sustained writes ran at 24-108 MB/s and Time
+            // Machine's flushes timed out (2026-12-09). 1 MB requests: ~290 MB/s.
+            "-o", "rsize=1048576", "-o", "wsize=1048576",
             "--volname", drive.name,
             "--vfs-cache-mode", "full",                   // every write lands on disk first
             "--vfs-cache-max-size", "\(drive.cacheLimitGB)G",

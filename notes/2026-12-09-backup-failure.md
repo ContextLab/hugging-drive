@@ -8,3 +8,23 @@
   hours; check `/usr/bin/log show --predicate 'process == "diskimagesiod"'` for `-60`.
 - Full suite: 27 tests, 26 pass, 1 opt-in skipped. The new test needs its own bucket made
   before the test S3 server starts (`rclone serve s3` caches listings).
+
+# 2026-12-09 ~09:50: failed AGAIN after 12 min (same -60 flush timeout), fresh rclone
+
+- So the handle cache was not the whole story. Time Machine's own image uses 1 GB bands
+  (`band-size` 1048522752), so one band flush can carry up to 1 GB down the stack.
+- Live measurements: bucket mount sustained 24-116 MB/s (varies with load); backup volume 48
+  MB/s, F_FULLFSYNC of 1 GB dirty 9.7 s. Through the live share once: 2 GB at ~1.4 MB/s for
+  10 min then a burst, and close() failed with EIO (same shape as Time Machine's failure).
+  Samba over a plain local folder: 1 GB + fsync < 1 s. Samba (same settings) over a folder on
+  the backup volume: 1 GB in 11.6 s + fsync 3.4 s. The slowdown is intermittent.
+- Goroutine dumps from the live rclone (control port, debug/pprof/goroutine?debug=2) during a
+  write: every NFS WRITE runs vfs OpenFile -> Item.Open -> _createFile/_save (go-nfs is
+  stateless). At the default 32 KB wsize that is ~32k opens + cache-record saves per GB.
+  Malwarebytes real-time protection (RTProtectionDaemon, ES client) sat at 62-75% CPU; rclone
+  at 99%.
+- Fix 2: mount with `-o rsize=1048576 -o wsize=1048576`. Throwaway S3 mount: 2 GB sustained
+  19.0 s at 32 KB vs 1.3 s at 1 MB; 1 GB verified by sha256 in the bucket. Test
+  testMountMovesDataInLargeRequests checks the kernel's negotiated sizes and an upload.
+- Not tested: whether Malwarebytes exclusions would help further (user's decision).
+- `log` in zsh is a builtin: use /usr/bin/log.
