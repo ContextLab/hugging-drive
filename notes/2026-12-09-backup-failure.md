@@ -28,3 +28,12 @@
   testMountMovesDataInLargeRequests checks the kernel's negotiated sizes and an upload.
 - Not tested: whether Malwarebytes exclusions would help further (user's decision).
 - `log` in zsh is a builtin: use /usr/bin/log.
+
+# 2026-12-09 10:43-13:44: first run with fix 2 (1 MB NFS requests)
+
+- Started 10:43 (`tmutil startbackup --destination 5AE97FEB-...`). Copying from 10:54.
+- 13:44: still Copying, 252.9 GB of 1525 GB (34%), 2.79M of 13.7M files, no diskimagesiod
+  -60 timeouts. Earlier runs failed 12 min and ~3 h into copying.
+- Rate between checks: 1-2 GB/10 min early on (small files), later 25-35 GB/10 min
+  (~40-60 MB/s). Time Machine estimated ~5.6 h remaining.
+- A second watch runs until the backup ends or fails.
