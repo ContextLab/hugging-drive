@@ -355,3 +355,28 @@ required"; /api/buckets/<ns>/<missing> answers 401.
 - Still owed: a completed backup; a restore; hard-interruption durability; cache ceiling; clearing cache entries for files deleted from the drive.
 
 - After a crash or force-quit the app's rclone and smbd keep running, and the next launch used to kill them under a possibly running backup. `releaseBackup()` now runs first (letGo, stop leftover smbd, detach the disk). Tested only by the suite's force-quit test without a backup; NOT yet tried with a real backup running. Committed, not installed (backup in progress).
+
+## 2026-12-09: backup failed twice: rclone's NFS handle cache (FIXED in code)
+
+- Time Machine log: 05:09:44 and 08:06:27, Time Machine's own image on the share: `fsync failed
+  wih error -60` (ETIMEDOUT) on bands, "irrecoverable I/O error", image dropped. Results:
+  BACKUP_FAILED_DISCONNECTED_DISK_IMAGE (70) -> TARGETVOL_NOT_FOUND (18) at 05:10, then
+  BACKUP_FAILED_DISCONNECTED_NETWORK (26) at 08:07 after ~3 h. Read the log with /usr/bin/log
+  (`log` in zsh is a builtin and fails with "too many arguments").
+- Measured on the live rclone (22 h old): 8 MB in-place write + fsync on the bucket mount took
+  ~2.5 s (~3 MB/s) with rclone at 100% CPU; a fresh rclone with the same flags and an S3
+  backend: 0.05 s. Outer backup volume: fsync 4-6 s per 8 MB, one F_FULLFSYNC 26 s.
+- Cause, reproduced: rclone's default `--nfs-cache-type memory` costs each NFS request time in
+  proportion to the number of handles given out (one per file touched; the bucket has 64,804
+  band entries incl. `._` twins). After listing 25,000 files writes were 4x slower, after
+  65,000 ~7x, in ANY folder. `--nfs-cache-type disk` keeps writes flat (0.06 s at 65k).
+  It is not folder size: without the listing a 40k folder was fast.
+- Listing a big folder stays slow with either cache type (20k: 12 s, 65k: 134-141 s,
+  quadratic). Time Machine opens bands by name, so this does not block backups; do not
+  `ls` the bands folder on the live mount (took 4 min 44 s).
+- Fix: `--nfs-cache-type disk` (handle files under <cache>/serve-nfs-handle-cache-disk; also
+  keeps handles valid across an rclone restart). Test testBandWritesStayFastInAFolderOfManyBands
+  failed before (0.29 s -> 1.17 s) and passes after (0.34 s -> 0.35 s).
+- Also: rclone log reached 1 GB in a day (INFO logs every queued write). Now
+  `--log-file-max-size 100M --log-file-max-backups 1`; mount patience treats a shrunken log as
+  activity; the startup progress count starts over after a rotation.

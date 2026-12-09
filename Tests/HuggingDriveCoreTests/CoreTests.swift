@@ -8,6 +8,7 @@ final class CoreTests: XCTestCase {
     static var work: URL!
     static var server: Process!
     static let port = 18441
+    static let manyBands = 25_000
     static let credentials = Credentials(accessKey: "testkey", secretKey: "testsecret12345")
 
     override class func setUp() {
@@ -15,6 +16,15 @@ final class CoreTests: XCTestCase {
             .appendingPathComponent("hugging-drive-tests-\(UUID().uuidString.prefix(8))")
         try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/testbucket"),
                                                  withIntermediateDirectories: true)
+        // A bucket with one folder of many small objects, made before the server starts: the
+        // server caches its listings, so files added behind it later may not be seen.
+        let many = work.appendingPathComponent("store/bandbucket/manybands")
+        try! FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+        let piece = Data(count: 4096)
+        for i in 0..<manyBands {
+            FileManager.default.createFile(atPath: many.appendingPathComponent(String(i, radix: 16)).path,
+                                           contents: piece)
+        }
         server = Process()
         server.executableURL = URL(fileURLWithPath: Shell.find("rclone")!)
         server.arguments = ["serve", "s3", "--addr", "127.0.0.1:\(port)",
@@ -212,6 +222,48 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(sha(store.appendingPathComponent("crash.bin")),
                        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         engine.stop()
+    }
+
+    /// Seconds for `rounds` in-place 8 MB rewrites (each followed by fsync) of one file,
+    /// the way a disk image writes its bands.
+    func rewriteSeconds(_ file: URL, rounds: Int = 4) throws -> TimeInterval {
+        let block = randomData(8)
+        if !FileManager.default.fileExists(atPath: file.path) { try block.write(to: file) }
+        let fd = open(file.path, O_RDWR)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        let started = Date()
+        for _ in 0..<rounds {
+            let written = block.withUnsafeBytes { pwrite(fd, $0.baseAddress, block.count, 0) }
+            XCTAssertEqual(written, block.count)
+            XCTAssertEqual(fsync(fd), 0)
+        }
+        return Date().timeIntervalSince(started)
+    }
+
+    func testBandWritesStayFastInAFolderOfManyBands() throws {
+        // A Time Machine disk of 1.5 TB has ~65,000 bands (seen 2026-12-09). With rclone's
+        // default in-memory NFS handle cache each write cost time in proportion to the number
+        // of handles rclone had given out (one per band touched): writes slowed to ~3 MB/s,
+        // Time Machine's flushes over SMB timed out and the backup failed. Listing the folder
+        // hands out a handle for every file, as a long backup does; writes must then cost
+        // about what they cost before.
+        var bands = drive("manybands")
+        bands.bucket = "bandbucket"
+        let engine = try engine("manybands", drive: bands)
+        engine.start()
+        defer { engine.stop() }
+        wait("mount") { engine.state == .mounted }
+        let few = engine.mountPoint.appendingPathComponent("fewbands")
+        try FileManager.default.createDirectory(at: few, withIntermediateDirectories: true)
+        let small = try rewriteSeconds(few.appendingPathComponent("10"))
+        let listed = try FileManager.default.contentsOfDirectory(atPath: engine.mountPoint.appendingPathComponent("manybands").path)
+        XCTAssertEqual(listed.count, Self.manyBands)
+        let after = try rewriteSeconds(few.appendingPathComponent("10"))
+        let big = try rewriteSeconds(engine.mountPoint.appendingPathComponent("manybands/10"))
+        print("band rewrites: before \(small)s, after 25,000 handles \(after)s, in the big folder \(big)s")
+        XCTAssertLessThan(after, max(small * 2, 0.5), "writes slow down with the number of handles given out")
+        XCTAssertLessThan(big, max(small * 2, 0.5), "writes slow down with the number of files in the folder")
     }
 
     func testMountLeftByAForceQuitAppIsReplaced() throws {

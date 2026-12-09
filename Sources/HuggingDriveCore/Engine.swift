@@ -136,7 +136,9 @@ public final class DriveEngine {
     static func filesChecked(in log: URL, from start: UInt64) -> Int {
         guard let handle = try? FileHandle(forReadingFrom: log) else { return 0 }
         defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return 0 }
+        // rclone starts a new file when the log reaches its size limit: count that one whole.
+        let first = start <= size(of: log) ? start : 0
+        guard (try? handle.seek(toOffset: first)) != nil, let data = try? handle.readToEnd() else { return 0 }
         let marker = Data("vfs cache: queuing for upload".utf8)
         var count = 0
         var from = data.startIndex
@@ -293,9 +295,18 @@ public final class DriveEngine {
             // takes its cached copy for out of date and downloads the file again (seen 2026-12-08:
             // 2,100 re-downloads of 8 MB pieces in ten minutes). Compare by size and checksum.
             "--vfs-fast-fingerprint", "--use-server-modtime",
+            // rclone's default in-memory NFS handle cache costs every request time in
+            // proportion to the handles given out, one per file touched. A Time Machine disk
+            // has tens of thousands of bands: on 2026-12-09 writes had fallen to ~3 MB/s, Time
+            // Machine's flushes over SMB timed out twice (ETIMEDOUT) and the backup failed.
+            // The disk cache finds a handle by a hash of its path, and keeps handles valid
+            // across an rclone restart.
+            "--nfs-cache-type", "disk",
             "--vfs-write-back", "\(writeBackSeconds)s",
             "--cache-dir", paths.cache(for: drive).path,
             "--log-file", paths.log(for: drive).path, "--log-level", "INFO",
+            // At INFO rclone logs every write it queues: 1 GB in the first day of a backup.
+            "--log-file-max-size", "100M", "--log-file-max-backups", "1",
             "--retries", "10", "--low-level-retries", "20",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ]
@@ -334,7 +345,7 @@ public final class DriveEngine {
                 self.waitForMount(of: launch, until: deadline)
             } else {
                 let size = Self.size(of: self.paths.log(for: self.drive))
-                if size > self.logSeen {                  // still working: keep waiting
+                if size != self.logSeen {                 // still working (or log rotated): keep waiting
                     self.logSeen = size
                     self.waitForMount(of: launch, until: Date().addingTimeInterval(Self.mountPatience))
                 } else {
