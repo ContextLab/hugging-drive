@@ -274,7 +274,6 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(RateEstimate.text(seconds: 125), "2 min, 5 sec")
         XCTAssertEqual(RateEstimate.text(seconds: 0), "less than a minute")
         XCTAssertEqual(RateEstimate.text(seconds: 40), "less than a minute")
-        XCTAssertEqual(RateEstimate.text(seconds: nil), "estimating…")
     }
 
     func testTimeMachineDestinationAndRunningBackupAreReadFromItsOutput() {

@@ -23,9 +23,9 @@ public struct RateEstimate: Equatable {
         return Double(total - done) / rate
     }
 
-    /// "5 hr, 37 min", "2 min, 5 sec", "less than a minute", or "estimating…" with no estimate.
-    public static func text(seconds: TimeInterval?) -> String {
-        guard let seconds else { return "estimating…" }
+    /// "5 hr, 37 min", "2 min, 5 sec" or "less than a minute". With no estimate, say nothing
+    /// about time at all rather than "estimating".
+    public static func text(seconds: TimeInterval) -> String {
         if seconds < 60 { return "less than a minute" }
         let formatter = DateComponentsFormatter()
         var calendar = Calendar(identifier: .gregorian)
@@ -34,7 +34,7 @@ public struct RateEstimate: Equatable {
         formatter.unitsStyle = .short
         formatter.allowedUnits = [.day, .hour, .minute, .second]
         formatter.maximumUnitCount = 2
-        return formatter.string(from: seconds.rounded()) ?? "estimating…"
+        return formatter.string(from: seconds.rounded()) ?? "less than a minute"
     }
 }
 

@@ -269,9 +269,7 @@ struct DriveDetail: View {
 
     private var explanation: String {
         if let progress = model.preparing[drive.id], !mounted {
-            let done = min(progress.checked, progress.total).formatted()
-            let left = RateEstimate.text(seconds: model.preparingLeft[drive.id])
-            return "Checking \(done) of \(progress.total.formatted()) files (estimated time remaining: \(left)); upload is proceeding in parallel. Drive will appear when this is done."
+            return Self.checkingLine(progress, secondsLeft: model.preparingLeft[drive.id])
         }
         switch model.state(drive) {
         case .mounted:
@@ -286,6 +284,14 @@ struct DriveDetail: View {
         }
     }
 
+    /// "Checking 410 of 46,948 files (estimated time remaining: 1 hr, 8 min); upload is
+    /// proceeding in parallel. …" The parenthesis waits until there is a rate to go by.
+    static func checkingLine(_ progress: Preparation, secondsLeft: TimeInterval?) -> String {
+        let done = min(progress.checked, progress.total).formatted()
+        let left = secondsLeft.map { " (estimated time remaining: \(RateEstimate.text(seconds: $0)))" } ?? ""
+        return "Checking \(done) of \(progress.total.formatted()) files\(left); upload is proceeding in parallel. Drive will appear when this is done."
+    }
+
     /// "Copying files: 253 GB of 1.53 TB · 2,792,954 of 13,700,729 files · estimated time
     /// remaining: 5 hr, 37 min", from Time Machine's own report.
     static func backupDetail(_ status: TimeMachineStatus) -> String {
@@ -298,8 +304,8 @@ struct DriveDetail: View {
         if let files = status.files, let total = status.totalFiles, total > 0 {
             parts.append("\(files.formatted()) of \(total.formatted()) files")
         }
-        if status.fraction != nil {
-            parts.append("estimated time remaining: \(RateEstimate.text(seconds: status.secondsRemaining))")
+        if status.fraction != nil, let left = status.secondsRemaining {
+            parts.append("estimated time remaining: \(RateEstimate.text(seconds: left))")
         }
         return parts.joined(separator: " · ")
     }

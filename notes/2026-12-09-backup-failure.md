@@ -84,3 +84,15 @@
   testTimeMachineDestinationAndRunningBackupAreReadFromItsOutput.
 - The 370 GiB backlog must drain (~13 h at ~8 MB/s) before the guard lets a backup run again.
 - scripts/rclone-rc.sh PID COMMAND: calls the live rclone's control port without printing the login.
+
+# 2026-12-09 evening: UI changes (49f95bf and after)
+
+- About window, sidebar +/−/Edit with multi-select removal, file-check ETA, Time Machine
+  progress from `tmutil status`. The time-remaining parenthesis is left out until an estimate
+  exists (user: "estimating..." read oddly).
+- The startup "checking files" pass is rclone's own reload (vfs/vfscache cache.go reload ->
+  item.reload): one NewObject (HEAD) request per dirty file, sequential, ~12/s. Not resumable
+  from the app; files already uploaded are clean and skipped. With the cache limit in force a
+  restart checks at most ~15 GB of bands (~1,900 files, ~3 min). User agreed not to build
+  "reattach to a running rclone" since checks are now time-limited.
+- Installing restarts rclone, so hold installs while a long check runs.

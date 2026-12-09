@@ -109,6 +109,19 @@ final class AppFlowTests: XCTestCase {
         var checking = TimeMachineStatus()
         checking.running = true; checking.phase = "FindingChanges"
         XCTAssertEqual(DriveDetail.backupDetail(checking), "Finding changes")
+        var noEstimate = status
+        noEstimate.secondsRemaining = nil                      // Time Machine has not said yet
+        XCTAssertEqual(DriveDetail.backupDetail(noEstimate),
+                       "Copying files (33%) · 252.93 GB of 1.53 TB · 2,792,954 of 13,700,729 files")
+    }
+
+    /// No "(estimated time remaining: estimating…)": the parenthesis appears with the estimate.
+    func testCheckingLineShowsTimeLeftOnlyOnceItIsKnown() {
+        let progress = Preparation(checked: 410, total: 46_948)
+        XCTAssertEqual(DriveDetail.checkingLine(progress, secondsLeft: nil),
+                       "Checking 410 of 46,948 files; upload is proceeding in parallel. Drive will appear when this is done.")
+        XCTAssertEqual(DriveDetail.checkingLine(progress, secondsLeft: 4_080),
+                       "Checking 410 of 46,948 files (estimated time remaining: 1 hr, 8 min); upload is proceeding in parallel. Drive will appear when this is done.")
     }
 
     /// The sidebar's Edit mode removes several drives at once, after one confirmation.
