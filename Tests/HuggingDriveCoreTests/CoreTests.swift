@@ -182,6 +182,101 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(pace(0, paused: false), .keep)
     }
 
+    /// `tmutil status` during a real backup into a bucket (2026-12-09 13:44).
+    static let copyingStatus = """
+    Backup session status:
+    {
+        BackupPhase = Copying;
+        ClientID = "com.apple.backupd";
+        DateOfStateChange = "2026-12-09 15:47:38 +0000";
+        DestinationID = "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70";
+        DestinationMountPoint = "/Volumes/Backups of hypernet 12";
+        FirstBackup = 1;
+        FractionOfProgressBar = "0.9";
+        Progress =     {
+            Percent = "0.3360381892822079";
+            TimeRemaining = "20213.20112705596";
+            "_raw_Percent" = "0.3360381892822079";
+            "_raw_totalBytes" = 1525227376640;
+            bytes = 252928831488;
+            files = 2792954;
+            totalBytes = 1525227376640;
+            totalFiles = 13700729;
+        };
+        Running = 1;
+        attemptOptions = 18;
+    }
+    """
+
+    func testTimeMachineProgressIsReadFromItsStatus() {
+        let status = TimeMachineStatus(parsing: Self.copyingStatus)
+        XCTAssertTrue(status.running)
+        XCTAssertEqual(status.phase, "Copying")
+        XCTAssertEqual(status.phaseLabel, "Copying files")
+        XCTAssertEqual(status.destinationID, "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70")
+        XCTAssertEqual(status.fraction ?? 0, 0.3360381892822079, accuracy: 1e-12)
+        XCTAssertEqual(status.secondsRemaining ?? 0, 20213.20112705596, accuracy: 1e-6)
+        XCTAssertEqual(status.bytes, 252_928_831_488)
+        XCTAssertEqual(status.totalBytes, 1_525_227_376_640)
+        XCTAssertEqual(status.files, 2_792_954)
+        XCTAssertEqual(status.totalFiles, 13_700_729)
+
+        // Before copying there is no Progress block: no fraction, no counts.
+        let checking = TimeMachineStatus(parsing: """
+        Backup session status:
+        {
+            BackupPhase = HealthCheckFsck;
+            ClientID = "com.apple.backupd";
+            DestinationID = "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70";
+            Percent = "-1";
+            Running = 1;
+        }
+        """)
+        XCTAssertTrue(checking.running)
+        XCTAssertEqual(checking.phaseLabel, "Checking the backup disk")
+        XCTAssertNil(checking.fraction)
+        XCTAssertNil(checking.secondsRemaining)
+        XCTAssertNil(checking.totalFiles)
+
+        let idle = TimeMachineStatus(parsing: """
+        Backup session status:
+        {
+            ClientID = "com.apple.backupd";
+            Percent = "-1";
+            Running = 0;
+        }
+        """)
+        XCTAssertFalse(idle.running)
+        XCTAssertNil(idle.destinationID)
+        XCTAssertNil(idle.fraction)
+
+        // The real tool, on this Mac: whatever it says must parse without trouble.
+        let live = TimeMachineStatus.current()
+        if !live.running { XCTAssertNil(live.fraction) }
+    }
+
+    func testTimeLeftIsEstimatedFromTheRateSoFar() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var estimate = RateEstimate(at: start, done: 100)
+        XCTAssertNil(estimate.secondsRemaining(at: start.addingTimeInterval(2), done: 120, total: 1_000))  // too soon
+        // 600 more in 60 s is 10 a second: 300 left is 30 s.
+        XCTAssertEqual(estimate.secondsRemaining(at: start.addingTimeInterval(60), done: 700, total: 1_000) ?? 0,
+                       30, accuracy: 0.001)
+        XCTAssertNil(estimate.secondsRemaining(at: start.addingTimeInterval(60), done: 100, total: 1_000))  // no progress
+        XCTAssertEqual(estimate.secondsRemaining(at: start.addingTimeInterval(60), done: 1_000, total: 1_000), 0)
+        // A count that goes backwards (rclone started over) starts the estimate again.
+        estimate.restartIfBehind(at: start.addingTimeInterval(70), done: 5)
+        XCTAssertNil(estimate.secondsRemaining(at: start.addingTimeInterval(72), done: 25, total: 1_000))
+        XCTAssertEqual(estimate.secondsRemaining(at: start.addingTimeInterval(80), done: 105, total: 1_005) ?? 0,
+                       90, accuracy: 0.001)
+
+        XCTAssertEqual(RateEstimate.text(seconds: 20_213), "5 hr, 37 min")   // 5:36:53
+        XCTAssertEqual(RateEstimate.text(seconds: 125), "2 min, 5 sec")
+        XCTAssertEqual(RateEstimate.text(seconds: 0), "less than a minute")
+        XCTAssertEqual(RateEstimate.text(seconds: 40), "less than a minute")
+        XCTAssertEqual(RateEstimate.text(seconds: nil), "estimating…")
+    }
+
     func testTimeMachineDestinationAndRunningBackupAreReadFromItsOutput() {
         let info = """
         ====================================================

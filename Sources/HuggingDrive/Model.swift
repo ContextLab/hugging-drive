@@ -9,6 +9,11 @@ final class AppModel: ObservableObject {
     @Published var states: [String: DriveState] = [:]
     @Published var uploads: [String: UploadStatus] = [:]
     @Published var preparing: [String: Preparation] = [:]
+    @Published var preparingLeft: [String: TimeInterval] = [:]   // seconds, once there is a rate
+    @Published var timeMachine = TimeMachineStatus()       // what Time Machine reports right now
+    private var estimates: [String: RateEstimate] = [:]
+    private var destinations: [String: String] = [:]      // Time Machine's ID for each drive's share
+    private var askingTimeMachine = false
     @Published var notes: [String: String] = [:]          // per-drive status line for trouble
     @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
     @Published var images: [String: Bool] = [:]           // drives that hold a backup image
@@ -108,12 +113,18 @@ final class AppModel: ObservableObject {
     }
 
     /// Forget a drive on this Mac. The bucket and everything in it stay on Hugging Face.
-    func remove(_ drive: Drive) {
-        unmount(drive)
-        store.deleteSecrets(for: drive)
-        drives.removeAll { $0.id == drive.id }
+    func remove(_ drive: Drive) { remove([drive]) }
+
+    /// Unmount the drives and forget them on this Mac. Their buckets are left as they are.
+    func remove(_ gone: [Drive]) {
+        let ids = Set(gone.map(\.id))
+        for drive in gone {
+            unmount(drive)
+            store.deleteSecrets(for: drive)
+        }
+        drives.removeAll { ids.contains($0.id) }
         try? store.save(drives)
-        selection = drives.first?.id
+        if selection.map(ids.contains) ?? true { selection = drives.first?.id }
     }
 
     func update(_ drive: Drive) {
@@ -221,16 +232,17 @@ final class AppModel: ObservableObject {
     }
 
     private func refresh() {
+        refreshTimeMachine()
         for drive in drives {
             guard let engine = engines[drive.id] else { preparing[drive.id] = nil; continue }
             guard state(drive) == .mounted else {
                 Task.detached {
                     let progress = engine.preparation()
-                    await MainActor.run { self.preparing[drive.id] = progress }
+                    await MainActor.run { self.notePreparation(drive.id, progress) }
                 }
                 continue
             }
-            preparing[drive.id] = nil
+            notePreparation(drive.id, nil)
             lookForImage(drive)
             let caches = store.paths.caches
             Task.detached {
@@ -242,6 +254,44 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Keep the files-checked count, and the time left at the rate seen since checking began.
+    private func notePreparation(_ id: String, _ progress: Preparation?) {
+        preparing[id] = progress
+        guard let progress else { estimates[id] = nil; preparingLeft[id] = nil; return }
+        let now = Date()
+        var estimate = estimates[id] ?? RateEstimate(at: now, done: progress.checked)
+        estimate.restartIfBehind(at: now, done: progress.checked)
+        estimates[id] = estimate
+        preparingLeft[id] = estimate.secondsRemaining(at: now, done: progress.checked, total: progress.total)
+    }
+
+    /// Ask Time Machine how its backup is going, while any drive holds backups.
+    private func refreshTimeMachine() {
+        let shares = drives.compactMap { drive in drive.backup?.sharePort.map { (drive.id, $0) } }
+        guard !shares.isEmpty, !askingTimeMachine else { return }
+        askingTimeMachine = true
+        let known = destinations
+        Task.detached {
+            let status = TimeMachineStatus.current()
+            var found = known
+            for (id, port) in shares where found[id] == nil {
+                found[id] = TimeMachine.destinationID(port: port, share: ShareServer.shareName(port: port))
+            }
+            let ids = found
+            await MainActor.run {
+                self.timeMachine = status
+                self.destinations = ids
+                self.askingTimeMachine = false
+            }
+        }
+    }
+
+    /// Time Machine's report, when the backup it is running goes to this drive.
+    func backupProgress(_ drive: Drive) -> TimeMachineStatus? {
+        guard timeMachine.running, let id = destinations[drive.id], timeMachine.destinationID == id else { return nil }
+        return timeMachine
     }
 
     private static let pausedNote = "Backup paused until uploads catch up"

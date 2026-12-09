@@ -61,6 +61,13 @@ struct HuggingDriveApp: App {
             MainWindow().environmentObject(model)
         }
         .defaultSize(width: 860, height: 560)
+        .commands {
+            CommandGroup(replacing: .appInfo) { AboutCommand() }
+        }
+
+        Window("About Hugging Drive", id: "about") { AboutView() }
+            .windowResizability(.contentSize)
+            .windowStyle(.hiddenTitleBar)
 
         Settings {
             Form {
@@ -145,5 +152,13 @@ enum IconRenderer {
             FileHandle.standardError.write(Data("could not render the icon\n".utf8)); exit(1)
         }
         try? png.write(to: URL(fileURLWithPath: path))
+    }
+}
+
+/// The app menu's "About Hugging Drive", opening the app's own About window.
+struct AboutCommand: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("About Hugging Drive") { openWindow(id: "about"); NSApp.activate(ignoringOtherApps: true) }
     }
 }

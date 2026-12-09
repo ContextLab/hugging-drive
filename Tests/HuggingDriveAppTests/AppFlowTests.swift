@@ -1,6 +1,7 @@
 import XCTest
 import CryptoKit
 import WebKit
+import SwiftUI
 @testable import HuggingDrive
 @testable import HuggingDriveCore
 
@@ -15,8 +16,10 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/appbucket"),
-                                                 withIntermediateDirectories: true)
+        for bucket in ["appbucket", "removebucket1", "removebucket2", "removebucket3"] {
+            try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
+                                                     withIntermediateDirectories: true)
+        }
         server.executableURL = URL(fileURLWithPath: Shell.find("rclone")!)
         server.arguments = ["serve", "s3", "--addr", "127.0.0.1:\(port)", "--auth-key", "appkey,appsecret12345",
                             work.appendingPathComponent("store").path]
@@ -66,6 +69,85 @@ final class AppFlowTests: XCTestCase {
         let deadline = Date().addingTimeInterval(seconds)
         while !condition() && Date() < deadline { try? await Task.sleep(nanoseconds: 200_000_000) }
         XCTAssertTrue(condition(), "timed out waiting for: \(what)")
+    }
+
+    /// The About window links to the source and the lab. Rendered to a PNG for a look:
+    /// set HD_RENDER_DIR to keep it.
+    func testAboutWindowLinksToTheSourceAndTheLab() throws {
+        XCTAssertEqual(AboutView.repository.absoluteString, "https://github.com/ContextLab/hugging-drive")
+        XCTAssertEqual(AboutView.lab.absoluteString, "https://context-lab.com")
+        let renderer = ImageRenderer(content: AboutView().environment(\.colorScheme, .light).background(.white))
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.nsImage)
+        XCTAssertEqual(image.size.width, 380, accuracy: 1)
+        if let dir = ProcessInfo.processInfo.environment["HD_RENDER_DIR"],
+           let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("about.png"))
+        }
+    }
+
+    /// Time Machine's own report, as the Time Machine card words it.
+    func testBackupProgressLineUsesTimeMachinesOwnNumbers() {
+        let status = TimeMachineStatus(parsing: """
+        Backup session status:
+        {
+            BackupPhase = Copying;
+            DestinationID = "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70";
+            Progress =     {
+                Percent = "0.3360381892822079";
+                TimeRemaining = "20213.20112705596";
+                bytes = 252928831488;
+                files = 2792954;
+                totalBytes = 1525227376640;
+                totalFiles = 13700729;
+            };
+            Running = 1;
+        }
+        """)
+        XCTAssertEqual(DriveDetail.backupDetail(status),
+                       "Copying files (33%) · 252.93 GB of 1.53 TB · 2,792,954 of 13,700,729 files · estimated time remaining: 5 hr, 37 min")
+        var checking = TimeMachineStatus()
+        checking.running = true; checking.phase = "FindingChanges"
+        XCTAssertEqual(DriveDetail.backupDetail(checking), "Finding changes")
+    }
+
+    /// The sidebar's Edit mode removes several drives at once, after one confirmation.
+    func testSeveralDrivesAreRemovedTogetherAndTheirBucketsKept() async throws {
+        let model = model("remove")
+        for bucket in ["removebucket1", "removebucket2", "removebucket3"] {
+            let problem = await model.addDrive(bucketText: "tester/\(bucket)", accessKey: "appkey",
+                                               secretKey: "appsecret12345", cacheLimitGB: 1, mountAtLogin: false)
+            XCTAssertNil(problem)
+        }
+        XCTAssertEqual(model.drives.count, 3)
+        for drive in model.drives { await wait("mount \(drive.name)") { model.state(drive) == .mounted } }
+        let kept = model.drives[1]
+        let file = model.mountPoint(kept).appendingPathComponent("kept.txt")
+        try "still here".write(to: file, atomically: false, encoding: .utf8)
+        let gone = [model.drives[0], model.drives[2]]
+        try "in the bucket".write(to: model.mountPoint(gone[0]).appendingPathComponent("left.txt"),
+                                  atomically: false, encoding: .utf8)
+        let bucketFile = Self.work.appendingPathComponent("store/removebucket1/left.txt")
+        await wait("upload") { FileManager.default.fileExists(atPath: bucketFile.path) }
+        model.selection = gone[0].id
+
+        model.remove(gone)
+
+        XCTAssertEqual(model.drives.map(\.id), [kept.id])
+        XCTAssertEqual(model.store.load().map(\.id), [kept.id])
+        XCTAssertEqual(model.selection, kept.id)
+        for drive in gone {
+            XCTAssertNil(model.store.credentials(for: drive))
+            XCTAssertEqual(model.state(drive), .stopped)
+        }
+        XCTAssertNotNil(model.store.credentials(for: kept))
+        XCTAssertEqual(model.state(kept), .mounted)
+        await wait("unmounted") {
+            !Shell.run("/sbin/mount", []).output.contains(model.mountPoint(gone[0]).path)
+                && !Shell.run("/sbin/mount", []).output.contains(model.mountPoint(gone[1]).path)
+        }
+        XCTAssertEqual(try String(contentsOf: bucketFile), "in the bucket")   // the bucket is untouched
+        XCTAssertEqual(try String(contentsOf: file), "still here")
     }
 
     /// The key finder runs in a real web view. The page here is our own stand-in: Hugging

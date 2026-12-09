@@ -22,13 +22,24 @@ struct Card<Content: View>: View {
 
 struct MainWindow: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
     // `--show-add` opens the sheet at launch (used for the README screenshots).
     @State private var adding = CommandLine.arguments.contains("--show-add")
+    @State private var editing = false
+    @State private var marked: Set<String> = []          // drives ticked while editing
+    @State private var removing: [Drive] = []            // drives waiting for the confirmation
 
     var body: some View {
         NavigationSplitView {
             List(model.drives, selection: $model.selection) { drive in
                 HStack(spacing: 10) {
+                    if editing {
+                        Toggle("", isOn: Binding(
+                            get: { marked.contains(drive.id) },
+                            set: { on in if on { marked.insert(drive.id) } else { marked.remove(drive.id) } }))
+                            .toggleStyle(.checkbox).labelsHidden()
+                            .accessibilityLabel("Select \(drive.name)")
+                    }
                     DriveIcon(size: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(drive.name).font(.system(size: 13.5, weight: .semibold))
@@ -42,6 +53,7 @@ struct MainWindow: View {
                 .tag(drive.id)
             }
             .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { sidebarBar }
             .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 300)
         } detail: {
             // The detail states the room it needs. Without it the window could be narrower than
@@ -55,15 +67,64 @@ struct MainWindow: View {
             }
             .frame(minWidth: 560)
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { adding = true } label: { Label("Add Drive", systemImage: "plus") }
-                    .help("Add a drive")
-            }
-        }
         .navigationTitle("Hugging Drive")
         .sheet(isPresented: $adding) { AddDriveSheet() }
+        // `--show-about` opens the About window at launch (for screenshots).
+        .onAppear { if CommandLine.arguments.contains("--show-about") { openWindow(id: "about") } }
+        .confirmationDialog(removalTitle, isPresented: Binding(
+            get: { !removing.isEmpty }, set: { if !$0 { removing = [] } })) {
+            Button(removing.count == 1 ? "Remove Drive" : "Remove \(removing.count) Drives", role: .destructive) {
+                model.remove(removing)
+                marked.subtract(removing.map(\.id))
+                removing = []
+                if model.drives.isEmpty { editing = false }
+            }
+        } message: {
+            Text((removing.count == 1 ? "" : removing.map(\.name).joined(separator: ", ") + "\n\n")
+                 + "The buckets and everything in them stay on Hugging Face. The saved keys and recovery keys are deleted from this Mac's keychain, so keep your copies of the recovery keys.")
+        }
         .frame(minWidth: 800, minHeight: 500)
+    }
+
+    private var removalTitle: String {
+        removing.count == 1 ? "Remove \(removing[0].name) from this Mac?" : "Remove \(removing.count) drives from this Mac?"
+    }
+
+    /// Add and remove at the foot of the sidebar; Edit ticks several drives to remove at once.
+    private var sidebarBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 2) {
+                if editing {
+                    Button(marked.count == model.drives.count ? "Select None" : "Select All") {
+                        marked = marked.count == model.drives.count ? [] : Set(model.drives.map(\.id))
+                    }
+                    .buttonStyle(.borderless)
+                    Spacer()
+                    Button("Remove\(marked.isEmpty ? "" : " \(marked.count)")…", role: .destructive) {
+                        removing = model.drives.filter { marked.contains($0.id) }
+                    }
+                    .buttonStyle(.borderless).disabled(marked.isEmpty)
+                    Button("Done") { editing = false; marked = [] }
+                        .buttonStyle(.borderless).padding(.leading, 8)
+                } else {
+                    Button { adding = true } label: { Image(systemName: "plus").frame(width: 22, height: 20) }
+                        .buttonStyle(.borderless).help("Add a drive").accessibilityLabel("Add Drive")
+                        .disabled(!model.rcloneInstalled)
+                    Button { removing = model.drives.filter { $0.id == model.selection } } label: {
+                        Image(systemName: "minus").frame(width: 22, height: 20)
+                    }
+                    .buttonStyle(.borderless).help("Remove the selected drive").accessibilityLabel("Remove Drive")
+                    .disabled(model.selection == nil)
+                    Spacer()
+                    Button("Edit") { editing = true; marked = [] }
+                        .buttonStyle(.borderless).disabled(model.drives.isEmpty)
+                        .help("Select drives to remove")
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+        }
+        .background(.bar)
     }
 }
 
@@ -91,7 +152,6 @@ struct DriveDetail: View {
     @State private var settingUpBackup = CommandLine.arguments.contains("--show-backup")
     @State private var restoring = false
     @State private var showingKey = false
-    @State private var confirmingRemove = false
 
     private var mounted: Bool { model.state(drive) == .mounted }
 
@@ -154,6 +214,17 @@ struct DriveDetail: View {
                             Button("Set Up…") { settingUpBackup = true }.disabled(!mounted)
                         }
                     }
+                    if let backup = model.backupProgress(drive) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let fraction = backup.fraction {
+                                ProgressView(value: fraction)
+                            } else {
+                                ProgressView().progressViewStyle(.linear)
+                            }
+                            Text(Self.backupDetail(backup)).font(.system(size: 12)).foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
                     if mounted && (drive.backup != nil || model.imageExists(drive)) {
                         Divider()
                         HStack {
@@ -178,18 +249,12 @@ struct DriveDetail: View {
                     }))
                     .toggleStyle(.switch)
                 Spacer()
-                Button("Remove Drive…", role: .destructive) { confirmingRemove = true }.buttonStyle(.link)
             }
         }
         .padding(.horizontal, 28).padding(.vertical, 24)
         .sheet(isPresented: $settingUpBackup) { BackupSheet(drive: drive) }
         .sheet(isPresented: $restoring) { RestoreSheet(drive: drive) }
         .sheet(isPresented: $showingKey) { RecoveryKeySheet(key: model.recoveryKey(drive) ?? "") }
-        .confirmationDialog("Remove \(drive.name) from this Mac?", isPresented: $confirmingRemove) {
-            Button("Remove Drive", role: .destructive) { model.remove(drive) }
-        } message: {
-            Text("The bucket and everything in it stay on Hugging Face. The saved keys and recovery key are deleted from this Mac's keychain, so keep your copy of the recovery key.")
-        }
     }
 
     private var headline: String {
@@ -205,7 +270,8 @@ struct DriveDetail: View {
     private var explanation: String {
         if let progress = model.preparing[drive.id], !mounted {
             let done = min(progress.checked, progress.total).formatted()
-            return "\(done) of \(progress.total.formatted()) files from last time checked. They were not uploaded before the drive stopped; the drive appears when this is done, and they upload meanwhile."
+            let left = RateEstimate.text(seconds: model.preparingLeft[drive.id])
+            return "Checking \(done) of \(progress.total.formatted()) files (estimated time remaining: \(left)); upload is proceeding in parallel. Drive will appear when this is done."
         }
         switch model.state(drive) {
         case .mounted:
@@ -220,7 +286,26 @@ struct DriveDetail: View {
         }
     }
 
+    /// "Copying files: 253 GB of 1.53 TB · 2,792,954 of 13,700,729 files · estimated time
+    /// remaining: 5 hr, 37 min", from Time Machine's own report.
+    static func backupDetail(_ status: TimeMachineStatus) -> String {
+        var parts: [String] = []
+        if let percent = status.fraction { parts.append("\(status.phaseLabel) (\(Int((percent * 100).rounded(.down)))%)") }
+        else { parts.append(status.phaseLabel) }
+        if let bytes = status.bytes, let total = status.totalBytes, total > 0 {
+            parts.append("\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
+        }
+        if let files = status.files, let total = status.totalFiles, total > 0 {
+            parts.append("\(files.formatted()) of \(total.formatted()) files")
+        }
+        if status.fraction != nil {
+            parts.append("estimated time remaining: \(RateEstimate.text(seconds: status.secondsRemaining))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private var backupLine: String {
+        if model.backupProgress(drive) != nil { return "Backing up to this drive now." }
         if drive.backup == nil {
             return model.imageExists(drive) ? "This drive holds a backup made on another Mac."
                                             : "Keep an encrypted backup of this Mac in the bucket."
@@ -545,6 +630,9 @@ struct MenuBarContent: View {
             if model.backupVolumes.isEmpty == false {
                 menuButton("Back Up Now") { model.drives.filter { model.backupVolumes[$0.id] != nil }.forEach { model.backUpNow($0) } }
             }
+            menuButton("About Hugging Drive") {
+                openWindow(id: "about"); NSApp.activate(ignoringOtherApps: true)
+            }
             SettingsLink {
                 Text("Settings…").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
@@ -575,4 +663,33 @@ func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) 
 
 func hint(_ text: String) -> some View {
     Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+}
+
+// MARK: - About
+
+struct AboutView: View {
+    static let repository = URL(string: "https://github.com/ContextLab/hugging-drive")!
+    static let lab = URL(string: "https://context-lab.com")!
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development build"
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            DriveIcon(size: 96)
+            Text("Hugging Drive").font(.system(size: 20, weight: .semibold))
+            Text("Version \(version)").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text("Mounts private Hugging Face buckets as drives on your Mac, and keeps Time Machine backups in them.")
+                .font(.system(size: 12.5)).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                .frame(maxWidth: 300).fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 6) {
+                Link("Source code on GitHub", destination: Self.repository)
+                Link("Contextual Dynamics Lab", destination: Self.lab)
+            }
+            .font(.system(size: 13)).padding(.top, 6)
+        }
+        .padding(.horizontal, 32).padding(.vertical, 26)
+        .frame(width: 380)
+    }
 }

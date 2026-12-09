@@ -43,7 +43,7 @@ The script fetches the source into `~/.hugging-drive`, builds `Hugging Drive.app
 ## Add a drive
 
 1. On huggingface.co, create a private bucket.
-2. In Hugging Drive, click **+** and enter the bucket as `owner/bucket`. The endpoint is worked out from the name (`https://<owner>.s3.hf.co`).
+2. In Hugging Drive, click **+** at the bottom of the sidebar and enter the bucket as `owner/bucket`. The endpoint is worked out from the name (`https://<owner>.s3.hf.co`).
 3. Get a pair of S3 keys for the bucket from [your Access Tokens page](https://huggingface.co/settings/tokens):
    - Create a token that may read and write the bucket, or use one you have. In the app, **Get Keys From Hugging Face…** has a **New Token** button that opens Hugging Face's form already set to a fine-grained token for that one bucket.
    - Open the token's menu and choose **Generate S3 credentials**.
@@ -67,18 +67,22 @@ The app checks that the bucket is private and that the keys can list it, saves t
 5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), and reopen the app if macOS asks.
 6. Click **Add to Time Machine** and enter an administrator password.
 
-Time Machine then backs up to the drive like any other destination. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see Known limits).
+Time Machine then backs up to the drive like any other destination. While a backup runs, the Time Machine card shows Time Machine's own progress: its phase, bytes and files copied out of the total, and the time it estimates is left. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see Known limits).
 
 ## Restore
 
 Select the drive and click **Restore From This Drive…**. On a Mac that did not make the backup, add the drive first, then enter the recovery key. The backup disk opens read-only. **Open the Backups** then opens the Time Machine backups on it, read-only, for Finder and Migration Assistant.
+
+## Remove a drive
+
+Select the drive and click **−** at the bottom of the sidebar. To remove several, click **Edit**, tick the drives, and click **Remove…**. Either way the app asks first. Removing a drive unmounts it and deletes its keys and recovery key from this Mac's keychain; the bucket and everything in it stay on Hugging Face.
 
 ## Settings
 
 - **Mount when I log in** (per drive) installs a launch agent at `~/Library/LaunchAgents/com.contextlab.hugging-drive.plist` that opens the app in the background at login.
 - **Show Hugging Drive in the menu bar** (on by default) and **Show Hugging Drive in the Dock** (off by default) are in the app's Settings, reached from the menu bar item or with ⌘,. At least one of the two stays on.
 
-Closing the window leaves drives mounted. Quitting the app unmounts them.
+Closing the window leaves drives mounted. Quitting the app unmounts them. **About Hugging Drive** (in the menu bar item, and in the app menu when the app is in the Dock) shows the version and links to the source code and the Contextual Dynamics Lab.
 
 ## Where things are kept
 
@@ -114,7 +118,7 @@ The drive icon is made at run time from the Mac's own network-drive icon, turned
 - The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - Quitting, unmounting or updating the app stops a running Time Machine backup first and waits for Time Machine to close it. If the app crashes or is force-quit, its helpers keep serving the backup, and the next launch takes them down in the same order. If the Mac loses power or the helpers themselves are killed in the middle of a backup, that backup can be damaged beyond repair and has to be started again.
-- After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache holds around 5,000). The window shows the progress.
+- After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache holds around 5,000). The window shows the progress and the estimated time remaining; uploading goes on meanwhile.
 - Files that have not uploaded yet cannot be dropped from the cache. Time Machine usually writes faster than a home connection uploads, so the app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; the drive shows "Backup paused until uploads catch up" meanwhile. It also pauses the backup when the Mac has less than 5 GB free. Ordinary copies into the drive are not held back and can still take the cache past its limit.
 - Each piece of the backup disk has a 4 KB companion file beside it in the bucket, so the bucket holds about twice as many objects as pieces.
 

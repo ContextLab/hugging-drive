@@ -3,9 +3,9 @@
 # your real drives, keys or Hugging Face. Used for trying the interface and for the
 # README screenshots.
 #
-#   scripts/demo.sh [DIR [--show-add | --show-backup]]
+#   scripts/demo.sh [DIR [--show-add | --show-backup | --show-about]]
 #
-# DIR defaults to a new temporary folder. The two flags open a sheet at launch.
+# DIR defaults to a new temporary folder. The flags open a sheet or the About window at launch.
 
 set -euo pipefail
 
