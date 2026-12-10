@@ -135,3 +135,9 @@
   because the cache was cold after the backlog drained (every lookup fetched outer bands from the
   bucket). After listing the folder locally, retry at 04:47:46 got past the mount: HealthCheckFsck.
   Follow-up: the app could warm the image (list bands/ and mapped/) before starting a backup.
+- HealthCheckFsck 04:47:46-~05:04 (~17 min), PreparingSourceVolumes, FindingChanges 05:06-05:14,
+  Copying from ~05:14. tmutil status: bytes from 0 of totalBytes 1509.1 GB, totalFiles 14,766,771:
+  the count restarted at 0. `tmutil listbackups`: "No backups found for host"; SnapshotHistory
+  is empty, so the interrupted first backup (557 GB copied by 16:07) never finished. Whether the
+  copy skips data already in the image is not yet known: first 4 min copied only ~90 MB (the
+  earlier run was also slow at first, 1-2 GB/10 min on small files).
