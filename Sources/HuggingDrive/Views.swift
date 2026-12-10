@@ -93,6 +93,7 @@ struct MainWindow: View {
     /// Add and remove at the foot of the sidebar; Edit ticks several drives to remove at once.
     private var sidebarBar: some View {
         VStack(spacing: 0) {
+            UpdateStrip()
             Divider()
             HStack(spacing: 2) {
                 if editing {
@@ -654,6 +655,15 @@ struct MenuBarContent: View {
             if model.backupVolumes.isEmpty == false {
                 menuButton("Back Up Now") { model.drives.filter { model.backupVolumes[$0.id] != nil }.forEach { model.backUpNow($0) } }
             }
+            switch model.updateState {
+            case .available: menuButton("Update Hugging Drive") { model.installUpdate() }
+            case .ready: menuButton("Restart to Finish Update") { model.restartToFinishUpdate() }
+            default: EmptyView()
+            }
+            menuButton(model.updateState == .checking ? "Checking for Updates…" : "Check for Updates…") {
+                model.checkForUpdates(manual: true)
+                openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
+            }
             menuButton("About Hugging Drive") {
                 openWindow(id: "about"); NSApp.activate(ignoringOtherApps: true)
             }
@@ -689,6 +699,63 @@ func hint(_ text: String) -> some View {
     Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 }
 
+// MARK: - Updates
+
+/// Above the sidebar's buttons: a newer version, its build, and the restart that puts it in place.
+struct UpdateStrip: View {
+    @EnvironmentObject var model: AppModel
+
+    /// What the strip says, and its button, for each step. Nothing while all is current.
+    static func content(_ state: AppModel.UpdateState) -> (text: String, button: String?)? {
+        switch state {
+        case .none, .checking: return nil
+        case .upToDate: return nil
+        case .confirmedUpToDate: return ("Hugging Drive is up to date.", "OK")
+        case .available(let behind):
+            return ("A new version is available (\(behind) change\(behind == 1 ? "" : "s")).", "Update")
+        case .building:
+            return ("Building the new version. Drives and backups carry on meanwhile.", nil)
+        case .ready:
+            return ("The new version is ready. Restarting takes a minute; a running backup stops and goes on by itself.",
+                    "Restart to Finish")
+        case .failed(let reason):
+            return ("Update: \(reason)", "Try Again")
+        }
+    }
+
+    var body: some View {
+        if let content = Self.content(model.updateState) {
+            VStack(alignment: .leading, spacing: 6) {
+                Divider()
+                HStack(alignment: .top, spacing: 8) {
+                    if model.updateState == .building { ProgressView().controlSize(.small) }
+                    Text(content.text).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10).padding(.top, 4)
+                if let button = content.button {
+                    HStack {
+                        Spacer()
+                        Button(button) { act() }.controlSize(.small)
+                    }
+                    .padding(.horizontal, 10)
+                }
+            }
+            .padding(.bottom, 6)
+        }
+    }
+
+    private func act() {
+        switch model.updateState {
+        case .available: model.installUpdate()
+        case .ready: model.restartToFinishUpdate()
+        case .failed: model.updateState = .none; model.checkForUpdates(manual: true)
+        case .confirmedUpToDate: model.updateState = .upToDate
+        default: break
+        }
+    }
+}
+
 // MARK: - About
 
 struct AboutView: View {
@@ -703,7 +770,8 @@ struct AboutView: View {
         VStack(spacing: 10) {
             DriveIcon(size: 96)
             Text("Hugging Drive").font(.system(size: 20, weight: .semibold))
-            Text("Version \(version)").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text("Version \(version)\(Updater.commit().map { " (\($0.prefix(7)))" } ?? "")")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
             Text("Mounts private Hugging Face buckets as drives on your Mac, and keeps Time Machine backups in them.")
                 .font(.system(size: 12.5)).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 .frame(maxWidth: 300).fixedSize(horizontal: false, vertical: true)

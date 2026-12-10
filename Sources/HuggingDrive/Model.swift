@@ -27,6 +27,11 @@ final class AppModel: ObservableObject {
     private let endpoint: String?
     private var engines: [String: DriveEngine] = [:]
     private var shares: [String: ShareServer] = [:]       // the share Time Machine connects to, per drive
+    @Published var updateState: UpdateState = .none
+    private var lastUpdateCheck: Date? {
+        get { UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "lastUpdateCheck") }
+    }
     @Published var retryAt: [String: Date] = [:]          // when a backup that did not finish goes again
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
     private var retries: [String: Int] = [:]              // starts since the last one that reached copying
@@ -46,7 +51,19 @@ final class AppModel: ObservableObject {
         drives = store.load()
         selection = drives.first?.id
         mountAtLogin = loginItem.isEnabled
+        // Backups stopped by a restart that finished an update go on by themselves.
+        for var drive in drives where drive.backup?.resumeAfterRestart == true {
+            asked.insert(drive.id)
+            drive.backup?.resumeAfterRestart = nil
+            update(drive)
+        }
         for drive in drives where drive.mountAtLogin { mount(drive) }
+        if Updater.commit() != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(20))      // after the drives have started
+                self?.checkForUpdates(manual: false)
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -240,6 +257,10 @@ final class AppModel: ObservableObject {
 
     private func refresh() {
         refreshTimeMachine()
+        if Updater.commit() != nil, [.none, .upToDate, .confirmedUpToDate].contains(updateState),
+           Date().timeIntervalSince(lastUpdateCheck ?? .distantPast) >= 24 * 3600 {
+            checkForUpdates(manual: false)
+        }
         for drive in drives {
             guard let engine = engines[drive.id] else { preparing[drive.id] = nil; continue }
             guard state(drive) == .mounted else {
@@ -628,6 +649,83 @@ final class AppModel: ObservableObject {
         asked.insert(drive.id)
         retries[drive.id] = 0
         startBackup(drive)
+    }
+
+    // MARK: - Updates
+
+    enum UpdateState: Equatable {
+        case none, checking, upToDate
+        case confirmedUpToDate                // up to date, after someone asked
+        case available(behindBy: Int)
+        case building
+        case ready(URL)                       // built, waiting for a restart
+        case failed(String)
+    }
+
+    /// Ask GitHub whether a newer version exists. At launch, once a day, and from "Check for Updates…".
+    func checkForUpdates(manual: Bool) {
+        guard updateState != .checking, updateState != .building else { return }
+        if case .ready = updateState { return }
+        guard let commit = Updater.commit() else {
+            if manual { updateState = .failed("This copy was not built by the installer, so it cannot tell its version.") }
+            return
+        }
+        let before = updateState
+        updateState = .checking
+        Task {
+            let answer = await Updater.check(commit: commit)
+            lastUpdateCheck = Date()
+            switch answer {
+            case .upToDate: updateState = manual ? .confirmedUpToDate : .upToDate
+            case .available(let behind, _): updateState = .available(behindBy: behind)
+            case .unknown(let reason): updateState = manual ? .failed(reason) : (before == .checking ? .none : before)
+            }
+        }
+    }
+
+    /// Fetch and build the new version beside the running app; drives and backups carry on.
+    func installUpdate() {
+        guard case .available = updateState, let source = Updater.source() else {
+            if Updater.source() == nil { updateState = .failed("This copy does not know where its source is; run the installer again.") }
+            return
+        }
+        updateState = .building
+        let log = store.paths.logs.appendingPathComponent("update.log")
+        Task {
+            let result = await Task.detached { Updater.build(source: source, log: log) }.value
+            switch result {
+            case .success(let app): updateState = .ready(app)
+            case .failure(let error): updateState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Restart into the new version. A backup that runs to one of the drives is stopped cleanly
+    /// as the app quits (see unmountAll) and started again once the drive is back.
+    func restartToFinishUpdate() {
+        guard case .ready(let built) = updateState, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        for var drive in drives where drive.backup != nil {
+            if let id = destinations[drive.id], timeMachine.running, timeMachine.destinationID == id {
+                drive.backup?.resumeAfterRestart = true
+                update(drive)
+            }
+        }
+        let installed = Bundle.main.bundleURL
+        guard Updater.launchFinisher(pid: getpid(), built: built, installed: installed,
+                                     relaunch: ["/usr/bin/open", installed.path],
+                                     folder: store.paths.logs) else {
+            updateState = .failed("Could not start the update.")
+            return
+        }
+        updateState = .none
+        NSApp.terminate(nil)
+    }
+
+    /// Quitting with an update built but not yet in place: put it in place, without reopening.
+    func finishUpdateOnQuit() {
+        guard case .ready(let built) = updateState, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        Updater.launchFinisher(pid: getpid(), built: built, installed: Bundle.main.bundleURL, relaunch: [],
+                               folder: store.paths.logs)
     }
 
     // MARK: - Login

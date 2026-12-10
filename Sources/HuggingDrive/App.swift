@@ -62,7 +62,10 @@ struct HuggingDriveApp: App {
         }
         .defaultSize(width: 860, height: 560)
         .commands {
-            CommandGroup(replacing: .appInfo) { AboutCommand() }
+            CommandGroup(replacing: .appInfo) {
+                AboutCommand()
+                Button("Check for Updates…") { model.checkForUpdates(manual: true) }
+            }
         }
 
         Window("About Hugging Drive", id: "about") { AboutView() }
@@ -117,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Not NSApp.terminate: that is refused while a sheet is open.
             source.setEventHandler {
                 Self.quitEvenIfUnmountingStalls()
-                MainActor.assumeIsolated { Self.model?.unmountAll() }
+                MainActor.assumeIsolated { Self.model?.finishUpdateOnQuit(); Self.model?.unmountAll() }
                 exit(0)
             }
             source.resume()
@@ -134,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         Self.quitEvenIfUnmountingStalls()
-        MainActor.assumeIsolated { Self.model?.unmountAll() }
+        MainActor.assumeIsolated { Self.model?.finishUpdateOnQuit(); Self.model?.unmountAll() }
     }
 
     /// Unmounting can stall when a drive's connection is gone. The app must still quit:

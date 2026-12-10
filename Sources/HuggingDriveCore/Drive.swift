@@ -11,6 +11,9 @@ public struct BackupImage: Codable, Equatable {
     /// The app stopped Time Machine until uploads catch up. Kept with the drive so a restart of
     /// the app (or the Mac) still lets the backup go on afterwards.
     public var pausedForUploads: Bool?
+    /// A backup was running when the app restarted to finish an update: start it again once the
+    /// drive is back.
+    public var resumeAfterRestart: Bool?
     public init(imageName: String = "TimeMachine.sparsebundle", volumeName: String, sizeGB: Int, sharePort: Int? = nil) {
         self.imageName = imageName; self.volumeName = volumeName; self.sizeGB = sizeGB; self.sharePort = sharePort
     }

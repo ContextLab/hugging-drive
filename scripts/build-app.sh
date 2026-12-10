@@ -12,6 +12,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 version="$(tr -d ' \n' < VERSION)"
+# The commit and checkout this app is built from: the app compares the commit with GitHub to
+# offer updates, and builds them in this same checkout.
+commit="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
 app="$root/dist/Hugging Drive.app"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hugging-drive-build.XXXXXX")"
 trap 'if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi' EXIT
@@ -49,6 +52,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
+  <key>HDCommit</key><string>$commit</string>
+  <key>HDSource</key><string>$root</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>

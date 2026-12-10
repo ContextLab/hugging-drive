@@ -144,6 +144,20 @@ final class AppFlowTests: XCTestCase {
                        "Copying files (40%) · this session: 10.05 GB, 219,791 files · whole backup: 1.51 TB, 14,766,771 files · estimated time remaining: 2 hr, 26 min")
     }
 
+    /// Each step of an update, as the strip above the sidebar's buttons says it.
+    func testUpdateStripWalksThroughEachStep() {
+        XCTAssertNil(UpdateStrip.content(.none))
+        XCTAssertNil(UpdateStrip.content(.checking))
+        XCTAssertNil(UpdateStrip.content(.upToDate))
+        XCTAssertEqual(UpdateStrip.content(.confirmedUpToDate)?.text, "Hugging Drive is up to date.")
+        XCTAssertEqual(UpdateStrip.content(.available(behindBy: 1))?.text, "A new version is available (1 change).")
+        XCTAssertEqual(UpdateStrip.content(.available(behindBy: 3))?.button, "Update")
+        XCTAssertNil(UpdateStrip.content(.building)?.button)
+        XCTAssertEqual(UpdateStrip.content(.ready(URL(fileURLWithPath: "/tmp/x.app")))?.button, "Restart to Finish")
+        XCTAssertEqual(UpdateStrip.content(.failed("Could not reach GitHub."))?.text, "Update: Could not reach GitHub.")
+        XCTAssertEqual(UpdateStrip.content(.failed("x"))?.button, "Try Again")
+    }
+
     /// When no backup runs because the app is waiting, the card says so and that it needs nobody.
     func testTimeMachineCardSaysWhenTheAppWillGoOnByItself() {
         let now = Date()
