@@ -127,3 +127,11 @@
   `log`; use /usr/bin/log show.) Port 4455 open at 04:43:56; startbackup again at 04:43:58:
   Running = 1, phase MountingDiskImage. Follow-up: the app's own resume (pace -> startBackup)
   could hit the same window after a restart; it should wait for the share to be up.
+- 04:43:58 attempt reached MountingDiskImage, then failed 04:45:00: DiskImages2 "Failed to initialize
+  IO manager: Failed opening folder for entries reading" and backupd "Sparsebundle ... is damaged and
+  missing band 0!" -> BACKUP_FAILED_DISCONNECTED_NETWORK (26). Not damage: read-only listing of
+  /Volumes/hypernet-backup Backup/TimeMachine/hypernet.sparsebundle shows 794 bands incl. band 0
+  (609 MB), Info.plist band-size 1 GiB; Samba log has no errors. Likely the open timed out (47 s)
+  because the cache was cold after the backlog drained (every lookup fetched outer bands from the
+  bucket). After listing the folder locally, retry at 04:47:46 got past the mount: HealthCheckFsck.
+  Follow-up: the app could warm the image (list bands/ and mapped/) before starting a backup.
