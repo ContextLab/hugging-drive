@@ -115,3 +115,4 @@
 - 00:40 check: 17,901 files, 150.0 GB (75.8 files/min since 23:48; empty ~04:40). rclone alive, mounted, 284.9 GiB free, no local snapshots.
 - 01:40 check: 13,526 files, 113.4 GB (72.9 files/min since 00:40; empty ~04:45). rclone alive, mounted, 317.7 GiB free, no local snapshots.
 - 02:40 check: 9,057 files, 76.0 GB (74.5 files/min since 01:40; empty ~04:42). rclone alive, mounted, 352.6 GiB free, no local snapshots.
+- 03:40 check: 4,689 files, 39.3 GB (72.8 files/min since 02:40; empty ~04:45). rclone alive, mounted, 386.8 GiB free, no local snapshots.
