@@ -96,3 +96,19 @@
   restart checks at most ~15 GB of bands (~1,900 files, ~3 min). User agreed not to build
   "reattach to a running rclone" since checks are now time-limited.
 - Installing restarts rclone, so hold installs while a long check runs.
+
+## Overnight log (2026-12-09/10)
+
+- 22:49 baseline: 26,191 files waiting, 219.4 GB; ~75 files/min (~10 MB/s). Plan: install d8de420
+  only when the queue is entirely empty (user's instruction), then `tmutil startbackup`.
+- 23:40 check: 22,454 files, 188.1 GB (72.5 files/min since 22:51; empty ~04:50). rclone alive, mounted.
+  **Free space was 13.4 GiB and falling ~4–5 MB/s while the cache shrank ~16 MB/s.** Cause: the
+  local Time Machine snapshots (com.apple.TimeMachine.2026-12-09-104739 and -164415) were taken
+  while the cache held the backlog's bands, so every band rclone uploaded and deleted stayed
+  pinned by a snapshot; deletes freed nothing and the disk still crept toward full. Fix:
+  `tmutil thinlocalsnapshots / 60000000000 4` (no sudo needed) thinned both: free went
+  13 GiB -> 253 GiB, and now rises as uploads finish (254.5 GiB at 23:48; 21,832 files, 182.9 GB).
+  Likely a contributor to the 16:07 disk-full failure, too. Follow-up for the user: with the
+  cache limit, a snapshot pins at most ~15–20 GB of bands, but the app's free-space reading
+  (volumeAvailableCapacityKey) excludes snapshot-held space, which macOS frees only under pressure;
+  the app could thin local snapshots itself when it pauses for low disk. Not changed overnight.
