@@ -113,3 +113,4 @@
   (volumeAvailableCapacityKey) excludes snapshot-held space, which macOS frees only under pressure;
   the app could thin local snapshots itself when it pauses for low disk. Not changed overnight.
 - 00:40 check: 17,901 files, 150.0 GB (75.8 files/min since 23:48; empty ~04:40). rclone alive, mounted, 284.9 GiB free, no local snapshots.
+- 01:40 check: 13,526 files, 113.4 GB (72.9 files/min since 00:40; empty ~04:45). rclone alive, mounted, 317.7 GiB free, no local snapshots.
