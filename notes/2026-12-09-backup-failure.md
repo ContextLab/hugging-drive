@@ -141,3 +141,21 @@
   is empty, so the interrupted first backup (557 GB copied by 16:07) never finished. Whether the
   copy skips data already in the image is not yet known: first 4 min copied only ~90 MB (the
   earlier run was also slow at first, 1-2 GB/10 min on small files).
+- 05:40 check: Copying, 1.15 GB / 3,291 files copied since ~05:14; 523 files (4.2 GB) waiting to
+  upload; 405 GiB free; one local snapshot (2026-12-10-050444, taken when the cache was nearly
+  empty, so it pins little). Hourly job cancelled; a live watch continues to see the guard pause.
+
+## Morning summary (2026-12-10)
+
+- Backlog fully uploaded at 04:41 (26,191 files / 219 GB since 22:49, ~73-77 files/min).
+- 23:40: the disk was down to 13 GiB and falling because two local Time Machine snapshots pinned
+  the deleted cache bands; `tmutil thinlocalsnapshots / 60000000000 4` freed it (253 GiB free,
+  405 GiB by morning). Likely part of the 16:07 failure.
+- d8de420 installed at 04:41 with an empty queue; drive mounted in ~1 min.
+- Backup: first start refused (Samba not up until the image attached), second timed out opening
+  the cold image ("missing band 0", not real damage), third (04:47) ran: fsck ~17 min, then
+  Copying from ~05:14. Time Machine counts from 0 of 1.51 TB: no completed backup existed, and
+  whether it skips the ~557 GB already in the image is not yet known.
+- For the user: `sudo tmutil enable` when ready (automatic backups still off).
+- Code follow-ups (not done): start backups only after the share is up; warm the image before a
+  start; thin local snapshots when the app pauses for low disk.
