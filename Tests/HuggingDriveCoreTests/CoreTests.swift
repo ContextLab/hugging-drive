@@ -131,6 +131,26 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(text.contains(Self.credentials.secretKey))
     }
 
+    /// A backup the app paused stays paused across a restart, so it is resumed afterwards; and a
+    /// list saved before this setting existed still loads.
+    func testPausedBackupIsRememberedAcrossRestarts() throws {
+        let paths = paths("paused")
+        let store = DriveStore(paths: paths, keychain: Keychain(service: "com.contextlab.hugging-drive.tests"))
+        var drive = self.drive("paused")
+        drive.backup = BackupImage(volumeName: "Paused Backup", sizeGB: 500, sharePort: 4455)
+        try store.save([drive])
+        let file = paths.root.appendingPathComponent("drives.json")
+        let before = try String(contentsOf: file)
+        XCTAssertFalse(before.contains("pausedForUploads"))
+        drive.backup?.pausedForUploads = true
+        try store.save([drive])
+        let again = DriveStore(paths: paths, keychain: Keychain(service: "com.contextlab.hugging-drive.tests"))
+        XCTAssertEqual(again.load().first?.backup?.pausedForUploads, true)
+        try before.write(to: file, atomically: true, encoding: .utf8)        // written by the earlier version
+        XCTAssertEqual(again.load().first?.backup?.pausedForUploads, nil)
+        XCTAssertEqual(again.load().first?.backup?.sharePort, 4455)
+    }
+
     func testPrivateBucketIsNotReportedPublic() {
         // A real request to Hugging Face: a private or missing bucket answers 401.
         XCTAssertFalse(Privacy.isPubliclyReadable(namespace: "huggingface", bucket: "hugging-drive-no-such-bucket"))

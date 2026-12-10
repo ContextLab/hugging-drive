@@ -67,7 +67,7 @@ The app checks that the bucket is private and that the keys can list it, saves t
 5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), and reopen the app if macOS asks.
 6. Click **Add to Time Machine** and enter an administrator password.
 
-Time Machine then backs up to the drive like any other destination. While a backup runs, the Time Machine card shows Time Machine's own progress: its phase, bytes and files copied out of the total, and the time it estimates is left. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see Known limits).
+Time Machine then backs up to the drive like any other destination. While a backup runs, the Time Machine card shows Time Machine's own progress: its phase and percentage, the bytes and files copied in this session, the size of the whole backup, and the time it estimates is left. A backup that picks up an interrupted one carries over what that one already copied without counting it in the session's figures, so the percentage is the number to go by. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see Known limits).
 
 ## Restore
 
@@ -110,6 +110,15 @@ Keychain items are written and read through macOS's `/usr/bin/security` tool. Ot
 
 The drive icon is made at run time from the Mac's own network-drive icon, turned gray, with the Hugging Face logo drawn on it. This project is not affiliated with Hugging Face.
 
+## Backups that keep going by themselves
+
+Nobody has to restart a backup to the drive by hand:
+
+- **Paused for uploads.** The app pauses and restarts Time Machine itself (see Known limits).
+- **A backup that did not finish.** When Time Machine's last attempt to the drive ended without finishing (the share was not reachable yet, the backup disk took too long to open, the network dropped), and the app did not stop it on purpose, the app starts it again after 1, 2, 5, 15 and 30 minutes, then every hour. The Time Machine card shows when. The app reads how the attempt ended from Time Machine's settings file, `/Library/Preferences/com.apple.TimeMachine.plist`. With Time Machine's automatic backups turned off, it retries only a backup that it or **Back Up Now** started. A backup stopped from the Time Machine menu also counts as unfinished, so the app starts it again.
+- **Before each start**, the app waits until the drive's backup share takes connections, then reads through the backup image, so a cache that has just been emptied does not make Time Machine give up opening it.
+- **Low disk space.** Time Machine's local snapshots keep every piece of the cache that was uploaded and deleted after they were taken, so the space does not come back. When less than 15 GB is free and local snapshots exist, the app asks macOS to thin them (`tmutil thinlocalsnapshots`), at most once every 10 minutes. This removes the oldest local snapshots, which macOS would itself remove when space runs out. Backups in the bucket are not touched.
+
 ## Known limits
 
 - A restore of a real Time Machine backup, with Migration Assistant or otherwise, has not been run yet.
@@ -119,7 +128,7 @@ The drive icon is made at run time from the Mac's own network-drive icon, turned
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - Quitting, unmounting or updating the app stops a running Time Machine backup first and waits for Time Machine to close it. If the app crashes or is force-quit, its helpers keep serving the backup, and the next launch takes them down in the same order. If the Mac loses power or the helpers themselves are killed in the middle of a backup, that backup can be damaged beyond repair and has to be started again.
 - After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache holds around 5,000). The window shows the progress and the estimated time remaining; uploading goes on meanwhile.
-- Files that have not uploaded yet cannot be dropped from the cache. Time Machine usually writes faster than a home connection uploads, so the app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; the drive shows "Backup paused until uploads catch up" meanwhile. It also pauses the backup when the Mac has less than 5 GB free. Ordinary copies into the drive are not held back and can still take the cache past its limit.
+- Files that have not uploaded yet cannot be dropped from the cache. Time Machine usually writes faster than a home connection uploads, so the app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; the drive shows "Backup paused until uploads catch up" meanwhile. It also pauses the backup when the Mac has less than 5 GB free. The pause is saved with the drive, so it ends by itself even if the app or the Mac restarts in between. Ordinary copies into the drive are not held back and can still take the cache past its limit.
 - Each piece of the backup disk has a 4 KB companion file beside it in the bucket, so the bucket holds about twice as many objects as pieces.
 
 ## Develop

@@ -8,6 +8,9 @@ public struct BackupImage: Codable, Equatable {
     /// Local port of the share Time Machine connects to. It is part of the destination's
     /// address, so it stays the same once chosen.
     public var sharePort: Int?
+    /// The app stopped Time Machine until uploads catch up. Kept with the drive so a restart of
+    /// the app (or the Mac) still lets the backup go on afterwards.
+    public var pausedForUploads: Bool?
     public init(imageName: String = "TimeMachine.sparsebundle", volumeName: String, sizeGB: Int, sharePort: Int? = nil) {
         self.imageName = imageName; self.volumeName = volumeName; self.sizeGB = sizeGB; self.sharePort = sharePort
     }

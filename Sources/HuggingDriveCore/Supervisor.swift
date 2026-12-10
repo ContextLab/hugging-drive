@@ -1,0 +1,117 @@
+import Foundation
+
+/// What Time Machine remembers about one destination: its last result, when it tried, and
+/// which backups finished. Read from /Library/Preferences/com.apple.TimeMachine.plist, which
+/// any user may read; `tmutil` has no command that gives the result of the last attempt.
+public struct DestinationRecord: Equatable {
+    public static let preferences = URL(fileURLWithPath: "/Library/Preferences/com.apple.TimeMachine.plist")
+
+    /// 0 when the last attempt finished; otherwise Time Machine's failure code (19: the share
+    /// could not be reached, 26: the backup disk went away or the backup was stopped).
+    public var lastResult: Int?
+    public var attempts: [Date] = []
+    public var completed: [Date] = []
+    /// Whether Time Machine starts backups by itself (`tmutil enable` / `disable`).
+    public var automatic = false
+
+    public init(lastResult: Int? = nil, attempts: [Date] = [], completed: [Date] = [], automatic: Bool = false) {
+        self.lastResult = lastResult; self.attempts = attempts; self.completed = completed; self.automatic = automatic
+    }
+
+    public init?(preferences data: Data, destinationID: String) {
+        guard let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let all = root["Destinations"] as? [[String: Any]],
+              let mine = all.first(where: { $0["DestinationID"] as? String == destinationID }) else { return nil }
+        lastResult = (mine["RESULT"] as? NSNumber)?.intValue
+        attempts = (mine["AttemptDates"] as? [Date] ?? []).sorted()
+        completed = (mine["SnapshotDates"] as? [Date] ?? []).sorted()
+        automatic = (root["AutoBackup"] as? NSNumber)?.boolValue ?? false
+    }
+
+    public static func current(destinationID: String) -> DestinationRecord? {
+        guard let data = try? Data(contentsOf: preferences) else { return nil }
+        return DestinationRecord(preferences: data, destinationID: destinationID)
+    }
+
+    /// The last attempt ended without a finished backup.
+    public var lastAttemptFailed: Bool {
+        guard let last = attempts.last, let result = lastResult, result != 0 else { return false }
+        return completed.last.map { $0 < last } ?? true
+    }
+}
+
+/// When to try a backup again that ended without finishing, so nobody has to press a button:
+/// a share that was not up yet, a backup disk that took too long to open, a dropped network.
+public enum BackupRetry {
+    /// Waits after the 1st, 2nd, ... retry; the last one repeats.
+    public static let delays: [TimeInterval] = [60, 120, 300, 900, 1800, 3600]
+
+    public static func delay(afterRetries retries: Int) -> TimeInterval {
+        delays[min(max(retries, 0), delays.count - 1)]
+    }
+
+    /// The time to start the backup again, or nil when it should be left alone: it runs, the
+    /// app paused it on purpose, it finished, or nobody wants backups (Time Machine's automatic
+    /// backups are off and nobody asked for this one).
+    public static func next(record: DestinationRecord, running: Bool, pausedByApp: Bool,
+                            asked: Bool, retries: Int) -> Date? {
+        guard !running, !pausedByApp, record.automatic || asked,
+              record.lastAttemptFailed, let last = record.attempts.last else { return nil }
+        return last.addingTimeInterval(delay(afterRetries: retries))
+    }
+}
+
+/// Time Machine's local snapshots of this Mac. Each keeps every block that existed when it
+/// was taken, so files deleted after it, such as uploaded pieces leaving the drive's cache,
+/// free no space until it goes (2026-12-09: 13 GB free, 253 GB once two were thinned).
+public enum LocalSnapshots {
+    public static func names(in listing: String) -> [String] {
+        listing.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("com.apple.TimeMachine.") }
+    }
+
+    public static func current() -> [String] {
+        names(in: Shell.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"], timeout: 30).output)
+    }
+
+    /// Below this much free space, the app asks macOS to thin local snapshots.
+    public static let thinBelowBytes: Int64 = 15_000_000_000
+    /// At most one request in this time: thinning takes a while to show in the free space.
+    public static let thinInterval: TimeInterval = 600
+
+    public static func shouldThin(freeBytes: Int64, snapshots: Int, lastThinned: Date?, now: Date) -> Bool {
+        guard freeBytes < thinBelowBytes, snapshots > 0 else { return false }
+        return lastThinned.map { now.timeIntervalSince($0) >= thinInterval } ?? true
+    }
+
+    /// Ask macOS to free `bytes` by removing local snapshots, oldest first; no password needed.
+    @discardableResult
+    public static func thin(bytes: Int64) -> Bool {
+        Shell.run("/usr/bin/tmutil", ["thinlocalsnapshots", "/", "\(bytes)", "4"], timeout: 300).succeeded
+    }
+}
+
+extension TimeMachine {
+    /// Read through Time Machine's own disk image on the backup disk (the names and sizes of its
+    /// pieces) before a backup starts. On a cold cache every lookup waits for the bucket, and
+    /// Time Machine gave up opening the image after 47 s, calling it "damaged and missing band 0"
+    /// (2026-12-10). Returns how many pieces were read.
+    @discardableResult
+    public static func warm(backupFolder: URL) -> Int {
+        let manager = FileManager.default
+        var count = 0
+        let bundles = (try? DiskImage.backupBundles(in: backupFolder)) ?? []
+        for bundle in bundles {
+            for part in ["bands", "mapped"] {
+                let folder = bundle.appendingPathComponent(part)
+                for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                    if (try? manager.attributesOfItem(atPath: folder.appendingPathComponent(name).path)) != nil { count += 1 }
+                }
+            }
+            for name in ["Info.plist", "Info.bckup"] {
+                _ = try? Data(contentsOf: bundle.appendingPathComponent(name))
+            }
+        }
+        return count
+    }
+}

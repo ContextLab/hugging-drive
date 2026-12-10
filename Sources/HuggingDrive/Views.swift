@@ -273,6 +273,7 @@ struct DriveDetail: View {
         }
         switch model.state(drive) {
         case .mounted:
+            guard model.uploads[drive.id] != nil else { return "Looking at what is left to upload…" }
             let used = ByteCountFormatter.string(fromByteCount: model.uploads[drive.id]?.cacheBytes ?? 0, countStyle: .file)
             if (model.uploads[drive.id]?.pending ?? 0) > 0 {
                 return "New files are safe on this Mac and are being sent to the bucket. Cache: \(used) of \(drive.cacheLimitGB) GB."
@@ -292,26 +293,43 @@ struct DriveDetail: View {
         return "Checking \(done) of \(progress.total.formatted()) files\(left); upload is proceeding in parallel. Drive will appear when this is done."
     }
 
-    /// "Copying files: 253 GB of 1.53 TB · 2,792,954 of 13,700,729 files · estimated time
-    /// remaining: 5 hr, 37 min", from Time Machine's own report.
+    /// "Copying files (33%) · this session: 252.93 GB, 2,792,954 files · whole backup: 1.53 TB,
+    /// 13,700,729 files · estimated time remaining: 5 hr, 37 min", from Time Machine's own report.
+    /// Its byte and file counts are what this session copied; files an interrupted backup already
+    /// holds are carried over without being counted there (674 GB on 2026-12-10), while its
+    /// percentage covers the whole backup. So the two are shown apart, not as "X of Y".
     static func backupDetail(_ status: TimeMachineStatus) -> String {
         var parts: [String] = []
         if let percent = status.fraction { parts.append("\(status.phaseLabel) (\(Int((percent * 100).rounded(.down)))%)") }
         else { parts.append(status.phaseLabel) }
-        if let bytes = status.bytes, let total = status.totalBytes, total > 0 {
-            parts.append("\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
-        }
+        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        var session: [String] = [], whole: [String] = []
+        if let bytes = status.bytes, let total = status.totalBytes, total > 0 { session.append(size(bytes)); whole.append(size(total)) }
         if let files = status.files, let total = status.totalFiles, total > 0 {
-            parts.append("\(files.formatted()) of \(total.formatted()) files")
+            session.append("\(files.formatted()) files"); whole.append("\(total.formatted()) files")
         }
+        if !session.isEmpty { parts.append("this session: " + session.joined(separator: ", ")) }
+        if !whole.isEmpty { parts.append("whole backup: " + whole.joined(separator: ", ")) }
         if status.fraction != nil, let left = status.secondsRemaining {
             parts.append("estimated time remaining: \(RateEstimate.text(seconds: left))")
         }
         return parts.joined(separator: " · ")
     }
 
+    /// Why no backup runs right now, when the app will start one by itself.
+    static func waitingLine(paused: Bool, retryAt: Date?, now: Date = Date()) -> String? {
+        if paused { return "Paused while uploads catch up. It goes on by itself." }
+        guard let retryAt else { return nil }
+        if retryAt <= now.addingTimeInterval(5) { return "The last backup did not finish. Trying again now." }
+        return "The last backup did not finish. Trying again at \(retryAt.formatted(date: .omitted, time: .shortened))."
+    }
+
     private var backupLine: String {
         if model.backupProgress(drive) != nil { return "Backing up to this drive now." }
+        if drive.backup != nil, model.backupVolumes[drive.id] != nil,
+           let waiting = Self.waitingLine(paused: model.pausedForUploads(drive.id), retryAt: model.retryAt[drive.id]) {
+            return waiting
+        }
         if drive.backup == nil {
             return model.imageExists(drive) ? "This drive holds a backup made on another Mac."
                                             : "Keep an encrypted backup of this Mac in the bucket."

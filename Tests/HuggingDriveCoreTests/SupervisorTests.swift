@@ -1,0 +1,148 @@
+import XCTest
+@testable import HuggingDriveCore
+
+/// The parts that keep a backup going without anyone pressing a button: reading Time
+/// Machine's own record of how the last attempt ended, deciding when to try again, freeing
+/// space held by local snapshots, and reading the backup image before a start.
+final class SupervisorTests: XCTestCase {
+    /// This Mac's entry for the bucket's backup share in /Library/Preferences/
+    /// com.apple.TimeMachine.plist on 2026-12-10, after the app paused a backup (RESULT 26).
+    static let preferences = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+        	<key>AutoBackup</key>
+        	<false/>
+        	<key>Destinations</key>
+        	<array>
+        		<dict>
+        			<key>AttemptDates</key>
+        			<array>
+        				<date>2026-12-08T14:20:55Z</date>
+        				<date>2026-12-09T21:36:38Z</date>
+        				<date>2026-12-10T09:42:55Z</date>
+        				<date>2026-12-10T09:43:58Z</date>
+        				<date>2026-12-10T09:47:46Z</date>
+        				<date>2026-12-10T12:40:20Z</date>
+        			</array>
+        			<key>DestinationID</key>
+        			<string>5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70</string>
+        			<key>FilesystemTypeName</key>
+        			<string>apfs</string>
+        			<key>LastKnownVolumeName</key>
+        			<string>hd4455</string>
+        			<key>NetworkURL</key>
+        			<string>smb://hd4455@127.0.0.1:4455/hd4455</string>
+        			<key>RESULT</key>
+        			<integer>26</integer>
+        		</dict>
+        	</array>
+        </dict>
+        </plist>
+        """
+    static let id = "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70"
+    static let lastAttempt = ISO8601DateFormatter().date(from: "2026-12-10T12:40:20Z")!
+
+    func testTimeMachineRecordIsReadFromItsPreferences() throws {
+        let record = try XCTUnwrap(DestinationRecord(preferences: Data(Self.preferences.utf8), destinationID: Self.id))
+        XCTAssertEqual(record.lastResult, 26)
+        XCTAssertEqual(record.attempts.count, 6)
+        XCTAssertEqual(record.attempts.last, Self.lastAttempt)
+        XCTAssertEqual(record.completed, [])
+        XCTAssertFalse(record.automatic)
+        XCTAssertTrue(record.lastAttemptFailed)
+        XCTAssertNil(DestinationRecord(preferences: Data(Self.preferences.utf8), destinationID: "NOT-THERE"))
+
+        // A backup that finished after its last attempt, as Time Machine writes it.
+        var root = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(Self.preferences.utf8), format: nil) as? [String: Any])
+        var mine = (root["Destinations"] as! [[String: Any]])[0]
+        mine["RESULT"] = 0
+        mine["SnapshotDates"] = [Self.lastAttempt.addingTimeInterval(3 * 3600)]
+        root["Destinations"] = [mine]
+        root["AutoBackup"] = true
+        let done = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        let finished = try XCTUnwrap(DestinationRecord(preferences: done, destinationID: Self.id))
+        XCTAssertFalse(finished.lastAttemptFailed)
+        XCTAssertTrue(finished.automatic)
+
+        // This Mac's own file: every destination tmutil lists has a record the app can read.
+        let info = Shell.run("/usr/bin/tmutil", ["destinationinfo"]).output
+        let ids = info.split(separator: "\n").filter { $0.hasPrefix("ID") }
+            .compactMap { $0.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) }
+        for destination in ids {
+            XCTAssertNotNil(DestinationRecord.current(destinationID: destination), destination)
+        }
+    }
+
+    func testAFailedBackupIsTriedAgainLaterEachTime() {
+        let failed = DestinationRecord(lastResult: 26, attempts: [Self.lastAttempt.addingTimeInterval(-60), Self.lastAttempt],
+                                       completed: [], automatic: true)
+        XCTAssertEqual(BackupRetry.next(record: failed, running: false, pausedByApp: false, asked: false, retries: 0),
+                       Self.lastAttempt.addingTimeInterval(60))
+        XCTAssertEqual(BackupRetry.next(record: failed, running: false, pausedByApp: false, asked: false, retries: 1),
+                       Self.lastAttempt.addingTimeInterval(120))
+        XCTAssertEqual(BackupRetry.next(record: failed, running: false, pausedByApp: false, asked: false, retries: 40),
+                       Self.lastAttempt.addingTimeInterval(3600))
+        // Running, or paused on purpose until uploads catch up: nothing to retry.
+        XCTAssertNil(BackupRetry.next(record: failed, running: true, pausedByApp: false, asked: false, retries: 0))
+        XCTAssertNil(BackupRetry.next(record: failed, running: false, pausedByApp: true, asked: false, retries: 0))
+
+        // Automatic backups off: only a backup someone asked for is tried again.
+        var manual = failed
+        manual.automatic = false
+        XCTAssertNil(BackupRetry.next(record: manual, running: false, pausedByApp: false, asked: false, retries: 0))
+        XCTAssertEqual(BackupRetry.next(record: manual, running: false, pausedByApp: false, asked: true, retries: 0),
+                       Self.lastAttempt.addingTimeInterval(60))
+
+        // Finished after the last attempt, or never tried: nothing to retry.
+        var finished = failed
+        finished.lastResult = 0
+        finished.completed = [Self.lastAttempt.addingTimeInterval(600)]
+        XCTAssertNil(BackupRetry.next(record: finished, running: false, pausedByApp: false, asked: true, retries: 0))
+        XCTAssertNil(BackupRetry.next(record: DestinationRecord(automatic: true), running: false, pausedByApp: false,
+                                      asked: true, retries: 0))
+    }
+
+    func testLocalSnapshotsAreThinnedOnlyWhenSpaceRunsLow() {
+        let listing = """
+            Snapshots for disk /:
+            com.apple.TimeMachine.2026-12-10-050444.local
+            com.apple.TimeMachine.2026-12-10-074108.local
+            """
+        XCTAssertEqual(LocalSnapshots.names(in: listing), ["com.apple.TimeMachine.2026-12-10-050444.local",
+                                                          "com.apple.TimeMachine.2026-12-10-074108.local"])
+        XCTAssertEqual(LocalSnapshots.names(in: "Snapshots for disk /:\n"), [])
+        // This Mac's own list reads the same way tmutil prints it.
+        XCTAssertEqual(LocalSnapshots.current(),
+                       LocalSnapshots.names(in: Shell.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"]).output))
+
+        let now = Date()
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 13_000_000_000, snapshots: 2, lastThinned: nil, now: now))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 253_000_000_000, snapshots: 2, lastThinned: nil, now: now))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 13_000_000_000, snapshots: 0, lastThinned: nil, now: now))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 13_000_000_000, snapshots: 2,
+                                                 lastThinned: now.addingTimeInterval(-60), now: now))
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 13_000_000_000, snapshots: 2,
+                                                lastThinned: now.addingTimeInterval(-601), now: now))
+    }
+
+    /// A real Time Machine-style image on a backup-disk folder: every piece is looked at.
+    func testBackupImageIsReadThroughBeforeABackupStarts() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("hd-warm-\(UUID().uuidString.prefix(8))/TimeMachine")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        XCTAssertEqual(TimeMachine.warm(backupFolder: folder), 0)
+
+        let image = folder.appendingPathComponent("somemac.sparsebundle")
+        let made = Shell.run("/usr/bin/hdiutil", ["create", "-size", "200m", "-type", "SPARSEBUNDLE", "-fs", "APFS",
+                                                    "-volname", "HDWarm-\(UUID().uuidString.prefix(6))", image.path])
+        XCTAssertTrue(made.succeeded, made.error)
+        let pieces = ["bands", "mapped"].reduce(0) { total, part in
+            total + ((try? FileManager.default.contentsOfDirectory(atPath: image.appendingPathComponent(part).path))?.count ?? 0)
+        }
+        XCTAssertGreaterThan(pieces, 0)
+        XCTAssertEqual(TimeMachine.warm(backupFolder: folder), pieces)
+    }
+}

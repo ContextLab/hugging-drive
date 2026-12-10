@@ -105,14 +105,56 @@ final class AppFlowTests: XCTestCase {
         }
         """)
         XCTAssertEqual(DriveDetail.backupDetail(status),
-                       "Copying files (33%) · 252.93 GB of 1.53 TB · 2,792,954 of 13,700,729 files · estimated time remaining: 5 hr, 37 min")
+                       "Copying files (33%) · this session: 252.93 GB, 2,792,954 files · whole backup: 1.53 TB, 13,700,729 files · estimated time remaining: 5 hr, 37 min")
         var checking = TimeMachineStatus()
         checking.running = true; checking.phase = "FindingChanges"
         XCTAssertEqual(DriveDetail.backupDetail(checking), "Finding changes")
         var noEstimate = status
         noEstimate.secondsRemaining = nil                      // Time Machine has not said yet
         XCTAssertEqual(DriveDetail.backupDetail(noEstimate),
-                       "Copying files (33%) · 252.93 GB of 1.53 TB · 2,792,954 of 13,700,729 files")
+                       "Copying files (33%) · this session: 252.93 GB, 2,792,954 files · whole backup: 1.53 TB, 13,700,729 files")
+
+        // A backup that resumed an interrupted one (2026-12-10 06:56): 674 GB were carried over
+        // without being counted, so only Time Machine's percentage covers them.
+        let resumed = TimeMachineStatus(parsing: """
+        Backup session status:
+        {
+            BackupPhase = Copying;
+            ClientID = "com.apple.backupd";
+            DateOfStateChange = "2026-12-10 10:04:43 +0000";
+            DestinationID = "5AE97FEB-E882-4FEF-B1DD-5E635EEFAE70";
+            DestinationMountPoint = "/Volumes/Backups of hypernet 12";
+            FirstBackup = 1;
+            FractionOfProgressBar = "0.9";
+            Progress =     {
+                Percent = "0.4008459106873754";
+                TimeRemaining = "8749.102006573585";
+                "_raw_Percent" = "0.4008459106873754";
+                "_raw_totalBytes" = 1509134860288;
+                bytes = 10052034560;
+                files = 219791;
+                totalBytes = 1509134860288;
+                totalFiles = 14766771;
+            };
+            Running = 1;
+            attemptOptions = 18;
+        }
+        """)
+        XCTAssertEqual(DriveDetail.backupDetail(resumed),
+                       "Copying files (40%) · this session: 10.05 GB, 219,791 files · whole backup: 1.51 TB, 14,766,771 files · estimated time remaining: 2 hr, 26 min")
+    }
+
+    /// When no backup runs because the app is waiting, the card says so and that it needs nobody.
+    func testTimeMachineCardSaysWhenTheAppWillGoOnByItself() {
+        let now = Date()
+        XCTAssertNil(DriveDetail.waitingLine(paused: false, retryAt: nil, now: now))
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: now.addingTimeInterval(300), now: now),
+                       "Paused while uploads catch up. It goes on by itself.")
+        XCTAssertEqual(DriveDetail.waitingLine(paused: false, retryAt: now, now: now),
+                       "The last backup did not finish. Trying again now.")
+        let later = now.addingTimeInterval(900)
+        XCTAssertEqual(DriveDetail.waitingLine(paused: false, retryAt: later, now: now),
+                       "The last backup did not finish. Trying again at \(later.formatted(date: .omitted, time: .shortened)).")
     }
 
     /// No "(estimated time remaining: estimating…)": the parenthesis appears with the estimate.

@@ -27,7 +27,14 @@ final class AppModel: ObservableObject {
     private let endpoint: String?
     private var engines: [String: DriveEngine] = [:]
     private var shares: [String: ShareServer] = [:]       // the share Time Machine connects to, per drive
-    private var pausedForUploads: Set<String> = []        // drives whose backup the cache limit paused
+    @Published var retryAt: [String: Date] = [:]          // when a backup that did not finish goes again
+    private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
+    private var retries: [String: Int] = [:]              // starts since the last one that reached copying
+    private var lastStart: [String: Date] = [:]
+    private var starting: Set<String> = []
+    private var thinning = false
+    private var lastThinned: Date?
+    private var lastSnapshotLook: Date?                   // listing snapshots runs tmutil: once a minute at most
     private var timer: Timer?
     private let loginItem: LoginItem
 
@@ -251,6 +258,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     self.uploads[drive.id] = status
                     if let status { self.pace(drive, unsentBytes: status.unsentBytes, freeBytes: free) }
+                    self.thinSnapshotsIfLow(freeBytes: free)
                 }
             }
         }
@@ -280,10 +288,105 @@ final class AppModel: ObservableObject {
                 found[id] = TimeMachine.destinationID(port: port, share: ShareServer.shareName(port: port))
             }
             let ids = found
+            var records: [String: DestinationRecord] = [:]
+            if let data = try? Data(contentsOf: DestinationRecord.preferences) {
+                for (id, destination) in ids {
+                    records[id] = DestinationRecord(preferences: data, destinationID: destination)
+                }
+            }
+            let read = records
             await MainActor.run {
                 self.timeMachine = status
                 self.destinations = ids
                 self.askingTimeMachine = false
+                for drive in self.drives where drive.backup?.sharePort != nil {
+                    self.supervise(drive, record: read[drive.id], status: status, ourID: ids[drive.id])
+                }
+            }
+        }
+    }
+
+    /// Paused by the app until uploads catch up (kept with the drive, so it survives a restart).
+    func pausedForUploads(_ id: String) -> Bool {
+        drives.first(where: { $0.id == id })?.backup?.pausedForUploads == true
+    }
+
+    private func setPaused(_ id: String, _ paused: Bool) {
+        guard var drive = drives.first(where: { $0.id == id }), drive.backup != nil,
+              (drive.backup?.pausedForUploads == true) != paused else { return }
+        drive.backup?.pausedForUploads = paused ? true : nil
+        update(drive)
+    }
+
+    /// Start a backup to this drive once it can work: its share must take connections (it starts
+    /// only after the backup disk is open; Time Machine was refused at 04:42 on 2026-12-10), and
+    /// the image is read through first so a cold cache does not make Time Machine give up on it.
+    func startBackup(_ drive: Drive) {
+        guard let port = drive.backup?.sharePort, !starting.contains(drive.id) else { return }
+        starting.insert(drive.id)
+        lastStart[drive.id] = Date()
+        let volume = backupVolumes[drive.id], id = drive.id
+        Task {
+            if let volume { await startShare(drive, on: volume) }
+            let share = ShareServer.shareName(port: port)
+            let started: Bool = await Task.detached {
+                let deadline = Date().addingTimeInterval(60)
+                while !ShareServer.accepts(port: port) && Date() < deadline { usleep(500_000) }
+                guard ShareServer.accepts(port: port) else { return false }
+                if let volume { TimeMachine.warm(backupFolder: volume.appendingPathComponent("TimeMachine")) }
+                TimeMachine.startBackup(port: port, share: share)
+                return true
+            }.value
+            starting.remove(id)
+            if !started { notes[id] = "The backup share did not start; trying again in a few minutes." }
+        }
+    }
+
+    /// Keep this drive's backup going without anyone pressing a button: when Time Machine's last
+    /// attempt to it ended without finishing, and the app did not stop it on purpose, start it
+    /// again after a wait that grows with each try.
+    private func supervise(_ drive: Drive, record: DestinationRecord?, status: TimeMachineStatus, ourID: String?) {
+        let id = drive.id
+        if status.running {
+            if status.destinationID == ourID, status.phase == "Copying" { retries[id] = 0 }
+            retryAt[id] = nil
+            return
+        }
+        guard let record else { retryAt[id] = nil; return }
+        if record.lastResult == 0 && !record.lastAttemptFailed { asked.remove(id); retries[id] = 0 }
+        guard state(drive) == .mounted,
+              let at = BackupRetry.next(record: record, running: false, pausedByApp: pausedForUploads(id),
+                                        asked: asked.contains(id), retries: retries[id] ?? 0) else {
+            retryAt[id] = nil
+            return
+        }
+        // A start takes a moment to show up in Time Machine's record: do not start twice.
+        let next = max(at, (lastStart[id] ?? .distantPast).addingTimeInterval(BackupRetry.delays[0]))
+        retryAt[id] = next
+        if Date() >= next {
+            retries[id, default: 0] += 1
+            startBackup(drive)
+        }
+    }
+
+    /// Local snapshots hold on to every piece the cache has uploaded and deleted since they were
+    /// taken; when space runs low, ask macOS to thin them, as it would itself only much later.
+    private func thinSnapshotsIfLow(freeBytes: Int64) {
+        guard !thinning, drives.contains(where: { $0.backup != nil }),
+              freeBytes < LocalSnapshots.thinBelowBytes,
+              Date().timeIntervalSince(lastSnapshotLook ?? .distantPast) >= 60 else { return }
+        thinning = true
+        lastSnapshotLook = Date()
+        let last = lastThinned
+        let wanted = Int64(drives.map(\.cacheLimitGB).max() ?? 20) * 1_000_000_000 + DiskGuard.minimumFreeBytes
+        Task.detached {
+            let now = Date()
+            let snapshots = LocalSnapshots.current().count
+            let thin = LocalSnapshots.shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: last, now: now)
+            if thin { LocalSnapshots.thin(bytes: wanted) }
+            await MainActor.run {
+                if thin { self.lastThinned = now }
+                self.thinning = false
             }
         }
     }
@@ -302,7 +405,7 @@ final class AppModel: ObservableObject {
         guard let port = drive.backup?.sharePort else { return }
         let share = ShareServer.shareName(port: port), id = drive.id
         switch DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: Int64(drive.cacheLimitGB) * 1_000_000_000,
-                              freeBytes: freeBytes, paused: pausedForUploads.contains(id)) {
+                              freeBytes: freeBytes, paused: pausedForUploads(id)) {
         case .pause:
             Task.detached {
                 // Stop only a backup to this drive; other destinations are not ours to hold up.
@@ -310,14 +413,15 @@ final class AppModel: ObservableObject {
                       running == TimeMachine.destinationID(port: port, share: share) else { return }
                 TimeMachine.stopBackup()
                 await MainActor.run {
-                    self.pausedForUploads.insert(id)
+                    self.setPaused(id, true)
                     self.notes[id] = Self.pausedNote
                 }
             }
         case .resume:
-            pausedForUploads.remove(id)
+            setPaused(id, false)
             if notes[id] == Self.pausedNote { notes[id] = nil }
-            Task.detached { TimeMachine.startBackup(port: port, share: share) }
+            asked.insert(id)
+            startBackup(drive)
         case .keep:
             break
         }
@@ -520,8 +624,10 @@ final class AppModel: ObservableObject {
 
     /// Back up to this drive now (not to whichever disk Time Machine would pick next).
     func backUpNow(_ drive: Drive) {
-        guard let port = drive.backup?.sharePort else { return }
-        Task.detached { TimeMachine.startBackup(port: port, share: ShareServer.shareName(port: port)) }
+        guard drive.backup?.sharePort != nil else { return }
+        asked.insert(drive.id)
+        retries[drive.id] = 0
+        startBackup(drive)
     }
 
     // MARK: - Login
