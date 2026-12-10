@@ -194,6 +194,19 @@ public final class DriveEngine {
         return answer
     }
 
+    /// How long rclone trusts its list of a folder's files. By default it lists the folder again
+    /// from the bucket every 5 minutes. Listing the backup disk's ~100,000 pieces takes long
+    /// enough that pieces finishing their upload meanwhile are missing from the new list; rclone
+    /// then takes them for deleted in the bucket and throws its own copy away ("removed cache file
+    /// as stale (remote deleted)", rclone v1.76 vfs/dir.go _purgeVirtual and vfscache/item.go
+    /// _checkObject). The disk image read such pieces as empty, and Time Machine's backup failed
+    /// verification (2026-12-10 08:05, 28 pieces). Only this Mac writes to a backup drive, so its
+    /// own list stays right: it is never thrown away. Other drives keep the default, so files
+    /// others add to a shared bucket still show up.
+    static func listingArguments(for drive: Drive) -> [String] {
+        drive.backup != nil ? ["--dir-cache-time", "87600h"] : []
+    }
+
     /// rclone's settings for a drive. The keys travel in the environment: not on the
     /// command line (visible to every user in `ps`) and not in a file.
     static func environment(for drive: Drive, credentials: Credentials) -> [String: String] {
@@ -323,7 +336,7 @@ public final class DriveEngine {
             "--log-file-max-size", "100M", "--log-file-max-backups", "1",
             "--retries", "10", "--low-level-retries", "20",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
-        ]
+        ] + Self.listingArguments(for: drive)
         var environment = Self.environment(for: drive, credentials: credentials)
         // The control port's login also goes through the environment, never the command line.
         environment["RCLONE_RC_USER"] = "hd"

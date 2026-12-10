@@ -318,7 +318,10 @@ struct DriveDetail: View {
     }
 
     /// Why no backup runs right now, when the app will start one by itself.
-    static func waitingLine(paused: Bool, retryAt: Date?, now: Date = Date()) -> String? {
+    static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, now: Date = Date()) -> String? {
+        if damaged {
+            return "Time Machine checked this backup, found it damaged and will not add to it. It needs a new backup."
+        }
         if paused { return "Paused while uploads catch up. It goes on by itself." }
         guard let retryAt else { return nil }
         if retryAt <= now.addingTimeInterval(5) { return "The last backup did not finish. Trying again now." }
@@ -328,7 +331,8 @@ struct DriveDetail: View {
     private var backupLine: String {
         if model.backupProgress(drive) != nil { return "Backing up to this drive now." }
         if drive.backup != nil, model.backupVolumes[drive.id] != nil,
-           let waiting = Self.waitingLine(paused: model.pausedForUploads(drive.id), retryAt: model.retryAt[drive.id]) {
+           let waiting = Self.waitingLine(paused: model.pausedForUploads(drive.id), retryAt: model.retryAt[drive.id],
+                                          damaged: model.damaged.contains(drive.id)) {
             return waiting
         }
         if drive.backup == nil {

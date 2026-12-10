@@ -123,6 +123,9 @@ Nobody has to restart a backup to the drive by hand:
 
 ## Known limits
 
+- A drive that holds a Time Machine backup never lists its bucket again while it is mounted: rclone keeps the list it read at the start, plus what this Mac wrote. Listing a backup's tens of thousands of pieces took long enough that pieces finishing their upload in the meantime were missing from the new list, and rclone threw away its copies of them, which damaged a backup. Files added to that bucket from elsewhere show up after the drive is mounted again. Other drives list their bucket again every 5 minutes, as rclone does by default.
+- When Time Machine checks a backup and finds it damaged, it will not add to it again. The app then stops starting backups to the drive and says so on the Time Machine card.
+
 - A restore of a real Time Machine backup, with Migration Assistant or otherwise, has not been run yet.
 - The automatic key pick-up in **Get Keys From Hugging Face…** has been tested against a stand-in page only; entering the two keys by hand is the tested path.
 - Whether a token limited to a single bucket can reach a bucket that sits in a resource group has not been tested.

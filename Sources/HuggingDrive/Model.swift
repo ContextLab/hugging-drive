@@ -32,7 +32,8 @@ final class AppModel: ObservableObject {
         get { UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date }
         set { UserDefaults.standard.set(newValue, forKey: "lastUpdateCheck") }
     }
-    @Published var retryAt: [String: Date] = [:]          // when a backup that did not finish goes again
+    @Published var retryAt: [String: Date] = [:]
+    @Published var damaged: Set<String> = []              // Time Machine found the drive's backup damaged          // when a backup that did not finish goes again
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
     private var retries: [String: Int] = [:]              // starts since the last one that reached copying
     private var lastStart: [String: Date] = [:]
@@ -359,7 +360,7 @@ final class AppModel: ObservableObject {
                 return true
             }.value
             starting.remove(id)
-            if !started { notes[id] = "The backup share did not start; trying again in a few minutes." }
+            if !started { notes[id] = Self.shareNote }
         }
     }
 
@@ -369,13 +370,19 @@ final class AppModel: ObservableObject {
     private func supervise(_ drive: Drive, record: DestinationRecord?, status: TimeMachineStatus, ourID: String?) {
         let id = drive.id
         if status.running {
-            if status.destinationID == ourID, status.phase == "Copying" { retries[id] = 0 }
+            if status.destinationID == ourID {
+                if notes[id] == Self.shareNote { notes[id] = nil }
+                if status.phase == "Copying" { retries[id] = 0 }
+            }
             retryAt[id] = nil
             return
         }
         guard let record else { retryAt[id] = nil; return }
+        if record.backupDamaged { damaged.insert(id) } else { damaged.remove(id) }
         if record.lastResult == 0 && !record.lastAttemptFailed { asked.remove(id); retries[id] = 0 }
-        guard state(drive) == .mounted,
+        // The share starts once the backup disk is open, which on a cold cache takes over a
+        // minute after the drive mounts (2026-12-10 08:02): wait for it before trying.
+        guard state(drive) == .mounted, backupVolumes[id] != nil,
               let at = BackupRetry.next(record: record, running: false, pausedByApp: pausedForUploads(id),
                                         asked: asked.contains(id), retries: retries[id] ?? 0) else {
             retryAt[id] = nil
@@ -419,6 +426,7 @@ final class AppModel: ObservableObject {
     }
 
     private static let pausedNote = "Backup paused until uploads catch up"
+    private static let shareNote = "The backup share did not start; trying again in a few minutes."
 
     /// Keep the drive's cache within its limit, data not yet uploaded included: pause this
     /// drive's Time Machine backup while the bucket catches up, and go on once it has.

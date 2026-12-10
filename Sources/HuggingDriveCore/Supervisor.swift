@@ -33,6 +33,12 @@ public struct DestinationRecord: Equatable {
         return DestinationRecord(preferences: data, destinationID: destinationID)
     }
 
+    /// Time Machine checked the backup and found it damaged (501: failed earlier, 503: failed
+    /// now). It will not add to it again, so trying again changes nothing: someone must decide.
+    public static let damaged: Set<Int> = [501, 503]
+
+    public var backupDamaged: Bool { lastResult.map(Self.damaged.contains) ?? false }
+
     /// The last attempt ended without a finished backup.
     public var lastAttemptFailed: Bool {
         guard let last = attempts.last, let result = lastResult, result != 0 else { return false }
@@ -55,7 +61,7 @@ public enum BackupRetry {
     /// backups are off and nobody asked for this one).
     public static func next(record: DestinationRecord, running: Bool, pausedByApp: Bool,
                             asked: Bool, retries: Int) -> Date? {
-        guard !running, !pausedByApp, record.automatic || asked,
+        guard !running, !pausedByApp, !record.backupDamaged, record.automatic || asked,
               record.lastAttemptFailed, let last = record.attempts.last else { return nil }
         return last.addingTimeInterval(delay(afterRetries: retries))
     }

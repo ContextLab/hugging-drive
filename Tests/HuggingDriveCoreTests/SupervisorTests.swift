@@ -95,6 +95,15 @@ final class SupervisorTests: XCTestCase {
         XCTAssertEqual(BackupRetry.next(record: manual, running: false, pausedByApp: false, asked: true, retries: 0),
                        Self.lastAttempt.addingTimeInterval(60))
 
+        // Time Machine found the backup damaged (2026-12-10 08:08): it refuses every start.
+        for code in [501, 503] {
+            var damaged = failed
+            damaged.lastResult = code
+            XCTAssertTrue(damaged.backupDamaged)
+            XCTAssertNil(BackupRetry.next(record: damaged, running: false, pausedByApp: false, asked: true, retries: 0))
+        }
+        XCTAssertFalse(failed.backupDamaged)
+
         // Finished after the last attempt, or never tried: nothing to retry.
         var finished = failed
         finished.lastResult = 0
@@ -102,6 +111,18 @@ final class SupervisorTests: XCTestCase {
         XCTAssertNil(BackupRetry.next(record: finished, running: false, pausedByApp: false, asked: true, retries: 0))
         XCTAssertNil(BackupRetry.next(record: DestinationRecord(automatic: true), running: false, pausedByApp: false,
                                       asked: true, retries: 0))
+    }
+
+    /// A drive that holds a backup keeps its own list of the bucket's files: re-listing ~100,000
+    /// pieces while uploads finish made rclone throw away pieces it had just uploaded.
+    func testBackupDrivesNeverReListTheirFiles() {
+        var drive = Drive(id: "listing", name: "Listing", namespace: "someone", bucket: "listing")
+        XCTAssertEqual(DriveEngine.listingArguments(for: drive), [])
+        drive.backup = BackupImage(volumeName: "Listing Backup", sizeGB: 100)
+        XCTAssertEqual(DriveEngine.listingArguments(for: drive), ["--dir-cache-time", "87600h"])
+        // rclone itself takes the value (a bad duration would stop the mount).
+        let help = Shell.run(Shell.find("rclone")!, ["nfsmount", "--help"]).output
+        XCTAssertTrue(help.contains("--dir-cache-time Duration"), "rclone has no --dir-cache-time")
     }
 
     func testLocalSnapshotsAreThinnedOnlyWhenSpaceRunsLow() {
