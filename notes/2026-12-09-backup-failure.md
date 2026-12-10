@@ -116,3 +116,14 @@
 - 01:40 check: 13,526 files, 113.4 GB (72.9 files/min since 00:40; empty ~04:45). rclone alive, mounted, 317.7 GiB free, no local snapshots.
 - 02:40 check: 9,057 files, 76.0 GB (74.5 files/min since 01:40; empty ~04:42). rclone alive, mounted, 352.6 GiB free, no local snapshots.
 - 03:40 check: 4,689 files, 39.3 GB (72.8 files/min since 02:40; empty ~04:45). rclone alive, mounted, 386.8 GiB free, no local snapshots.
+- 04:40 check: 58 files left; polled until the queue was 0 (04:41; vfs/stats: 0 queued, 0 in
+  progress, 0 errored). Installed d8de420 at 04:41:38; new rclone (pid 60523) mounted 04:42:41
+  with a short check. Screenshot: drive listed in the sidebar with + / − / Edit at the bottom,
+  "Uploading 5 files", Time Machine card "Opening the backup disk…".
+- 04:42:55 `tmutil startbackup --destination 5AE9…` exited 0 but no backup ran. backupd log:
+  `NAConnectToServerSync failed with error: 61 (Connection refused) for url: smb://hd4455@127.0.0.1:4455/hd4455`,
+  `BACKUP_FAILED_TARGETVOL_NOT_MOUNTED (19)`. The app starts Samba only after the sparsebundle
+  is attached (attachBackup -> startShare), and the attach was still running. (zsh has a builtin
+  `log`; use /usr/bin/log show.) Port 4455 open at 04:43:56; startbackup again at 04:43:58:
+  Running = 1, phase MountingDiskImage. Follow-up: the app's own resume (pace -> startBackup)
+  could hit the same window after a restart; it should wait for the share to be up.
