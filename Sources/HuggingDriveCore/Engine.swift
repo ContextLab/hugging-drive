@@ -221,15 +221,6 @@ public final class DriveEngine {
         return answer
     }
 
-    /// How long rclone trusts its list of a folder's files. By default it lists the folder again
-    /// from the bucket every 5 minutes. Listing the backup disk's ~100,000 pieces takes long
-    /// enough that pieces finishing their upload meanwhile are missing from the new list; rclone
-    /// then takes them for deleted in the bucket and throws its own copy away ("removed cache file
-    /// as stale (remote deleted)", rclone v1.76 vfs/dir.go _purgeVirtual and vfscache/item.go
-    /// _checkObject). The disk image read such pieces as empty, and Time Machine's backup failed
-    /// verification (2026-12-10 08:05, 28 pieces). Only this Mac writes to a backup drive, so its
-    /// own list stays right: it is never thrown away. Other drives keep the default, so files
-    /// others add to a shared bucket still show up.
     /// Writes to a drive wait while more than half its cache limit is waiting to upload, so a
     /// backup or a copy goes at the speed of the upload, as to a network disk. Without this,
     /// rclone takes writes as fast as the Mac's disk allows; Time Machine filled the cache and had
@@ -245,6 +236,12 @@ public final class DriveEngine {
 
     static func cacheLimitArgument(gigabytes: Int) -> String { "\(Int64(gigabytes) * 1_000_000_000)B" }
 
+    /// How long rclone trusts its list of a folder's files. By default it lists each folder again
+    /// from the bucket every 5 minutes; for a backup drive that is ~100,000 pieces each time, many
+    /// requests against Hugging Face's rate limits for nothing, since only this Mac writes to it.
+    /// Other drives keep the default, so files others add to a shared bucket still show up.
+    /// (First added on 2026-12-10 for pieces rclone threw away after uploading them; that turned
+    /// out to be the bug patches/rclone/02-vfs-reload-object.patch fixes, not the re-listing.)
     static func listingArguments(for drive: Drive) -> [String] {
         drive.backup != nil ? ["--dir-cache-time", "87600h"] : []
     }

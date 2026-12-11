@@ -113,8 +113,6 @@ final class SupervisorTests: XCTestCase {
                                       asked: true, retries: 0))
     }
 
-    /// A drive that holds a backup keeps its own list of the bucket's files: re-listing ~100,000
-    /// pieces while uploads finish made rclone throw away pieces it had just uploaded.
     /// The cache limit goes to rclone in bytes, so "20 GB" means the same to rclone as on the card.
     func testCacheLimitIsGivenInDecimalBytes() {
         XCTAssertEqual(DriveEngine.cacheLimitArgument(gigabytes: 20), "20000000000B")
@@ -129,6 +127,8 @@ final class SupervisorTests: XCTestCase {
         XCTAssertFalse(good.error.contains("vfs-cache-max-size"), good.error)
     }
 
+    /// A drive that holds a backup keeps its own list of the bucket's files instead of listing
+    /// ~100,000 pieces again every 5 minutes; other drives keep rclone's default.
     func testBackupDrivesNeverReListTheirFiles() {
         var drive = Drive(id: "listing", name: "Listing", namespace: "someone", bucket: "listing")
         XCTAssertEqual(DriveEngine.listingArguments(for: drive), [])

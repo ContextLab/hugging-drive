@@ -4,10 +4,17 @@
 #
 #   scripts/build-rclone.sh            # prints the path of the built rclone
 #
-# The main patch adds --vfs-write-backlog: writes to a drive wait while more than that many
-# bytes are waiting to upload, so copies and backups go at the speed of the upload (as they do
-# to a network disk) instead of filling the Mac's disk with data that cannot leave the cache.
-# Stock rclone (v1.76) never makes a write wait.
+# 01: --vfs-write-backlog: writes to a drive wait while more than that many bytes are waiting to
+#     upload, so copies and backups go at the speed of the upload (as they do to a network disk)
+#     instead of filling the Mac's disk with data that cannot leave the cache. Stock rclone (v1.76)
+#     never makes a write wait.
+# 02: after a restart, rclone uploads the files left waiting but never gives their directory
+#     entries the uploaded object; the next open then threw the cached data away as "stale (remote
+#     deleted)" and read the file as empty. That damaged a Time Machine backup twice (2026-12-10
+#     08:05, 2026-12-11 09:22). The open now takes the object from the cache item.
+# 03: a cached copy with no fingerprint that is not being written (such as the empty one 02's bug
+#     left behind) hid the file in the bucket: reads returned zeros, even after a restart. Opening
+#     the file now discards such a copy, and a read opens the file before it checks the size.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
@@ -47,7 +54,7 @@ for patch in "$root"/patches/rclone/*.patch; do
   git -C "$src" apply "$patch"
 done
 # The patched code's own tests, and the tests of the cache it changes.
-(cd "$src" && go test ./vfs/vfscache/writeback/ ./vfs/vfscache/ >&2)
+(cd "$src" && go test ./vfs/ ./vfs/vfscache/... >&2)
 (cd "$src" && go build -trimpath -ldflags "-s -X github.com/rclone/rclone/fs.Version=$release-hd" -o "$binary" .)
 echo "$want" > "$stamp"
 echo "$binary"

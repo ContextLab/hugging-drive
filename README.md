@@ -92,7 +92,7 @@ Closing the window leaves drives mounted. Quitting the app unmounts them. **Abou
 
 ## How it works
 
-Each drive is an `rclone nfsmount` process pointed at Hugging Face's [S3-compatible endpoint](https://huggingface.co/docs/hub/storage-buckets-s3), supervised by the app. The rclone is Hugging Drive's own build of rclone 1.76.0 (`scripts/build-rclone.sh`, kept inside the app), with one change (`patches/rclone/`): an option, `--vfs-write-backlog`, that makes writes wait while more than a set amount is waiting to upload. Stock rclone takes writes as fast as the Mac's disk allows, so a large copy filled the cache faster than it could be uploaded. rclone retries requests that Hugging Face answers with 429 (too many requests) or 503 (slow down), waiting longer each time. The keys are passed to rclone in its environment, not on its command line or in a config file. The app restarts rclone if it exits, waits while the network is down, and replaces a mount left behind by a force-quit.
+Each drive is an `rclone nfsmount` process pointed at Hugging Face's [S3-compatible endpoint](https://huggingface.co/docs/hub/storage-buckets-s3), supervised by the app. The rclone is Hugging Drive's own build of rclone 1.76.0 (`scripts/build-rclone.sh`, kept inside the app), with three changes (`patches/rclone/`). One adds an option, `--vfs-write-backlog`, that makes writes wait while more than a set amount is waiting to upload; stock rclone takes writes as fast as the Mac's disk allows, so a large copy filled the cache faster than it could be uploaded. The other fixes files that were still waiting to upload when rclone stopped: stock rclone uploads them after it starts again, then throws its copy away the next time the file is opened and reads the file as empty, which damaged a Time Machine backup twice. The third fixes what that left behind: an empty cached copy that hid the file in the bucket, so it read as zeros even after a restart. rclone retries requests that Hugging Face answers with 429 (too many requests) or 503 (slow down), waiting longer each time. The keys are passed to rclone in its environment, not on its command line or in a config file. The app restarts rclone if it exits, waits while the network is down, and replaces a mount left behind by a force-quit.
 
 Keychain items are written and read through macOS's `/usr/bin/security` tool. Other programs run by the same user can also read them with that tool.
 
@@ -148,7 +148,7 @@ Drives:
 Time Machine backups:
 
 - Each time a backup goes on after a pause, Time Machine spends 10 to 30 minutes opening the backup disk and finding what changed before it copies again; the card calls this "Opening the backup disk". Only after a failed check does Time Machine check the whole backup disk, which can take hours, and the card then says so.
-- A drive that holds a Time Machine backup never lists its bucket again while it is mounted: rclone keeps the list it read at the start, plus what this Mac wrote. Listing a backup's tens of thousands of pieces took long enough that pieces finishing their upload in the meantime were missing from the new list, and rclone threw away its copies of them, which damaged a backup. Files added to that bucket from elsewhere show up after the drive is mounted again.
+- A drive that holds a Time Machine backup never lists its bucket again while it is mounted: rclone keeps the list it read at the start, plus what this Mac wrote, which saves listing tens of thousands of pieces every 5 minutes. Files added to that bucket from elsewhere show up after the drive is mounted again.
 - When Time Machine checks a backup and finds it damaged, it will not add to it again. The app then stops starting backups to the drive and says so on the Time Machine card.
 - Quitting, unmounting or updating the app stops a running Time Machine backup first and waits for Time Machine to close it. If the app crashes or is force-quit, its helpers keep serving the backup, and the next launch takes them down in the same order. If the Mac loses power or the helpers themselves are killed in the middle of a backup, that backup can be damaged beyond repair and has to be started again.
 - A restore of a real Time Machine backup, with Migration Assistant or otherwise, has not been run yet.
@@ -160,7 +160,7 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 52 integration tests (one needs a person and is skipped by default)
+swift test                # 54 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 ```

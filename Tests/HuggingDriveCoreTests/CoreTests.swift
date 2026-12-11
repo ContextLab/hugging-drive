@@ -446,6 +446,79 @@ final class CoreTests: XCTestCase {
         XCTAssertGreaterThan(free.mostUnsent, 48 * mebibyte)
     }
 
+    /// Files still waiting to upload when rclone stops are uploaded after it starts again, and
+    /// still read back whole afterwards. Stock rclone threw such a file away the first time it was
+    /// opened after that upload ("removed cache file as stale (remote deleted)") and read it as
+    /// empty: Time Machine's backup failed its check twice (2026-12-10 08:05, 2026-12-11 09:22).
+    /// patches/rclone/02-vfs-reload-object.patch fixes it.
+    func testFilesUploadedAfterARestartStillReadBack() throws {
+        let drive = self.drive("reload")                  // one drive, so both runs share its cache
+        let first = try engine("reload", drive: drive)
+        first.writeBackSeconds = 3600                     // they stay waiting
+        first.start()
+        wait("mount") { first.state == .mounted }
+        let pieces = (0..<4).map { _ in randomData(8) }
+        for (i, piece) in pieces.enumerated() {
+            try piece.write(to: first.mountPoint.appendingPathComponent("reload-\(i).bin"))
+        }
+        wait("queued") { (first.uploadStatus()?.unsentBytes ?? 0) >= 4 * 8 * 1_048_576 }
+        first.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.appendingPathComponent("reload-0.bin").path))
+
+        let second = try engine("reload", drive: drive)
+        second.start()
+        wait("mount") { second.state == .mounted }
+        wait("uploaded", seconds: 120) { second.uploadStatus()?.unsentBytes == 0 }
+        var wrong = 0
+        for (i, piece) in pieces.enumerated() {
+            XCTAssertEqual(try? Data(contentsOf: store.appendingPathComponent("reload-\(i).bin")), piece)
+            let read = try? Data(contentsOf: second.mountPoint.appendingPathComponent("reload-\(i).bin"))
+            if read != piece { wrong += 1 }
+            XCTAssertEqual(read?.count, piece.count, "reload-\(i).bin does not read back through the drive")
+            XCTAssertTrue(read == piece, "reload-\(i).bin reads back different")
+        }
+        let log = (try? String(contentsOf: paths("reload").log(for: drive), encoding: .utf8)) ?? ""
+        XCTAssertFalse(log.contains("stale (remote deleted)"), "rclone threw away a file it had just uploaded")
+        if wrong > 0 || log.contains("stale (remote deleted)") {
+            print(log.split(separator: "\n").filter { $0.contains("reload-") || $0.contains("ERROR") }.suffix(40).joined(separator: "\n"))
+        }
+        second.stop()
+    }
+
+    /// A file in the bucket whose cached copy is empty and has no fingerprint, as rclone's
+    /// restart bug left 19 pieces of a backup on 2026-12-11, reads back whole. Stock rclone read
+    /// such a file as zeros even after a restart: Time Machine found its backup damaged again.
+    /// patches/rclone/03-vfs-unfingerprinted-cache-file.patch fixes it.
+    func testAnEmptyLeftoverCacheCopyDoesNotHideTheFile() throws {
+        let drive = self.drive("leftover")
+        let piece = randomData(8)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        try piece.write(to: store.appendingPathComponent("leftover.bin"))
+
+        let first = try engine("leftover", drive: drive)
+        first.start()
+        wait("mount") { first.state == .mounted }
+        XCTAssertEqual(try Data(contentsOf: first.mountPoint.appendingPathComponent("leftover.bin")), piece)
+        first.stop()
+
+        // What the bug left in the cache: an empty copy, not dirty, with no fingerprint
+        let cache = paths("leftover").cache(for: drive)
+        let files = FileManager.default.enumerator(at: cache, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.lastPathComponent == "leftover.bin" }
+        let data = try XCTUnwrap(files.first { $0.path.contains("/vfs/") })
+        let meta = try XCTUnwrap(files.first { $0.path.contains("/vfsMeta/") })
+        try Data().write(to: data)
+        try Data(#"{"ModTime":"2026-12-11T09:22:36.406-05:00","ATime":"2026-12-11T09:22:51.390003-05:00","Size":0,"Rs":null,"Fingerprint":"","Dirty":false}"#.utf8).write(to: meta)
+
+        let second = try engine("leftover", drive: drive)
+        second.start()
+        wait("mount") { second.state == .mounted }
+        let read = try? Data(contentsOf: second.mountPoint.appendingPathComponent("leftover.bin"))
+        XCTAssertEqual(read?.count, piece.count)
+        XCTAssertTrue(read == piece, "leftover.bin does not read back as it is in the bucket")
+        second.stop()
+    }
+
     func testUnsentBytesAreCountedUntilUploaded() throws {
         let engine = try engine("unsent")
         engine.writeBackSeconds = 25

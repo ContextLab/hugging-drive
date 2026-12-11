@@ -1,0 +1,104 @@
+diff --git a/vfs/read_write.go b/vfs/read_write.go
+index 0036c89..3aa139b 100644
+--- a/vfs/read_write.go
++++ b/vfs/read_write.go
+@@ -271,12 +271,14 @@ func (fh *RWFileHandle) _readAt(b []byte, off int64, release bool) (n int, err e
+ 	if fh.writeOnly() {
+ 		return n, EBADF
+ 	}
+-	if off >= fh._size() {
+-		return n, io.EOF
+-	}
++	// Open first: the cached size is only valid once the item has
++	// been checked against the remote object.
+ 	if err = fh.openPending(); err != nil {
+ 		return n, err
+ 	}
++	if off >= fh._size() {
++		return n, io.EOF
++	}
+ 	if release {
+ 		// Do the writing with fh.mu unlocked
+ 		fh.mu.Unlock()
+diff --git a/vfs/read_write_test.go b/vfs/read_write_test.go
+index a7b6f78..68e8245 100644
+--- a/vfs/read_write_test.go
++++ b/vfs/read_write_test.go
+@@ -819,3 +819,25 @@ func TestRWFileHandleOpenWithoutObjectAfterUpload(t *testing.T) {
+ 	assert.Equal(t, contents, got)
+ 	assert.NotNil(t, file.getObject(), "the entry gets the item's object")
+ }
++
++func TestRWFileHandleReadWithEmptyStaleCacheFile(t *testing.T) {
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeFull
++	r, vfs := newTestVFSOpt(t, &opt)
++
++	contents := []byte("0123456789abcdefghij")
++	r.WriteObject(context.Background(), "file1", string(contents), t1)
++
++	// An empty cache file with no fingerprint, as left when an item is
++	// opened without its object
++	item := vfs.cache.Item("file1")
++	require.NoError(t, item.Open(nil))
++	require.NoError(t, item.Close(nil))
++	size, err := item.GetSize()
++	require.NoError(t, err)
++	require.Equal(t, int64(0), size)
++
++	got, err := vfs.ReadFile("file1")
++	require.NoError(t, err)
++	assert.Equal(t, contents, got)
++}
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index 188c19c..a644915 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -934,7 +934,12 @@ func (item *Item) _checkObject(o fs.Object) error {
+ 				}
+ 			}
+ 		} else {
+-			// remote object && no local object
++			// remote object && no fingerprint for the local object:
++			// unless it is being written, nothing says what the
++			// local object holds, so it must not hide the remote
++			if !item.info.Dirty && item._exists() {
++				item._remove("stale (no fingerprint)")
++			}
+ 			// Set fingerprint
+ 			item.info.Fingerprint = remoteFingerprint
+ 		}
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index 00ed8f7..143efd2 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -386,6 +386,29 @@ func TestItemReloadThenObject(t *testing.T) {
+ 	assert.Equal(t, int64(len(want)), o.Size())
+ }
+ 
++// A cache file without a fingerprint that is not being written does not
++// hide the remote object.
++func TestItemOpenEmptyCacheFileWithoutFingerprint(t *testing.T) {
++	r, c := newItemTestCache(t)
++
++	contents, obj, item := newFile(t, r, c, "existing")
++	require.NoError(t, item.Open(nil))
++	require.NoError(t, item.Close(nil))
++	size, err := item.GetSize()
++	require.NoError(t, err)
++	require.Equal(t, int64(0), size)
++
++	require.NoError(t, item.Open(obj))
++	size, err = item.GetSize()
++	require.NoError(t, err)
++	assert.Equal(t, int64(len(contents)), size)
++	buf := make([]byte, len(contents))
++	n, err := item.ReadAt(buf, 0)
++	require.NoError(t, err)
++	assert.Equal(t, contents, string(buf[:n]))
++	require.NoError(t, item.Close(nil))
++}
++
+ func TestItemReloadRemoteGone(t *testing.T) {
+ 	r, c := newItemTestCache(t)
+ 

@@ -64,3 +64,49 @@
   "StatusCode: 0" = cancelled uploads). Before raising --transfers, watch for 429.
 - Not yet checked live: Time Machine over SMB with writes waiting (SMB timeouts if a wait is long,
   e.g. network down).
+
+## 09:30 the backup failed its check again: the real cause (rclone reload bug)
+
+- After installing 6a642d1 at 09:12 (pause; ~15 GB queued), Time Machine resumed 09:17:55; the APFS
+  mount took 9 min and failed (09:27:25), repair fsck (-o -y) "major issue" -> 503; marks set again
+  (VerificationState 2, token 0444 at 09:30:39).
+- rclone: 19 outer bands "removed cache file as stale (remote deleted)" 09:22-09:29, each queued
+  before the restart, re-queued by the reload, "Copied (new)", then dropped on the next open. Same
+  sequence as 2026-12-10 08:05 (so NOT the 5-min re-listing; --dir-cache-time made it worse, since
+  the bad entries were never replaced by a fresh listing).
+- Cause (rclone v1.76): Item.reload closes with storeFn nil and then AddVirtual adds a File with no
+  object; after the upload nothing gives that File the object; RWFileHandle.openPending passes
+  file.getObject() == nil to item.Open, and _checkObject(nil) with a fingerprint and not dirty
+  calls _remove("stale (remote deleted)") -> the file reads as empty/zeros.
+- Fix: patches/rclone/02-vfs-reload-object.patch: Item.Object(); openPending uses it when the File
+  has none (and sets it on the File). A fix inside _checkObject broke TestItemReloadRemoteGone
+  (Open(nil) also means "deleted remotely"), so it is in the vfs layer. Tests: Go
+  TestRWFileHandleOpenWithoutObjectAfterUpload (fails without: reads []byte{}), TestItemReloadThenObject;
+  Swift testFilesUploadedAfterARestartStillReadBack: without patch 02 all 4 files read back
+  different and the log has "stale (remote deleted)"; with it passes.
+- Installed (both patches) 09:46. Outer volume fsck -n: OK. Inner volume fsck -n at 09:49 (fresh
+  rclone): "Object map is invalid" (oid 0xddf2d78) - unlike yesterday, damage is in what the bucket
+  holds or is still served wrong; comparing all 2,556 pieces touched 09:12-09:46 (drive vs direct
+  download) to tell which.
+- Gotcha: replacing an executable with `cp` over it makes macOS kill it (cached code signature):
+  copy to a new name and mv over.
+
+## 10:15 second rclone bug: leftover empty cache copies read as zeros (patch 03)
+
+- Comparing the 2,556 pieces touched 09:12-09:46 (drive vs direct download): every difference is
+  one of the 19 pieces dropped at 09:22-09:29; their bucket copies are correct. Through the drive
+  they read as 8 MiB of zeros, even with patch 02 installed and after vfs/refresh.
+- Cause: the drop left a 0-byte cache file + meta {Size 0, Fingerprint "", Dirty false}.
+  RWFileHandle._readAt checked `off >= _size()` (cache file size 0) before openPending, so it
+  returned EOF without checking the object; stat gave 8 MiB from the listing, the Mac filled zeros.
+  Even when opened, _checkObject's "no fingerprint" branch kept the empty file and
+  _truncateToCurrentSize reset the size to 0.
+- Fix (patches/rclone/03-vfs-unfingerprinted-cache-file.patch): _checkObject discards a cache file
+  with no fingerprint that is not dirty ("stale (no fingerprint)"); _readAt opens before the size
+  check. Tests: Go TestItemOpenEmptyCacheFileWithoutFingerprint (read zeros without the fix),
+  TestRWFileHandleReadWithEmptyStaleCacheFile (read []byte{} without it); Swift
+  testAnEmptyLeftoverCacheCopyDoesNotHideTheFile (fails with rclone 01+02, passes with 01-03).
+- Recovery once installed: the 19 pieces re-download on open; the Mac's NFS client may still hold
+  zeros for the 18 already read since 09:46 -> remount (the app restart does it). Then fsck -n of
+  the inner volume to confirm it is intact, before asking the user to clear Time Machine's marks.
+- Gotcha: F_NOCACHE does not make the macOS NFS client go to the server (rclone saw only Lstat).

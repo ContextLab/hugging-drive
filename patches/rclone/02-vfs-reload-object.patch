@@ -1,0 +1,115 @@
+diff --git a/vfs/read_write.go b/vfs/read_write.go
+index 56b9c46..0036c89 100644
+--- a/vfs/read_write.go
++++ b/vfs/read_write.go
+@@ -99,6 +99,15 @@ func (fh *RWFileHandle) openPending() (err error) {
+ 	defer fh.file.muRW.Unlock()
+ 
+ 	o := fh.file.getObject()
++	if o == nil {
++		// A file put in the directory by a cache reload is not given
++		// its object when the upload finishes, but the item has it.
++		// Opening the item without it would discard the cached data as
++		// deleted on the remote.
++		if o = fh.item.Object(); o != nil {
++			fh.file.setObjectNoUpdate(o)
++		}
++	}
+ 	err = fh.item.Open(o)
+ 	if err != nil {
+ 		return fmt.Errorf("open RW handle failed to open cache file: %w", err)
+diff --git a/vfs/read_write_test.go b/vfs/read_write_test.go
+index 7a1f141..a7b6f78 100644
+--- a/vfs/read_write_test.go
++++ b/vfs/read_write_test.go
+@@ -792,3 +792,30 @@ func TestRWCacheUpdate(t *testing.T) {
+ 		fstest.AssertTimeEqualWithPrecision(t, filename, modTime, fi.ModTime(), r.Fremote.Precision())
+ 	}
+ }
++
++// A file put in the directory by a cache reload is not given its object
++// when its upload finishes, but its cache item has the object. Opening it
++// must read the data, not discard it as deleted on the remote.
++func TestRWFileHandleOpenWithoutObjectAfterUpload(t *testing.T) {
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeFull
++	opt.WriteBack = 0
++	_, vfs := newTestVFSOpt(t, &opt)
++
++	contents := []byte("0123456789abcdefghij")
++	require.NoError(t, vfs.WriteFile("file1", contents, 0600))
++	node, err := vfs.Stat("file1")
++	require.NoError(t, err)
++	file := node.(*File)
++	require.Eventually(t, func() bool { return file.getObject() != nil }, 10*time.Second, 10*time.Millisecond)
++
++	// As a reloaded virtual entry: uploaded, but without the object
++	file.mu.Lock()
++	file.o = nil
++	file.mu.Unlock()
++
++	got, err := vfs.ReadFile("file1")
++	require.NoError(t, err)
++	assert.Equal(t, contents, got)
++	assert.NotNil(t, file.getObject(), "the entry gets the item's object")
++}
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index 5f08fa6..188c19c 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -420,6 +420,14 @@ func (item *Item) _exists() bool {
+ 	return err == nil
+ }
+ 
++// Object returns the remote object the item was last opened with or
++// uploaded to, or nil if it has none
++func (item *Item) Object() fs.Object {
++	item.mu.Lock()
++	defer item.mu.Unlock()
++	return item.o
++}
++
+ // Exists returns whether the backing file for the item exists or not
+ func (item *Item) Exists() bool {
+ 	item.mu.Lock()
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index 5403fc5..00ed8f7 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -356,6 +356,36 @@ func TestItemReload(t *testing.T) {
+ 	}, avInfos)
+ }
+ 
++// After a reload has uploaded a dirty item, the item has the object,
++// although the virtual directory entry reload added does not.
++func TestItemReloadThenObject(t *testing.T) {
++	r, c := newItemTestCache(t)
++
++	contents, obj, item := newFile(t, r, c, "existing")
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("THEENDMYFRIEND"), 95)
++	require.NoError(t, err)
++
++	// Close the file but not the item, as if rclone had stopped
++	item.mu.Lock()
++	require.NoError(t, item.fd.Close())
++	item.fd = nil
++	item.mu.Unlock()
++	c.mu.Lock()
++	delete(c.item, item.name)
++	c.mu.Unlock()
++
++	item2, _ := c._get("existing")
++	require.NoError(t, item2.reload(context.Background()))
++	want := contents[:95] + "THEENDMYFRIEND"
++	checkObject(t, r, "existing", want)
++
++	// The item knows the object it uploaded, for the directory entry
++	o := item2.Object()
++	require.NotNil(t, o)
++	assert.Equal(t, int64(len(want)), o.Size())
++}
++
+ func TestItemReloadRemoteGone(t *testing.T) {
+ 	r, c := newItemTestCache(t)
+ 
