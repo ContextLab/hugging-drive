@@ -110,3 +110,6 @@
   zeros for the 18 already read since 09:46 -> remount (the app restart does it). Then fsck -n of
   the inner volume to confirm it is intact, before asking the user to clear Time Machine's marks.
 - Gotcha: F_NOCACHE does not make the macOS NFS client go to the server (rclone saw only Lstat).
+- 10:29 installed a9f441c (patches 01-03). The 19 dropped pieces now read through the drive the
+  same as the bucket (19/19). Read-only fsck_apfs -n of the inner volume started 10:30 (background).
+  Next: if it is OK, ask the user before clearing VerificationState / token 0444, then warm and resume.
