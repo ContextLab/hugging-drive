@@ -8,6 +8,7 @@ final class AppModel: ObservableObject {
     @Published var drives: [Drive] = []
     @Published var states: [String: DriveState] = [:]
     @Published var uploads: [String: UploadStatus] = [:]
+    private var drains: [String: DrainRate] = [:]
     @Published var preparing: [String: Preparation] = [:]
     @Published var preparingLeft: [String: TimeInterval] = [:]   // seconds, once there is a rate
     @Published var timeMachine = TimeMachineStatus()       // what Time Machine reports right now
@@ -278,6 +279,10 @@ final class AppModel: ObservableObject {
                 let status = engine.uploadStatus()
                 let free = DiskGuard.freeBytes(at: caches)
                 await MainActor.run {
+                    var status = status
+                    if let unsent = status?.unsentBytes {
+                        status?.bytesPerSecond = self.drains[drive.id, default: DrainRate()].sample(unsentBytes: unsent)
+                    }
                     self.uploads[drive.id] = status
                     if let status { self.pace(drive, unsentBytes: status.unsentBytes, freeBytes: free) }
                     self.thinSnapshotsIfLow(freeBytes: free)

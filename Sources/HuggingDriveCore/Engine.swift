@@ -26,7 +26,29 @@ public struct UploadStatus: Equatable {
     public var queued: Int
     public var cacheBytes: Int64      // everything in the cache, uploaded or not
     public var unsentBytes: Int64     // written here and not yet in the bucket
+    public var bytesPerSecond: Double? = nil  // how fast what is left to send is falling (set by the app)
     public var pending: Int { inProgress + queued }
+
+    public init(inProgress: Int, queued: Int, cacheBytes: Int64, unsentBytes: Int64, bytesPerSecond: Double? = nil) {
+        self.inProgress = inProgress; self.queued = queued
+        self.cacheBytes = cacheBytes; self.unsentBytes = unsentBytes; self.bytesPerSecond = bytesPerSecond
+    }
+}
+
+/// How fast what is left to send falls, from samples of it over time. While a backup is paused
+/// nothing new is written, so this is the upload speed, and it says when the backup goes on. A
+/// rise (new writes) starts the measurement again.
+public struct DrainRate: Equatable {
+    public private(set) var since: Date?
+    public private(set) var from: Int64 = 0
+    public init() {}
+
+    public mutating func sample(unsentBytes: Int64, at now: Date = Date()) -> Double? {
+        guard let start = since, unsentBytes <= from else { since = now; from = unsentBytes; return nil }
+        let elapsed = now.timeIntervalSince(start)
+        guard elapsed >= RateEstimate.warmUp, unsentBytes < from else { return nil }
+        return Double(from - unsentBytes) / elapsed
+    }
 }
 
 /// Work rclone does before a drive appears: it goes through each file still saved in the
@@ -203,6 +225,8 @@ public final class DriveEngine {
     /// verification (2026-12-10 08:05, 28 pieces). Only this Mac writes to a backup drive, so its
     /// own list stays right: it is never thrown away. Other drives keep the default, so files
     /// others add to a shared bucket still show up.
+    static func cacheLimitArgument(gigabytes: Int) -> String { "\(Int64(gigabytes) * 1_000_000_000)B" }
+
     static func listingArguments(for drive: Drive) -> [String] {
         drive.backup != nil ? ["--dir-cache-time", "87600h"] : []
     }
@@ -316,7 +340,9 @@ public final class DriveEngine {
             "-o", "rsize=1048576", "-o", "wsize=1048576",
             "--volname", drive.name,
             "--vfs-cache-mode", "full",                   // every write lands on disk first
-            "--vfs-cache-max-size", "\(drive.cacheLimitGB)G",
+            // In bytes: rclone reads "20G" as 20 GiB (21.5 GB), more than the 20 GB the app shows
+            // and paces uploads by (seen 2026-12-11: "Cache: 21.5 GB of 20 GB").
+            "--vfs-cache-max-size", Self.cacheLimitArgument(gigabytes: drive.cacheLimitGB),
             // Hugging Face's gateway keeps no modification time on an object. Without these,
             // rclone fails to read one each time it opens a file that is already in the bucket,
             // takes its cached copy for out of date and downloads the file again (seen 2026-12-08:

@@ -253,7 +253,19 @@ final class CoreTests: XCTestCase {
         }
         """)
         XCTAssertTrue(checking.running)
-        XCTAssertEqual(checking.phaseLabel, "Checking the backup disk")
+        // After the quick check (0.1 s) Time Machine spends 10-30 min opening the disk under this
+        // phase name (2026-12-11); only a full check (fsck_apfs -n) is really checking.
+        XCTAssertEqual(checking.phaseLabel, "Opening the backup disk")
+        var full = checking
+        full.fullCheck = true
+        XCTAssertEqual(full.phaseLabel, "Checking the whole backup disk (this can take hours)")
+        // Process lines as ps printed them on 2026-12-10 and 2026-12-11.
+        XCTAssertTrue(TimeMachineStatus.fullCheckRunning(processes: "/usr/libexec/diskimagesiod\n/sbin/fsck_apfs -n -x /dev/rdisk15\n"))
+        XCTAssertTrue(TimeMachineStatus.fullCheckRunning(processes: "/sbin/fsck_apfs -n -l /dev/disk15s1"))
+        XCTAssertFalse(TimeMachineStatus.fullCheckRunning(processes: "/sbin/fsck_apfs -q -x /dev/rdisk15"))
+        XCTAssertFalse(TimeMachineStatus.fullCheckRunning(processes: "/bin/zsh -c grep fsck_apfs -n log.txt"))
+        // And the real process list of this Mac parses.
+        _ = TimeMachineStatus.fullCheckRunning(processes: Shell.run("/bin/ps", ["-axo", "args="]).output)
         XCTAssertNil(checking.fraction)
         XCTAssertNil(checking.secondsRemaining)
         XCTAssertNil(checking.totalFiles)

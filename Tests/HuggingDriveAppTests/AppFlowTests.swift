@@ -173,6 +173,27 @@ final class AppFlowTests: XCTestCase {
                        "The last backup did not finish. Trying again at \(later.formatted(date: .omitted, time: .shortened)).")
     }
 
+    /// While paused, the card shows what is left to send and when the backup goes on (2026-12-11
+    /// 08:10: 14.1 GB unsent, rclone sending at 10.59 MB/s, resuming at 10 GB of a 20 GB cache).
+    func testPausedCardSaysWhatIsLeftToSendAndWhenTheBackupGoesOn() {
+        let resume = Int64(20 * 1_000_000_000 * DiskGuard.resumeFraction)
+        var status = UploadStatus(inProgress: 4, queued: 2154, cacheBytes: 19_996_000_000,
+                                  unsentBytes: 14_100_000_000, bytesPerSecond: 10_590_000)
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: nil, uploads: status, resumeBytes: resume),
+                       "Paused while uploads catch up: 14.1 GB still to send. The backup goes on by itself at 10 GB, in about 6 min, 27 sec.")
+        XCTAssertEqual(DriveDetail.sendingLine(status, cacheLimitGB: 20),
+                       "New files are safe on this Mac: 14.1 GB still to send to the bucket, at 10.6 MB/s. Cache: 20 GB of 20 GB.")
+        status.unsentBytes = 9_880_000_000
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: nil, uploads: status, resumeBytes: resume),
+                       "Uploads have caught up: the backup goes on in a moment.")
+        // No speed yet (rclone just started): no time is guessed.
+        status.unsentBytes = 14_100_000_000; status.bytesPerSecond = nil
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: nil, uploads: status, resumeBytes: resume),
+                       "Paused while uploads catch up: 14.1 GB still to send. The backup goes on by itself at 10 GB.")
+        XCTAssertEqual(DriveDetail.sendingLine(status, cacheLimitGB: 20),
+                       "New files are safe on this Mac: 14.1 GB still to send to the bucket. Cache: 20 GB of 20 GB.")
+    }
+
     /// No "(estimated time remaining: estimating…)": the parenthesis appears with the estimate.
     func testCheckingLineShowsTimeLeftOnlyOnceItIsKnown() {
         let progress = Preparation(checked: 410, total: 46_948)

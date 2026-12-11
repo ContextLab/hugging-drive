@@ -42,6 +42,10 @@ public struct RateEstimate: Equatable {
 public struct TimeMachineStatus: Equatable {
     public var running = false
     public var phase: String?
+    /// A full check of the backup disk is running (`fsck_apfs -n`). Time Machine names both that
+    /// and the minutes it spends opening the disk after its quick check (`fsck_apfs -q`, 0.1 s)
+    /// "HealthCheckFsck"; only the full check takes hours (7 h on 2026-12-10 from a cold cache).
+    public var fullCheck = false
     public var destinationID: String?
     public var fraction: Double?          // 0...1, only while copying
     public var secondsRemaining: Double?
@@ -79,14 +83,28 @@ public struct TimeMachineStatus: Equatable {
     }
 
     public static func current() -> TimeMachineStatus {
-        TimeMachineStatus(parsing: Shell.run("/usr/bin/tmutil", ["status"], timeout: 10).output)
+        var status = TimeMachineStatus(parsing: Shell.run("/usr/bin/tmutil", ["status"], timeout: 10).output)
+        if status.phase == "HealthCheckFsck" {
+            status.fullCheck = fullCheckRunning(processes: Shell.run("/bin/ps", ["-axo", "args="], timeout: 10).output)
+        }
+        return status
+    }
+
+    /// Whether `ps -axo args=` lists a full disk check: fsck_apfs with -n (the quick one is -q).
+    public static func fullCheckRunning(processes: String) -> Bool {
+        processes.split(separator: "\n").contains { line in
+            let words = line.split(separator: " ")
+            return words.first.map { $0.hasSuffix("/fsck_apfs") } == true && words.contains("-n")
+        }
     }
 
     /// Time Machine's phase in plain words.
     public var phaseLabel: String {
         switch phase {
         case "Starting": return "Starting"
-        case "HealthCheckFsck", "HealthCheckCopyHFSMeta": return "Checking the backup disk"
+        case "HealthCheckFsck" where fullCheck: return "Checking the whole backup disk (this can take hours)"
+        case "HealthCheckFsck": return "Opening the backup disk"
+        case "HealthCheckCopyHFSMeta": return "Checking the backup disk"
         case "MountingBackupVol", "MountingBackupVolForHealthCheck", "MountingDiskImage": return "Opening the backup disk"
         case "PreparingSourceVolumes": return "Preparing"
         case "FindingChanges", "FindingBackupVol", "SizingChanges": return "Finding changes"

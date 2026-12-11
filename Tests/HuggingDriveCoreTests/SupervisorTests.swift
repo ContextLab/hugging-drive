@@ -115,6 +115,18 @@ final class SupervisorTests: XCTestCase {
 
     /// A drive that holds a backup keeps its own list of the bucket's files: re-listing ~100,000
     /// pieces while uploads finish made rclone throw away pieces it had just uploaded.
+    /// The cache limit goes to rclone in bytes, so "20 GB" means the same to rclone as on the card.
+    func testCacheLimitIsGivenInDecimalBytes() {
+        XCTAssertEqual(DriveEngine.cacheLimitArgument(gigabytes: 20), "20000000000B")
+        // rclone takes it: a bad size stops it before it does anything else.
+        let rclone = Shell.find("rclone")!
+        let bad = Shell.run(rclone, ["nfsmount", ":memory:", "/nonexistent-hd-test", "--vfs-cache-max-size", "20000000000X"], timeout: 10)
+        XCTAssertTrue(bad.error.contains("bad suffix"), bad.error)
+        let good = Shell.run(rclone, ["nfsmount", ":memory:", "/nonexistent-hd-test", "--vfs-cache-max-size",
+                                      DriveEngine.cacheLimitArgument(gigabytes: 20)], timeout: 10)
+        XCTAssertFalse(good.error.contains("vfs-cache-max-size"), good.error)
+    }
+
     func testBackupDrivesNeverReListTheirFiles() {
         var drive = Drive(id: "listing", name: "Listing", namespace: "someone", bucket: "listing")
         XCTAssertEqual(DriveEngine.listingArguments(for: drive), [])
@@ -123,6 +135,22 @@ final class SupervisorTests: XCTestCase {
         // rclone itself takes the value (a bad duration would stop the mount).
         let help = Shell.run(Shell.find("rclone")!, ["nfsmount", "--help"]).output
         XCTAssertTrue(help.contains("--dir-cache-time Duration"), "rclone has no --dir-cache-time")
+    }
+
+    /// The upload rate shown while paused comes from how fast what is left to send falls
+    /// (2026-12-11 08:16:27-08:17:28: 10.49 GB -> 9.88 GB in 61 s, about 10 MB/s).
+    func testDrainRateFollowsWhatIsLeftToSend() {
+        var rate = DrainRate()
+        let start = Date()
+        XCTAssertNil(rate.sample(unsentBytes: 10_490_000_000, at: start))
+        XCTAssertNil(rate.sample(unsentBytes: 10_480_000_000, at: start.addingTimeInterval(5)))   // too soon
+        let speed = rate.sample(unsentBytes: 9_880_000_000, at: start.addingTimeInterval(61))
+        XCTAssertEqual(speed ?? 0, 10_000_000, accuracy: 10_000)
+        // New writes: measured again from here.
+        XCTAssertNil(rate.sample(unsentBytes: 12_000_000_000, at: start.addingTimeInterval(70)))
+        XCTAssertNil(rate.sample(unsentBytes: 11_990_000_000, at: start.addingTimeInterval(75)))
+        XCTAssertEqual(rate.sample(unsentBytes: 11_800_000_000, at: start.addingTimeInterval(90)) ?? 0,
+                       10_000_000, accuracy: 10_000)
     }
 
     func testLocalSnapshotsAreThinnedOnlyWhenSpaceRunsLow() {

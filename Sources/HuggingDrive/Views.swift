@@ -276,8 +276,8 @@ struct DriveDetail: View {
         case .mounted:
             guard model.uploads[drive.id] != nil else { return "Looking at what is left to upload…" }
             let used = ByteCountFormatter.string(fromByteCount: model.uploads[drive.id]?.cacheBytes ?? 0, countStyle: .file)
-            if (model.uploads[drive.id]?.pending ?? 0) > 0 {
-                return "New files are safe on this Mac and are being sent to the bucket. Cache: \(used) of \(drive.cacheLimitGB) GB."
+            if let status = model.uploads[drive.id], status.pending > 0 {
+                return Self.sendingLine(status, cacheLimitGB: drive.cacheLimitGB)
             }
             return "Everything on this drive is saved in the bucket. Cache: \(used) of \(drive.cacheLimitGB) GB."
         case .waitingForNetwork: return "The drive will come back by itself when this Mac is online."
@@ -317,12 +317,38 @@ struct DriveDetail: View {
         return parts.joined(separator: " · ")
     }
 
+    /// "New files are safe on this Mac: 10.5 GB still to send to the bucket, at 11 MB/s. Cache: 20 GB
+    /// of 20 GB." The cache stays near its limit while uploads go on (sent pieces stay cached until
+    /// space is needed), so what is left to send is the number that shows progress.
+    static func sendingLine(_ status: UploadStatus, cacheLimitGB: Int) -> String {
+        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        var line = "New files are safe on this Mac: \(size(status.unsentBytes)) still to send to the bucket"
+        if let speed = status.bytesPerSecond, speed >= 1_000 { line += ", at \(size(Int64(speed)))/s" }
+        return line + ". Cache: \(size(status.cacheBytes)) of \(cacheLimitGB) GB."
+    }
+
+    /// "Paused while uploads catch up: 10.5 GB still to send. The backup goes on by itself at
+    /// 10 GB, in about 1 min."
+    static func pausedLine(unsentBytes: Int64?, resumeBytes: Int64, bytesPerSecond: Double?) -> String {
+        guard let unsent = unsentBytes else { return "Paused while uploads catch up. It goes on by itself." }
+        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        var line = "Paused while uploads catch up: \(size(unsent)) still to send. The backup goes on by itself at \(size(resumeBytes))"
+        if unsent <= resumeBytes { line = "Uploads have caught up: the backup goes on in a moment" }
+        else if let speed = bytesPerSecond, speed >= 1_000 {
+            line += ", in about \(RateEstimate.text(seconds: Double(unsent - resumeBytes) / speed))"
+        }
+        return line + "."
+    }
+
     /// Why no backup runs right now, when the app will start one by itself.
-    static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, now: Date = Date()) -> String? {
+    static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, uploads: UploadStatus? = nil,
+                            resumeBytes: Int64 = 0, now: Date = Date()) -> String? {
         if damaged {
             return "Time Machine checked this backup, found it damaged and will not add to it. It needs a new backup."
         }
-        if paused { return "Paused while uploads catch up. It goes on by itself." }
+        if paused {
+            return pausedLine(unsentBytes: uploads?.unsentBytes, resumeBytes: resumeBytes, bytesPerSecond: uploads?.bytesPerSecond)
+        }
         guard let retryAt else { return nil }
         if retryAt <= now.addingTimeInterval(5) { return "The last backup did not finish. Trying again now." }
         return "The last backup did not finish. Trying again at \(retryAt.formatted(date: .omitted, time: .shortened))."
@@ -332,7 +358,8 @@ struct DriveDetail: View {
         if model.backupProgress(drive) != nil { return "Backing up to this drive now." }
         if drive.backup != nil, model.backupVolumes[drive.id] != nil,
            let waiting = Self.waitingLine(paused: model.pausedForUploads(drive.id), retryAt: model.retryAt[drive.id],
-                                          damaged: model.damaged.contains(drive.id)) {
+                                          damaged: model.damaged.contains(drive.id), uploads: model.uploads[drive.id],
+                                          resumeBytes: Int64(Double(drive.cacheLimitGB) * 1_000_000_000 * DiskGuard.resumeFraction)) {
             return waiting
         }
         if drive.backup == nil {
