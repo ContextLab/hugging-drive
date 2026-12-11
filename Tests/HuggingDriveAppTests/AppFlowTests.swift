@@ -20,7 +20,7 @@ final class AppFlowTests: XCTestCase {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
-        server.executableURL = URL(fileURLWithPath: Shell.find("rclone")!)
+        server.executableURL = URL(fileURLWithPath: Shell.rclone!)
         server.arguments = ["serve", "s3", "--addr", "127.0.0.1:\(port)", "--auth-key", "appkey,appsecret12345",
                             work.appendingPathComponent("store").path]
         server.standardOutput = FileHandle.nullDevice

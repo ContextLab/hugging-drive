@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/ContextLab/hugging-drive/main/install.sh | bash
 #
-# It installs rclone and Samba with Homebrew if they are missing, fetches the source into
+# It installs Go (to build its own rclone) and Samba with Homebrew if they are missing, fetches the source into
 # ~/.hugging-drive (or uses the checkout this script sits in), builds the app and
 # copies it to /Applications. Your drives, keys and cache are not touched.
 
@@ -18,10 +18,11 @@ major="$(sw_vers -productVersion | cut -d. -f1)"
 command -v swift >/dev/null 2>&1 || fail "the Xcode command-line tools are needed. Run: xcode-select --install"
 command -v git >/dev/null 2>&1 || fail "git is needed. Run: xcode-select --install"
 
-if ! command -v rclone >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/rclone ] && [ ! -x /usr/local/bin/rclone ]; then
-  command -v brew >/dev/null 2>&1 || fail "rclone is needed. Install Homebrew (https://brew.sh) and run this again."
-  say "Installing rclone"
-  brew install rclone
+# Hugging Drive builds its own rclone (scripts/build-rclone.sh), which needs Go.
+if ! command -v go >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/go ] && [ ! -x /usr/local/bin/go ]; then
+  command -v brew >/dev/null 2>&1 || fail "Go is needed to build rclone. Install Homebrew (https://brew.sh) and run this again."
+  say "Installing Go (to build rclone)"
+  brew install go
 fi
 
 # Samba serves the share Time Machine backs up to. Mounting drives works without it.

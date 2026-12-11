@@ -71,7 +71,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    var rcloneInstalled: Bool { Shell.find("rclone") != nil }
+    var rcloneInstalled: Bool { Shell.rclone != nil }
     func state(_ drive: Drive) -> DriveState { states[drive.id] ?? .stopped }
     func mountPoint(_ drive: Drive) -> URL { store.paths.mountPoint(for: drive) }
 
@@ -169,7 +169,7 @@ final class AppModel: ObservableObject {
                 return
             }
             guard let engine = try? DriveEngine(drive: drive, credentials: credentials, paths: store.paths) else {
-                notes[drive.id] = "rclone is not installed (brew install rclone)"
+                notes[drive.id] = DriveError.rcloneNotInstalled.localizedDescription
                 return
             }
             engine.onStateChange = { [weak self] state in

@@ -23,7 +23,7 @@ The screenshots show the demo mode (`scripts/demo.sh`), which uses sample drives
 - A Hugging Face account with a private bucket
 - [Homebrew](https://brew.sh) and the Xcode command-line tools (`xcode-select --install`)
 
-The installer adds [rclone](https://rclone.org) and [Samba](https://www.samba.org) with Homebrew if they are missing.
+The installer adds [Go](https://go.dev) (to build Hugging Drive's own copy of [rclone](https://rclone.org)) and [Samba](https://www.samba.org) with Homebrew if they are missing.
 
 ## Install
 
@@ -61,7 +61,9 @@ The app checks that the bucket is private and that the keys can list it, saves t
 
 Use the drive as you would any disk: drag files to it in Finder, save to it from any app, open files on it directly. Others who add the same bucket in Hugging Drive, with their own keys, see the same files; files they add show up on your Mac within about 5 minutes.
 
-Files you write to a drive are saved on your Mac first and uploaded in the background, so saving is as quick as on a local disk and nothing is lost if the network drops. Files that have not finished uploading stay on the Mac across unmounts, crashes and restarts, and are uploaded at the next mount. The drive's card shows how much is still to send. Files you open from the drive are downloaded as they are read.
+Files you write to a drive are saved on your Mac first and uploaded in the background, so nothing is lost if the network drops. Files that have not finished uploading stay on the Mac across unmounts, crashes and restarts, and are uploaded at the next mount. The drive's card shows how much is still to send. Files you open from the drive are downloaded as they are read.
+
+Large copies go at the speed of your upload, as they would to a network disk: once half the cache limit is waiting to upload, writes to the drive wait for uploads to catch up. A copy of a folder bigger than the cache therefore works, and does not fill the Mac's disk. A single file bigger than half the cache limit is the exception: a file is uploaded whole, so it is kept on the Mac in full until its upload finishes.
 
 The space the drive may use on your Mac is its cache limit, chosen per drive (50 GB by default), so the Mac does not need room for a full copy of the bucket. Files already uploaded leave the cache when space is needed, so the cache size stays near its limit after a while; the amount still to send is the number that shows uploads progressing.
 
@@ -90,7 +92,7 @@ Closing the window leaves drives mounted. Quitting the app unmounts them. **Abou
 
 ## How it works
 
-Each drive is an `rclone nfsmount` process pointed at Hugging Face's [S3-compatible endpoint](https://huggingface.co/docs/hub/storage-buckets-s3), supervised by the app. The keys are passed to rclone in its environment, not on its command line or in a config file. The app restarts rclone if it exits, waits while the network is down, and replaces a mount left behind by a force-quit.
+Each drive is an `rclone nfsmount` process pointed at Hugging Face's [S3-compatible endpoint](https://huggingface.co/docs/hub/storage-buckets-s3), supervised by the app. The rclone is Hugging Drive's own build of rclone 1.76.0 (`scripts/build-rclone.sh`, kept inside the app), with one change (`patches/rclone/`): an option, `--vfs-write-backlog`, that makes writes wait while more than a set amount is waiting to upload. Stock rclone takes writes as fast as the Mac's disk allows, so a large copy filled the cache faster than it could be uploaded. rclone retries requests that Hugging Face answers with 429 (too many requests) or 503 (slow down), waiting longer each time. The keys are passed to rclone in its environment, not on its command line or in a config file. The app restarts rclone if it exits, waits while the network is down, and replaces a mount left behind by a force-quit.
 
 Keychain items are written and read through macOS's `/usr/bin/security` tool. Other programs run by the same user can also read them with that tool.
 
@@ -119,7 +121,7 @@ Select the drive and click **Restore From This Drive…**. On a Mac that did not
 
 Nobody has to restart a backup to the drive by hand:
 
-- **Paused for uploads.** Time Machine usually writes faster than a home connection uploads. The app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; it also pauses the backup when the Mac has less than 5 GB free. The pause is saved with the drive, so it ends by itself even if the app or the Mac restarts in between. While paused, the Time Machine card shows how much is still to send, how fast it is going and about when the backup goes on.
+- **Paused for uploads.** Writes to the drive wait for uploads (see Use the drive), so Time Machine backs up at the speed of the upload and is normally not paused. As a safety net, the app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; it also pauses the backup when the Mac has less than 5 GB free. The pause is saved with the drive, so it ends by itself even if the app or the Mac restarts in between. While paused, the Time Machine card shows how much is still to send, how fast it is going and about when the backup goes on.
 - **A backup that did not finish.** When Time Machine's last attempt to the drive ended without finishing (the share was not reachable yet, the backup disk took too long to open, the network dropped), and the app did not stop it on purpose, the app starts it again after 1, 2, 5, 15 and 30 minutes, then every hour. The Time Machine card shows when. The app reads how the attempt ended from Time Machine's settings file, `/Library/Preferences/com.apple.TimeMachine.plist`. With Time Machine's automatic backups turned off, it retries only a backup that it or **Back Up Now** started. A backup stopped from the Time Machine menu also counts as unfinished, so the app starts it again.
 - **Before each start**, the app waits until the drive's backup share takes connections, then reads through the backup image, so a cache that has just been emptied does not make Time Machine give up opening it.
 - **Low disk space.** Time Machine's local snapshots keep every piece of the cache that was uploaded and deleted after they were taken, so the space does not come back. When less than 15 GB is free and local snapshots exist, the app asks macOS to thin them (`tmutil thinlocalsnapshots`), at most once every 10 minutes. This removes the oldest local snapshots, which macOS would itself remove when space runs out. Backups in the bucket are not touched.
@@ -136,7 +138,7 @@ Time Machine accepts a real disk or a network share, so the backup goes through 
 
 Drives:
 
-- A copy larger than the cache limit is not slowed down to the speed of the upload yet: the cache grows past its limit until the upload catches up, so the Mac needs free space for the part not yet sent.
+- A single file bigger than half the cache limit needs that much free space on the Mac until it has uploaded (see Use the drive).
 - After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache held around 5,000). The window shows the progress and the estimated time remaining; uploading goes on meanwhile.
 - The cache limit means the same to rclone as on the card: 50 GB is 50,000,000,000 bytes.
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
@@ -158,7 +160,8 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 51 integration tests (one needs a person and is skipped by default)
+swift test                # 52 integration tests (one needs a person and is skipped by default)
+scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 ```
 

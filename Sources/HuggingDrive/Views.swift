@@ -137,8 +137,8 @@ struct EmptyState: View {
             DriveIcon(size: 96)
             Text("Mount a private Hugging Face bucket").font(.title2.weight(.semibold))
             Text(model.rcloneInstalled
-                 ? "It appears in Finder like any drive, and can hold your Time Machine backups."
-                 : "Hugging Drive needs rclone. In Terminal, run: brew install rclone")
+                 ? "It appears in Finder and works like any other drive."
+                 : "Hugging Drive's rclone is missing. Install Hugging Drive again with its install script.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             Button("Add Drive") { adding = true }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.rcloneInstalled)

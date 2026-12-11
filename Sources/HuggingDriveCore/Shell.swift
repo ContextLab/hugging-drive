@@ -57,6 +57,16 @@ public enum Shell {
     }
 
     /// First existing path of a tool that Homebrew or the system may provide.
+    /// The rclone Hugging Drive runs: its own build (scripts/build-rclone.sh), which adds
+    /// --vfs-write-backlog. It is inside the app (Contents/Helpers), or in the checkout the code
+    /// was built from (tests, development). Homebrew's rclone does not have the option.
+    public static var rclone: String? {
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/rclone").path
+        let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent(".build/rclone/rclone").path
+        return [bundled, checkout].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
     public static func find(_ tool: String) -> String? {
         let candidates = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/usr/sbin", "/bin", "/sbin"]
         return candidates.map { "\($0)/\(tool)" }.first { FileManager.default.isExecutableFile(atPath: $0) }

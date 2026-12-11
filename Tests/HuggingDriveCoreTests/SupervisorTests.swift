@@ -121,7 +121,7 @@ final class SupervisorTests: XCTestCase {
         // New drives get 50 GB: at 20 GB a backup paused every 15-20 min of copying (2026-12-11).
         XCTAssertEqual(Drive(name: "N", namespace: "someone", bucket: "n").cacheLimitGB, 50)
         // rclone takes it: a bad size stops it before it does anything else.
-        let rclone = Shell.find("rclone")!
+        let rclone = Shell.rclone!
         let bad = Shell.run(rclone, ["nfsmount", ":memory:", "/nonexistent-hd-test", "--vfs-cache-max-size", "20000000000X"], timeout: 10)
         XCTAssertTrue(bad.error.contains("bad suffix"), bad.error)
         let good = Shell.run(rclone, ["nfsmount", ":memory:", "/nonexistent-hd-test", "--vfs-cache-max-size",
@@ -135,7 +135,7 @@ final class SupervisorTests: XCTestCase {
         drive.backup = BackupImage(volumeName: "Listing Backup", sizeGB: 100)
         XCTAssertEqual(DriveEngine.listingArguments(for: drive), ["--dir-cache-time", "87600h"])
         // rclone itself takes the value (a bad duration would stop the mount).
-        let help = Shell.run(Shell.find("rclone")!, ["nfsmount", "--help"]).output
+        let help = Shell.run(Shell.rclone!, ["nfsmount", "--help"]).output
         XCTAssertTrue(help.contains("--dir-cache-time Duration"), "rclone has no --dir-cache-time")
     }
 

@@ -19,6 +19,9 @@ app="$root/dist/Hugging Drive.app"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hugging-drive-build.XXXXXX")"
 trap 'if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi' EXIT
 
+# Hugging Drive runs its own rclone build, with the patches in patches/rclone/.
+rclone="$("$root/scripts/build-rclone.sh")"
+
 echo "==> Compiling"
 swift build -c release --product HuggingDrive
 binary="$(swift build -c release --show-bin-path)/HuggingDrive"
@@ -36,8 +39,9 @@ iconutil -c icns "$iconset" -o "$work/AppIcon.icns"
 
 echo "==> Assembling the app"
 if [ -d "$app" ]; then rm -rf "$app"; fi
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 cp "$binary" "$app/Contents/MacOS/HuggingDrive"
+cp "$rclone" "$app/Contents/Helpers/rclone"
 cp "$work/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -66,10 +70,13 @@ PLIST
 # permissions across updates. Without one it is signed ad hoc and loses them on each build.
 if identity="$("$root/scripts/signing.sh")"; then
   codesign --force --sign "$identity" --keychain "$HOME/Library/Keychains/hugging-drive-signing.keychain-db" \
+    --identifier com.contextlab.hugging-drive.rclone "$app/Contents/Helpers/rclone" >/dev/null
+  codesign --force --sign "$identity" --keychain "$HOME/Library/Keychains/hugging-drive-signing.keychain-db" \
     --identifier com.contextlab.hugging-drive "$app" >/dev/null
   "$root/scripts/signing.sh" --lock
   echo "    signed as $identity"
 else
+  codesign --force --sign - "$app/Contents/Helpers/rclone" >/dev/null 2>&1
   codesign --force --sign - "$app" >/dev/null 2>&1
   echo "    signed ad hoc (no signing identity): macOS will ask for its permissions again after each update"
 fi

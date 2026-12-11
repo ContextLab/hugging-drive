@@ -1,0 +1,222 @@
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index 66b0756..5f08fa6 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -1429,6 +1429,12 @@ func (item *Item) readAt(b []byte, off int64) (n int, err error) {
+ 
+ // WriteAt bytes to the file at off
+ func (item *Item) WriteAt(b []byte, off int64) (n int, err error) {
++	// Wait, before taking any lock, while too much is waiting to upload
++	// (--vfs-write-backlog), so writers slow to the upload speed.
++	item.mu.Lock()
++	own := item.writeBackID
++	item.mu.Unlock()
++	item.c.writeback.WaitBacklog(item.c.ctx, int64(item.c.opt.WriteBacklog), own)
+ 	item.preAccess()
+ 	defer item.postAccess()
+ 	item.mu.Lock()
+diff --git a/vfs/vfscache/writeback/writeback.go b/vfs/vfscache/writeback/writeback.go
+index 5a1d6b4..15b5b61 100644
+--- a/vfs/vfscache/writeback/writeback.go
++++ b/vfs/vfscache/writeback/writeback.go
+@@ -38,6 +38,8 @@ type WriteBack struct {
+ 	timer   *time.Timer               // next scheduled time for the uploader
+ 	expiry  time.Time                 // time the next item expires or IsZero
+ 	uploads int                       // number of uploads in progress
++	backlog int64                     // bytes of the items in lookup: waiting to upload or uploading
++	drained *sync.Cond                // signalled (on mu) when backlog falls or ctx ends
+ }
+ 
+ // New make a new WriteBack
+@@ -50,10 +52,69 @@ func New(ctx context.Context, opt *vfscommon.Options) *WriteBack {
+ 		lookup: make(map[Handle]*writeBackItem),
+ 		opt:    opt,
+ 	}
++	wb.drained = sync.NewCond(&wb.mu)
+ 	heap.Init(&wb.items)
++	context.AfterFunc(ctx, func() {
++		wb.mu.Lock()
++		wb.drained.Broadcast()
++		wb.mu.Unlock()
++	})
+ 	return wb
+ }
+ 
++// Backlog returns the bytes waiting to upload or uploading.
++func (wb *WriteBack) Backlog() int64 {
++	wb.mu.Lock()
++	defer wb.mu.Unlock()
++	return wb.backlog
++}
++
++// WaitBacklog blocks while more than limit bytes of other files are
++// waiting to upload or uploading, until uploads bring it to limit or
++// below, or ctx ends. It returns at once if limit is negative.
++//
++// This gives writers backpressure: they go at the speed of the upload
++// instead of filling the cache with data that cannot be evicted.
++//
++// The writer's own file (own, if it is queued) is not counted: a file is
++// uploaded whole, so waiting for it would only cancel and restart its
++// upload each time the writer went on.
++func (wb *WriteBack) WaitBacklog(ctx context.Context, limit int64, own Handle) {
++	if limit < 0 {
++		return
++	}
++	wb.mu.Lock()
++	defer wb.mu.Unlock()
++	others := func() int64 {
++		if wbItem, ok := wb.lookup[own]; ok && own != 0 {
++			return wb.backlog - wbItem.size
++		}
++		return wb.backlog
++	}
++	if others() <= limit {
++		return
++	}
++	stop := context.AfterFunc(ctx, func() {
++		wb.mu.Lock()
++		wb.drained.Broadcast()
++		wb.mu.Unlock()
++	})
++	defer stop()
++	for others() > limit && ctx.Err() == nil && wb.ctx.Err() == nil {
++		wb.drained.Wait()
++	}
++}
++
++// change the backlog by delta, waking waiters when it falls
++//
++// call with the lock held
++func (wb *WriteBack) _addBacklog(delta int64) {
++	wb.backlog += delta
++	if delta < 0 {
++		wb.drained.Broadcast()
++	}
++}
++
+ // writeBackItem stores an Item awaiting writeback
+ //
+ // These are stored on the items heap when awaiting transfer but
+@@ -156,13 +217,17 @@ func (wb *WriteBack) _newItem(id Handle, name string, size int64) *writeBackItem
+ // call with the lock held
+ func (wb *WriteBack) _addItem(wbItem *writeBackItem) {
+ 	wb.lookup[wbItem.id] = wbItem
++	wb._addBacklog(wbItem.size)
+ }
+ 
+ // delete a writeBackItem from the lookup map
+ //
+ // call with the lock held
+ func (wb *WriteBack) _delItem(wbItem *writeBackItem) {
+-	delete(wb.lookup, wbItem.id)
++	if _, ok := wb.lookup[wbItem.id]; ok {
++		delete(wb.lookup, wbItem.id)
++		wb._addBacklog(-wbItem.size)
++	}
+ }
+ 
+ // pop a writeBackItem from the items heap
+@@ -272,6 +337,9 @@ func (wb *WriteBack) Add(id Handle, name string, size int64, modified bool, putF
+ 		wb.items._update(wbItem, wb._newExpiry())
+ 	}
+ 	wbItem.putFn = putFn
++	if _, ok := wb.lookup[wbItem.id]; ok {
++		wb._addBacklog(size - wbItem.size)
++	}
+ 	wbItem.size = size
+ 	wb._resetTimer()
+ 	return wbItem.id
+diff --git a/vfs/vfscache/writeback/writeback_test.go b/vfs/vfscache/writeback/writeback_test.go
+index 0b28958..bfa4867 100644
+--- a/vfs/vfscache/writeback/writeback_test.go
++++ b/vfs/vfscache/writeback/writeback_test.go
+@@ -782,3 +782,64 @@ func TestWriteBackCancelUpload(t *testing.T) {
+ 	checkInLookup(t, wb, wbItem)
+ 	assert.True(t, pi.cancelled)
+ }
++
++// Writers wait while other files' bytes waiting to upload exceed the
++// limit, and go on as uploads finish.
++func TestWriteBackWaitBacklog(t *testing.T) {
++	wb, cancel := newTestWriteBack(t)
++	defer cancel()
++
++	// Off: never waits.
++	wb.WaitBacklog(context.Background(), -1, 0)
++
++	pi1, pi2 := newPutItem(t), newPutItem(t)
++	id1 := wb.Add(0, "one", 600, true, pi1.put)
++	id2 := wb.Add(0, "two", 600, true, pi2.put)
++	assert.Equal(t, int64(1200), wb.Backlog())
++
++	// Its own file is not counted: one's writer sees 600 of others.
++	wb.WaitBacklog(context.Background(), 600, id1)
++
++	// A new writer waits until enough has uploaded.
++	done := make(chan struct{})
++	go func() {
++		wb.WaitBacklog(context.Background(), 700, 0)
++		close(done)
++	}()
++	<-pi1.started
++	<-pi2.started
++	select {
++	case <-done:
++		t.Fatal("writer did not wait")
++	case <-time.After(100 * time.Millisecond):
++	}
++	pi1.finish(nil)
++	select {
++	case <-done:
++	case <-time.After(5 * time.Second):
++		t.Fatal("writer still waiting after an upload finished")
++	}
++	assert.Equal(t, int64(600), wb.Backlog())
++
++	// A file growing while queued changes the backlog by the difference.
++	wb.Add(id2, "two", 900, true, pi2.put)
++	assert.Equal(t, int64(900), wb.Backlog())
++	wb.Remove(id2)
++	assert.Equal(t, int64(0), wb.Backlog())
++
++	// A waiting writer is let go when its context ends.
++	pi3 := newPutItem(t)
++	wb.Add(0, "three", 1000, true, pi3.put)
++	ctx, stop := context.WithCancel(context.Background())
++	done = make(chan struct{})
++	go func() {
++		wb.WaitBacklog(ctx, 10, 0)
++		close(done)
++	}()
++	stop()
++	select {
++	case <-done:
++	case <-time.After(5 * time.Second):
++		t.Fatal("writer still waiting after its context ended")
++	}
++}
+diff --git a/vfs/vfscommon/options.go b/vfs/vfscommon/options.go
+index 927fff6..38c5fac 100644
+--- a/vfs/vfscommon/options.go
++++ b/vfs/vfscommon/options.go
+@@ -130,6 +130,11 @@ var OptionsInfo = fs.Options{{
+ 	Default: fs.Duration(5 * time.Second),
+ 	Help:    "Time to writeback files after last use when using cache",
+ 	Groups:  "VFS",
++}, {
++	Name:    "vfs_write_backlog",
++	Default: fs.SizeSuffix(-1),
++	Help:    "Make writes wait while more than this many bytes are waiting to upload (off if -1)",
++	Groups:  "VFS",
+ }, {
+ 	Name:    "vfs_read_ahead",
+ 	Default: 0 * fs.Mebi,
+@@ -210,6 +215,7 @@ type Options struct {
+ 	WriteWait          fs.Duration   `config:"vfs_write_wait"`       // time to wait for in-sequence write
+ 	ReadWait           fs.Duration   `config:"vfs_read_wait"`        // time to wait for in-sequence read
+ 	WriteBack          fs.Duration   `config:"vfs_write_back"`       // time to wait before writing back dirty files
++	WriteBacklog       fs.SizeSuffix `config:"vfs_write_backlog"`    // writes wait while more than this is waiting to upload
+ 	ReadAhead          fs.SizeSuffix `config:"vfs_read_ahead"`       // bytes to read ahead in cache mode "full"
+ 	UsedIsSize         bool          `config:"vfs_used_is_size"`     // if true, use the `rclone size` algorithm for Used size
+ 	FastFingerprint    bool          `config:"vfs_fast_fingerprint"` // if set use fast fingerprints

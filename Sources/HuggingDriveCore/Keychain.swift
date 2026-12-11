@@ -66,7 +66,7 @@ public enum DriveError: Error, LocalizedError, Equatable {
         switch self {
         case .keychain(let status): return "The keychain refused the request (code \(status))."
         case .missingCredentials: return "This drive has no saved access keys. Open its settings and enter them again."
-        case .rcloneNotInstalled: return "rclone is not installed. Install it with: brew install rclone"
+        case .rcloneNotInstalled: return "Hugging Drive's rclone is missing. Install Hugging Drive again with its install script."
         case .bucketIsPublic(let id): return "The bucket \(id) is public. Hugging Drive only uses private buckets; make it private on huggingface.co first."
         case .invalidBucket(let text): return "\u{201C}\(text)\u{201D} is not a bucket name. Use the form username/bucket."
         case .command(let message): return message

@@ -43,3 +43,24 @@
 - Upload speed: networkQuality during rclone's ~10 MB/s upload measured 83.5 Mbit/s (~10.4 MB/s)
   more, so the line likely carries ~20 MB/s; rclone uses 4 uploads at once (--transfers 4). Measure
   with rclone idle, then try --transfers 8/16.
+
+## Writes wait for uploads (user chose option 1, 08:50)
+
+- patches/rclone/vfs-write-backlog.patch on rclone v1.76.0: `--vfs-write-backlog SIZE` (off by
+  default). WriteBack keeps a running total of the bytes in its lookup map (waiting or uploading:
+  _addItem/_delItem/Add's size change); Item.WriteAt calls WaitBacklog before taking any lock and
+  waits on a sync.Cond while the total, less the writer's own queued file, is over the limit. Own
+  file excluded: files upload whole, so waiting on it would cancel/restart its upload forever.
+  Go test TestWriteBackWaitBacklog; rclone's vfscache and writeback tests pass.
+- scripts/build-rclone.sh (clone tag, apply patches, go test, go build -> .build/rclone/rclone,
+  stamp = release + patch hash); build-app.sh puts it in Contents/Helpers and signs it first;
+  Shell.rclone = bundled or checkout build only (stock rclone rejects the option); installer and
+  in-app updates install Go with Homebrew if missing.
+- App: --vfs-write-backlog = half the cache limit (25 GB at 50 GB). Pause guard stays as backstop.
+- Real test (local S3 server, --bwlimit 4M, 12 x 8 MB): on, 16 MiB backlog: copy 20.07 s
+  (expected ~20), at most 24 MiB waiting; off: 0.11 s, 72 MiB waiting.
+- HF rate limits: docs give none for buckets/S3 (only Hub-wide 429 over 5-min windows). rclone's S3
+  backend retries 429 and 503 with backoff. Logs since 12-08: no 429/503 at all (192 x
+  "StatusCode: 0" = cancelled uploads). Before raising --transfers, watch for 429.
+- Not yet checked live: Time Machine over SMB with writes waiting (SMB timeouts if a wait is long,
+  e.g. network down).

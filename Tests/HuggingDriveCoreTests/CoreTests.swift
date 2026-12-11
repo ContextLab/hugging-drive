@@ -26,7 +26,7 @@ final class CoreTests: XCTestCase {
                                            contents: piece)
         }
         server = Process()
-        server.executableURL = URL(fileURLWithPath: Shell.find("rclone")!)
+        server.executableURL = URL(fileURLWithPath: Shell.rclone!)
         server.arguments = ["serve", "s3", "--addr", "127.0.0.1:\(port)",
                             "--auth-key", "\(credentials.accessKey),\(credentials.secretKey)",
                             work.appendingPathComponent("store").path]
@@ -394,6 +394,58 @@ final class CoreTests: XCTestCase {
 
     /// The cache limit guard needs the bytes not yet in the bucket, not the cache's size:
     /// files already uploaded stay in the cache until the cleaner needs their room.
+    /// Copy 96 MB onto a drive whose upload runs at 4 MB/s, and see how far the cache runs ahead.
+    /// Returns the seconds the copy took and the most that was waiting to upload meanwhile.
+    func copyWhileUploadIsSlow(_ name: String, backlog: Int64?) throws -> (seconds: Double, mostUnsent: Int64) {
+        let engine = try engine(name)
+        engine.writeBacklogBytes = backlog ?? -1          // -1: rclone's option is off
+        engine.extraArguments = ["--bwlimit", "4M"]
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        let lock = NSLock()
+        var copying = true, most: Int64 = 0
+        let sampler = Thread {
+            while lock.withLock({ copying }) {
+                if let unsent = engine.uploadStatus()?.unsentBytes { lock.withLock { most = max(most, unsent) } }
+                usleep(100_000)
+            }
+        }
+        sampler.start()
+        let pieces = (0..<12).map { _ in randomData(8) }    // like Time Machine's 8 MB pieces
+        let start = Date()
+        for (i, piece) in pieces.enumerated() {
+            try piece.write(to: engine.mountPoint.appendingPathComponent("\(name)-\(i).bin"))
+        }
+        let seconds = Date().timeIntervalSince(start)
+        lock.withLock { copying = false }
+        // Everything still arrives, whole.
+        wait("uploaded", seconds: 120) { engine.uploadStatus()?.unsentBytes == 0 }
+        for (i, piece) in pieces.enumerated() {
+            let stored = store.appendingPathComponent("\(name)-\(i).bin")
+            XCTAssertEqual(try? Data(contentsOf: stored), piece, "\(stored.lastPathComponent) differs in the bucket")
+        }
+        engine.stop()
+        return (seconds, lock.withLock { most })
+    }
+
+    /// Writes go at the speed of the upload, as to a network disk (rclone patched with
+    /// --vfs-write-backlog, scripts/build-rclone.sh). Without it the copy ends at once and all of
+    /// it waits in the cache, which is how a backup filled the Mac's disk (2026-12-09).
+    func testWritesWaitForUploadsLikeANetworkDisk() throws {
+        let mebibyte: Int64 = 1_048_576
+        let held = try copyWhileUploadIsSlow("backlog-on", backlog: 16 * mebibyte)
+        let free = try copyWhileUploadIsSlow("backlog-off", backlog: nil)
+        print("write backlog on: \(held.seconds) s, at most \(held.mostUnsent) bytes waiting; off: \(free.seconds) s, \(free.mostUnsent) bytes")
+        // On: 96 MB with 16 MB allowed to wait takes about (96 - 16) / 4 = 20 s. What waits stays
+        // near 16 MB: the file being written is not counted (a file is uploaded whole), and the
+        // Mac's NFS client may send a few writes at once, so allow two more 8 MB pieces.
+        XCTAssertGreaterThan(held.seconds, 12, "the copy did not wait for the upload")
+        XCTAssertLessThanOrEqual(held.mostUnsent, 32 * mebibyte, "more than the backlog waited to upload")
+        // Off: the copy runs ahead of the upload.
+        XCTAssertLessThan(free.seconds, held.seconds / 2)
+        XCTAssertGreaterThan(free.mostUnsent, 48 * mebibyte)
+    }
+
     func testUnsentBytesAreCountedUntilUploaded() throws {
         let engine = try engine("unsent")
         engine.writeBackSeconds = 25

@@ -68,6 +68,11 @@ public final class DriveEngine {
     public var onStateChange: ((DriveState) -> Void)?
     /// Seconds a write waits before upload starts (short in tests).
     public var writeBackSeconds = 5
+    /// Writes wait while more than this is waiting to upload (rclone --vfs-write-backlog); nil:
+    /// half the cache limit.
+    public var writeBacklogBytes: Int64?
+    /// More rclone options (tests use --bwlimit to make the upload slow).
+    public var extraArguments: [String] = []
 
     private let credentials: Credentials
     private let rclone: String
@@ -88,7 +93,7 @@ public final class DriveEngine {
     public var mountPoint: URL { paths.mountPoint(for: drive) }
 
     public init(drive: Drive, credentials: Credentials, paths: DrivePaths = .standard) throws {
-        guard let rclone = Shell.find("rclone") else { throw DriveError.rcloneNotInstalled }
+        guard let rclone = Shell.rclone else { throw DriveError.rcloneNotInstalled }
         self.drive = drive; self.credentials = credentials; self.paths = paths; self.rclone = rclone
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
@@ -225,6 +230,19 @@ public final class DriveEngine {
     /// verification (2026-12-10 08:05, 28 pieces). Only this Mac writes to a backup drive, so its
     /// own list stays right: it is never thrown away. Other drives keep the default, so files
     /// others add to a shared bucket still show up.
+    /// Writes to a drive wait while more than half its cache limit is waiting to upload, so a
+    /// backup or a copy goes at the speed of the upload, as to a network disk. Without this,
+    /// rclone takes writes as fast as the Mac's disk allows; Time Machine filled the cache and had
+    /// to be paused and resumed, each resume costing it 10-30 min (2026-12-11). The other half
+    /// keeps room for files being read. A single file bigger than this still goes through: rclone
+    /// uploads files whole, so its writer does not wait for its own file.
+    public static func writeBacklog(for drive: Drive) -> Int64 { Int64(drive.cacheLimitGB) * 500_000_000 }
+
+    /// rclone's option for it; a negative value leaves it off (tests compare with and without).
+    static func backlogArguments(_ bytes: Int64) -> [String] {
+        bytes < 0 ? [] : ["--vfs-write-backlog", "\(bytes)B"]
+    }
+
     static func cacheLimitArgument(gigabytes: Int) -> String { "\(Int64(gigabytes) * 1_000_000_000)B" }
 
     static func listingArguments(for drive: Drive) -> [String] {
@@ -257,7 +275,7 @@ public final class DriveEngine {
     /// Try to list the bucket. Returns nil when it opens, or what the storage service said.
     public static func openProblem(_ drive: Drive, with credentials: Credentials,
                                    log: URL? = nil) throws -> String? {
-        guard let rclone = Shell.find("rclone") else { throw DriveError.rcloneNotInstalled }
+        guard let rclone = Shell.rclone else { throw DriveError.rcloneNotInstalled }
         let arguments = ["lsf", "HD:\(drive.bucket)", "--max-depth", "1",
                          "--retries", "1", "--low-level-retries", "2", "--contimeout", "10s"]
         let environment = environment(for: drive, credentials: credentials)
@@ -363,6 +381,8 @@ public final class DriveEngine {
             "--retries", "10", "--low-level-retries", "20",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ] + Self.listingArguments(for: drive)
+          + Self.backlogArguments(writeBacklogBytes ?? Self.writeBacklog(for: drive))
+          + extraArguments
         var environment = Self.environment(for: drive, credentials: credentials)
         // The control port's login also goes through the environment, never the command line.
         environment["RCLONE_RC_USER"] = "hd"
