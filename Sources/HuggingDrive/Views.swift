@@ -380,7 +380,7 @@ struct AddDriveSheet: View {
     @State private var bucket = ""
     @State private var accessKey = ""
     @State private var secretKey = ""
-    @State private var cacheLimit = 20
+    @State private var cacheLimit = Drive.defaultCacheLimitGB
     @State private var mountAtLogin = true
     @State private var problem: String?
     @State private var working = false

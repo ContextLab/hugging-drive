@@ -1,6 +1,6 @@
 # <img src="docs/icon.png" alt="" width="44" align="top"> Hugging Drive
 
-A macOS app that mounts a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) as a drive in Finder, and can make it a Time Machine backup destination.
+A macOS app that turns a private [Hugging Face Storage Bucket](https://huggingface.co/docs/hub/storage-buckets) into a drive on your Mac. The drive appears in Finder and works like any other disk: save, open, copy and organize files on it with any app. Everyone who adds the same bucket sees the same files, so a drive can hold shared datasets as well as your own work. A drive can also be a Time Machine backup destination.
 
 | Main window | Adding a drive | Time Machine setup |
 |-|-|-|
@@ -11,14 +11,11 @@ The screenshots show the demo mode (`scripts/demo.sh`), which uses sample drives
 ## What it does
 
 - Mounts a bucket at `~/HuggingDrive/<name>`; it appears in Finder like any network drive.
-- Refuses to add a bucket that is publicly readable.
-- Stores the bucket's S3 keys, and the backup disk's recovery key, in the macOS keychain.
+- Keeps working through dropped connections: it reconnects by itself after the network drops or the Mac wakes. Problems are shown as a status line on the drive; the app does not raise alert dialogs.
 - Mounts drives when you log in (optional, per drive).
-- Reconnects by itself after the network drops or the Mac wakes. Problems are shown as a status line on the drive; the app does not raise alert dialogs.
-- Backs up with Time Machine to an encrypted disk (AES-256) kept inside the bucket. Only the 8 MB pieces of the disk that changed are uploaded.
-- Opens that disk read-only on the same Mac or another one, using the recovery key, to restore from it.
-
-Files written to a drive are saved to a local cache first and uploaded in the background. The cache has a size limit you choose per drive (20 GB by default), so the Mac does not need room for a full copy of the bucket. Files that have not finished uploading stay in the cache across unmounts, crashes and restarts, and are uploaded at the next mount.
+- Refuses to add a bucket that is publicly readable.
+- Stores the bucket's S3 keys in the macOS keychain.
+- Optionally, backs up the Mac with Time Machine to an encrypted disk (AES-256) kept inside the bucket, and opens that disk read-only on the same Mac or another one to restore from it.
 
 ## Requirements
 
@@ -60,20 +57,13 @@ The app checks that the bucket is private and that the keys can list it, saves t
 - After changing a token's permissions, generate S3 credentials again and enter the new pair.
 - Refreshing a token gives a new `hf_` token, not new S3 keys.
 
-## Back up with Time Machine
+## Use the drive
 
-1. Select a mounted drive and click **Set Up…** in the Time Machine card.
-2. Choose the largest size the backup disk may grow to (4 TB by default).
-3. Save the recovery key somewhere other than this Mac. It is the disk's password. It is also kept in this Mac's keychain, which is no help if the Mac is lost.
-4. Click **Create Backup Disk**.
-5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), and reopen the app if macOS asks.
-6. Click **Add to Time Machine** and enter an administrator password.
+Use the drive as you would any disk: drag files to it in Finder, save to it from any app, open files on it directly. Others who add the same bucket in Hugging Drive, with their own keys, see the same files; files they add show up on your Mac within about 5 minutes.
 
-Time Machine then backs up to the drive like any other destination. While a backup runs, the Time Machine card shows Time Machine's own progress: its phase and percentage, the bytes and files copied in this session, the size of the whole backup, and the time it estimates is left. A backup that picks up an interrupted one carries over what that one already copied without counting it in the session's figures, so the percentage is the number to go by. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see Known limits).
+Files you write to a drive are saved on your Mac first and uploaded in the background, so saving is as quick as on a local disk and nothing is lost if the network drops. Files that have not finished uploading stay on the Mac across unmounts, crashes and restarts, and are uploaded at the next mount. The drive's card shows how much is still to send. Files you open from the drive are downloaded as they are read.
 
-## Restore
-
-Select the drive and click **Restore From This Drive…**. On a Mac that did not make the backup, add the drive first, then enter the recovery key. The backup disk opens read-only. **Open the Backups** then opens the Time Machine backups on it, read-only, for Finder and Migration Assistant.
+The space the drive may use on your Mac is its cache limit, chosen per drive (50 GB by default), so the Mac does not need room for a full copy of the bucket. Files already uploaded leave the cache when space is needed, so the cache size stays near its limit after a while; the amount still to send is the number that shows uploads progressing.
 
 ## Remove a drive
 
@@ -102,39 +92,65 @@ Closing the window leaves drives mounted. Quitting the app unmounts them. **Abou
 
 Each drive is an `rclone nfsmount` process pointed at Hugging Face's [S3-compatible endpoint](https://huggingface.co/docs/hub/storage-buckets-s3), supervised by the app. The keys are passed to rclone in its environment, not on its command line or in a config file. The app restarts rclone if it exits, waits while the network is down, and replaces a mount left behind by a force-quit.
 
+Keychain items are written and read through macOS's `/usr/bin/security` tool. Other programs run by the same user can also read them with that tool.
+
+The drive icon is made at run time from the Mac's own network-drive icon, turned gray, with the Hugging Face logo drawn on it. This project is not affiliated with Hugging Face.
+
+## Time Machine backups
+
+A drive can be a Time Machine destination. The backup is an encrypted disk image kept in the bucket; only the 8 MB pieces of it that changed are uploaded. The recovery key for that disk is kept in the macOS keychain too.
+
+### Set up
+
+1. Select a mounted drive and click **Set Up…** in the Time Machine card.
+2. Choose the largest size the backup disk may grow to (4 TB by default).
+3. Save the recovery key somewhere other than this Mac. It is the disk's password. It is also kept in this Mac's keychain, which is no help if the Mac is lost.
+4. Click **Create Backup Disk**.
+5. Give Hugging Drive Full Disk Access when the app asks (System Settings > Privacy & Security > Full Disk Access), and reopen the app if macOS asks.
+6. Click **Add to Time Machine** and enter an administrator password.
+
+Time Machine then backs up to the drive like any other destination. While a backup runs, the Time Machine card shows Time Machine's own progress: its phase and percentage, the bytes and files copied in this session, the size of the whole backup, and the time it estimates is left. A backup that picks up an interrupted one carries over what that one already copied without counting it in the session's figures, so the percentage is the number to go by. The first backup uploads everything and moves at the speed of your connection. While it waits for uploads, the app pauses and restarts it to keep the cache within its limit (see below).
+
+### Restore
+
+Select the drive and click **Restore From This Drive…**. On a Mac that did not make the backup, add the drive first, then enter the recovery key. The backup disk opens read-only. **Open the Backups** then opens the Time Machine backups on it, read-only, for Finder and Migration Assistant.
+
+### Backups that keep going by themselves
+
+Nobody has to restart a backup to the drive by hand:
+
+- **Paused for uploads.** Time Machine usually writes faster than a home connection uploads. The app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; it also pauses the backup when the Mac has less than 5 GB free. The pause is saved with the drive, so it ends by itself even if the app or the Mac restarts in between. While paused, the Time Machine card shows how much is still to send, how fast it is going and about when the backup goes on.
+- **A backup that did not finish.** When Time Machine's last attempt to the drive ended without finishing (the share was not reachable yet, the backup disk took too long to open, the network dropped), and the app did not stop it on purpose, the app starts it again after 1, 2, 5, 15 and 30 minutes, then every hour. The Time Machine card shows when. The app reads how the attempt ended from Time Machine's settings file, `/Library/Preferences/com.apple.TimeMachine.plist`. With Time Machine's automatic backups turned off, it retries only a backup that it or **Back Up Now** started. A backup stopped from the Time Machine menu also counts as unfinished, so the app starts it again.
+- **Before each start**, the app waits until the drive's backup share takes connections, then reads through the backup image, so a cache that has just been emptied does not make Time Machine give up opening it.
+- **Low disk space.** Time Machine's local snapshots keep every piece of the cache that was uploaded and deleted after they were taken, so the space does not come back. When less than 15 GB is free and local snapshots exist, the app asks macOS to thin them (`tmutil thinlocalsnapshots`), at most once every 10 minutes. This removes the oldest local snapshots, which macOS would itself remove when space runs out. Backups in the bucket are not touched.
+
+### How backups work
+
 Time Machine accepts a real disk or a network share, so the backup goes through three layers:
 
 1. An encrypted disk image stored in the bucket, attached as a local volume that is not shown in Finder.
 2. A Samba server run by the app as the logged-in user, sharing a folder on that volume. It listens on 127.0.0.1 only, on a port chosen at setup, with a generated password kept in the keychain.
 3. Time Machine, pointed at that share. It creates and manages its own backup image there.
 
-Keychain items are written and read through macOS's `/usr/bin/security` tool. Other programs run by the same user can also read them with that tool.
-
-The drive icon is made at run time from the Mac's own network-drive icon, turned gray, with the Hugging Face logo drawn on it. This project is not affiliated with Hugging Face.
-
-## Backups that keep going by themselves
-
-Nobody has to restart a backup to the drive by hand:
-
-- **Paused for uploads.** The app pauses and restarts Time Machine itself (see Known limits).
-- **A backup that did not finish.** When Time Machine's last attempt to the drive ended without finishing (the share was not reachable yet, the backup disk took too long to open, the network dropped), and the app did not stop it on purpose, the app starts it again after 1, 2, 5, 15 and 30 minutes, then every hour. The Time Machine card shows when. The app reads how the attempt ended from Time Machine's settings file, `/Library/Preferences/com.apple.TimeMachine.plist`. With Time Machine's automatic backups turned off, it retries only a backup that it or **Back Up Now** started. A backup stopped from the Time Machine menu also counts as unfinished, so the app starts it again.
-- **Before each start**, the app waits until the drive's backup share takes connections, then reads through the backup image, so a cache that has just been emptied does not make Time Machine give up opening it.
-- **Low disk space.** Time Machine's local snapshots keep every piece of the cache that was uploaded and deleted after they were taken, so the space does not come back. When less than 15 GB is free and local snapshots exist, the app asks macOS to thin them (`tmutil thinlocalsnapshots`), at most once every 10 minutes. This removes the oldest local snapshots, which macOS would itself remove when space runs out. Backups in the bucket are not touched.
-
 ## Known limits
 
-- A drive that holds a Time Machine backup never lists its bucket again while it is mounted: rclone keeps the list it read at the start, plus what this Mac wrote. Listing a backup's tens of thousands of pieces took long enough that pieces finishing their upload in the meantime were missing from the new list, and rclone threw away its copies of them, which damaged a backup. Files added to that bucket from elsewhere show up after the drive is mounted again. Other drives list their bucket again every 5 minutes, as rclone does by default.
-- When Time Machine checks a backup and finds it damaged, it will not add to it again. The app then stops starting backups to the drive and says so on the Time Machine card.
+Drives:
 
-- A restore of a real Time Machine backup, with Migration Assistant or otherwise, has not been run yet.
+- A copy larger than the cache limit is not slowed down to the speed of the upload yet: the cache grows past its limit until the upload catches up, so the Mac needs free space for the part not yet sent.
+- After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache held around 5,000). The window shows the progress and the estimated time remaining; uploading goes on meanwhile.
+- The cache limit means the same to rclone as on the card: 50 GB is 50,000,000,000 bytes.
+- macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - The automatic key pick-up in **Get Keys From Hugging Face…** has been tested against a stand-in page only; entering the two keys by hand is the tested path.
 - Whether a token limited to a single bucket can reach a bucket that sits in a resource group has not been tested.
-- The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
-- macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
+
+Time Machine backups:
+
+- Each time a backup goes on after a pause, Time Machine spends 10 to 30 minutes opening the backup disk and finding what changed before it copies again; the card calls this "Opening the backup disk". Only after a failed check does Time Machine check the whole backup disk, which can take hours, and the card then says so.
+- A drive that holds a Time Machine backup never lists its bucket again while it is mounted: rclone keeps the list it read at the start, plus what this Mac wrote. Listing a backup's tens of thousands of pieces took long enough that pieces finishing their upload in the meantime were missing from the new list, and rclone threw away its copies of them, which damaged a backup. Files added to that bucket from elsewhere show up after the drive is mounted again.
+- When Time Machine checks a backup and finds it damaged, it will not add to it again. The app then stops starting backups to the drive and says so on the Time Machine card.
 - Quitting, unmounting or updating the app stops a running Time Machine backup first and waits for Time Machine to close it. If the app crashes or is force-quit, its helpers keep serving the backup, and the next launch takes them down in the same order. If the Mac loses power or the helpers themselves are killed in the middle of a backup, that backup can be damaged beyond repair and has to be started again.
-- After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache holds around 5,000). The window shows the progress and the estimated time remaining; uploading goes on meanwhile.
-- Files that have not uploaded yet cannot be dropped from the cache. Time Machine usually writes faster than a home connection uploads, so the app pauses a backup to the drive once files waiting to upload reach three quarters of the cache limit, and starts it again when they are down to half; the drive shows "Backup paused until uploads catch up" meanwhile. It also pauses the backup when the Mac has less than 5 GB free. The pause is saved with the drive, so it ends by itself even if the app or the Mac restarts in between. While paused, the Time Machine card shows how much is still to send, how fast it is going and about when the backup goes on. The cache size itself stays near its limit the whole time, because pieces already sent stay cached until the space is needed; the amount still to send is the number that shows progress. Each time a backup goes on after a pause, Time Machine spends 10 to 30 minutes opening the backup disk and finding what changed before it copies again; the card calls this "Opening the backup disk". Only after a failed check does Time Machine check the whole backup disk, which can take hours, and the card then says so.
-- The cache limit means the same to rclone as on the card: 20 GB is 20,000,000,000 bytes. Ordinary copies into the drive are not held back and can still take the cache past its limit.
+- A restore of a real Time Machine backup, with Migration Assistant or otherwise, has not been run yet.
+- The share's password is on `tmutil`'s command line for a moment while the destination is added, where other accounts on this Mac could see it in the process list.
 - Each piece of the backup disk has a 4 KB companion file beside it in the bucket, so the bucket holds about twice as many objects as pieces.
 
 ## Develop
@@ -142,7 +158,7 @@ Nobody has to restart a backup to the drive by hand:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 26 integration tests (one needs a person and is skipped by default)
+swift test                # 51 integration tests (one needs a person and is skipped by default)
 scripts/demo.sh           # run the app with sample drives on a local test server
 ```
 

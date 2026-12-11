@@ -26,13 +26,16 @@ public struct Drive: Codable, Equatable, Identifiable {
     public var namespace: String      // Hugging Face user or organization
     public var bucket: String
     public var cacheLimitGB: Int      // most local disk the drive may use for its cache
+    /// 50 GB: with 20 GB, a backup paused for uploads every 15-20 min of copying, and each
+    /// resume cost Time Machine 10-30 min (2026-12-11).
+    public static let defaultCacheLimitGB = 50
     public var mountAtLogin: Bool
     public var backup: BackupImage?
     /// S3 endpoint override. Nil means the Hugging Face gateway for `namespace`.
     public var endpoint: String?
 
     public init(id: String = UUID().uuidString, name: String, namespace: String, bucket: String,
-                cacheLimitGB: Int = 20, mountAtLogin: Bool = true,
+                cacheLimitGB: Int = Drive.defaultCacheLimitGB, mountAtLogin: Bool = true,
                 backup: BackupImage? = nil, endpoint: String? = nil) {
         self.id = id; self.name = name; self.namespace = namespace; self.bucket = bucket
         self.cacheLimitGB = cacheLimitGB; self.mountAtLogin = mountAtLogin

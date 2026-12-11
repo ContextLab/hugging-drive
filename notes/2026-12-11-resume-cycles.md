@@ -24,3 +24,22 @@
   link stays busy unless the queue empties (10 GB at 10 MB/s = 17 min; setups of 31 min ran it dry).
   Options: a wider gap between pause and resume (fewer resumes), resuming earlier so setup overlaps
   uploading, or a larger cache. Not changed yet.
+
+## Making it behave like a NAS (user, 08:40): plan
+
+- User: default cache 50 GB (done); pausing more than doubles the time; wants writes to "just go" as
+  to a NAS; the app is for datasets too (copies larger than the cache); README must be drive-first
+  (rewritten: backups are one section).
+- A NAS gives backpressure: a write returns when the NAS has it, so a writer slows to the link
+  speed. rclone's cache gives none (lesson rclone-vfs-no-write-backpressure), hence the pauses.
+- Time Machine path: Samba 4.25.2 (Homebrew) ships vfs_aio_ratelimit: `aio_ratelimit:write_bw_limit`
+  (bytes/s, token bucket, burst_mult default 1.5x) delays async writes instead of refusing them.
+  Read at connect (vfs_aio_ratelimit_connect -> lp_parm), so a change applies at the next
+  Time Machine session; per-op delay capped (DELAY_SEC_MAX). Plan: set it to the measured upload rate
+  before each session, keep the pause as a backstop.
+- Finder/other apps write to rclone's NFS server directly: no Samba in that path. Options: a small
+  rclone patch that makes WriteAt wait while unsent bytes exceed a threshold (custom build, maybe
+  upstream with the user's OK), or an explicit upload-folder action that streams to the bucket.
+- Upload speed: networkQuality during rclone's ~10 MB/s upload measured 83.5 Mbit/s (~10.4 MB/s)
+  more, so the line likely carries ~20 MB/s; rclone uses 4 uploads at once (--transfers 4). Measure
+  with rclone idle, then try --transfers 8/16.

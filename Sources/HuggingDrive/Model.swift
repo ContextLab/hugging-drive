@@ -411,7 +411,7 @@ final class AppModel: ObservableObject {
         thinning = true
         lastSnapshotLook = Date()
         let last = lastThinned
-        let wanted = Int64(drives.map(\.cacheLimitGB).max() ?? 20) * 1_000_000_000 + DiskGuard.minimumFreeBytes
+        let wanted = Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000 + DiskGuard.minimumFreeBytes
         Task.detached {
             let now = Date()
             let snapshots = LocalSnapshots.current().count

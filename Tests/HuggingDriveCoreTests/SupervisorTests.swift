@@ -118,6 +118,8 @@ final class SupervisorTests: XCTestCase {
     /// The cache limit goes to rclone in bytes, so "20 GB" means the same to rclone as on the card.
     func testCacheLimitIsGivenInDecimalBytes() {
         XCTAssertEqual(DriveEngine.cacheLimitArgument(gigabytes: 20), "20000000000B")
+        // New drives get 50 GB: at 20 GB a backup paused every 15-20 min of copying (2026-12-11).
+        XCTAssertEqual(Drive(name: "N", namespace: "someone", bucket: "n").cacheLimitGB, 50)
         // rclone takes it: a bad size stops it before it does anything else.
         let rclone = Shell.find("rclone")!
         let bad = Shell.run(rclone, ["nfsmount", ":memory:", "/nonexistent-hd-test", "--vfs-cache-max-size", "20000000000X"], timeout: 10)
