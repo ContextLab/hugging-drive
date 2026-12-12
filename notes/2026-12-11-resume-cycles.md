@@ -125,3 +125,5 @@
 - rclone overnight: no "stale" drops; 2 HTTP 5xx (one 502 on PutObject retried, uploaded on try #2);
   no 429.
 - Gotcha: in zsh, `log` is a builtin; use /usr/bin/log for macOS's log tool.
+- 2026-12-12 11:14: thinning done; backup 2026-12-12-093002 recorded, RESULT 0 (the first completed
+  backup to the bucket). Thinning took 1 h 45 min.
