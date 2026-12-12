@@ -147,3 +147,11 @@
 - build-app.sh: HD_SCRATCH = own build folder; a build inside `swift test` otherwise waits forever on
   SwiftPM's .build lock (that hung a test for 20 min).
 - scripts/demo.sh still uses `rclone` from PATH (Homebrew's) for its test server: fine, but note it.
+
+## 2026-12-12 15:01: 61b8843 installed on the real Mac
+
+- Installed once Time Machine was idle (15:01:43). The app runs 61b8843 with `--background`.
+- rclone restarted at 15:01:47 and the drive mounted at 15:04:12. It first worked through about 12 GB still to upload from the 15:00 backup.
+- Reopening the app (`open -a`) showed the full window, so the blank-window fix holds on the real install.
+- The backup disk opened in about 105 s. The Time Machine card then read "Backing up to this drive. Last backup finished today at 3:00 PM."
+- The install script's final `mount | grep -c HuggingDrive` printed 0: the NFS mount appears as `localhost:/ on …/hypernet-backup`, and it had not mounted yet anyway. That 0 is also why the job exited with code 1. Nothing failed.
