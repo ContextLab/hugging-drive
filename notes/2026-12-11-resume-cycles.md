@@ -113,3 +113,15 @@
 - 10:29 installed a9f441c (patches 01-03). The 19 dropped pieces now read through the drive the
   same as the bucket (19/19). Read-only fsck_apfs -n of the inner volume started 10:30 (background).
   Next: if it is OK, ask the user before clearing VerificationState / token 0444, then warm and resume.
+
+## 2026-12-11 18:39 -> 2026-12-12: the first full backup with patches 01-03
+
+- 18:39 fsck_apfs -n of the inner volume: OK (8 h 10 min). With the user's approval: VerificationState
+  2 -> 0 (original in scratchpad MachineID-before-clear-1211.plist), token 0444 -> 0644; warmed
+  (ls bands/ mapped/), tmutil startbackup.
+- Opening the disk took 4.5 h (HealthCheckFsck 18:39 -> quick fsck OK 23:08, mounted 23:13).
+  Copying 23:27 -> 2026-12-12 09:30: 2,264,722 files, 326 GB, no pauses (write backlog held the
+  queue under 25 GB; 11.8 GB waiting at 09:50). Then ThinningPostBackup (deleting old .inprogress).
+- rclone overnight: no "stale" drops; 2 HTTP 5xx (one 502 on PutObject retried, uploaded on try #2);
+  no 429.
+- Gotcha: in zsh, `log` is a builtin; use /usr/bin/log for macOS's log tool.
