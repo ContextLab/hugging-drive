@@ -417,6 +417,10 @@ final class CoreTests: XCTestCase {
             try piece.write(to: engine.mountPoint.appendingPathComponent("\(name)-\(i).bin"))
         }
         let seconds = Date().timeIntervalSince(start)
+        // rclone queues a file for upload up to a second after it is closed: a copy that ends in
+        // 0.2 s is all written before most of it shows as waiting (peaks of 42-101 MB were seen
+        // when sampling stopped here). At 4 MB/s about 6 MB uploads meanwhile.
+        usleep(1_500_000)
         lock.withLock { copying = false }
         // Everything still arrives, whole.
         wait("uploaded", seconds: 120) { engine.uploadStatus()?.unsentBytes == 0 }
@@ -516,6 +520,56 @@ final class CoreTests: XCTestCase {
         let read = try? Data(contentsOf: second.mountPoint.appendingPathComponent("leftover.bin"))
         XCTAssertEqual(read?.count, piece.count)
         XCTAssertTrue(read == piece, "leftover.bin does not read back as it is in the bucket")
+        second.stop()
+    }
+
+    /// A cached file stays in the cache however long ago it was last read, until the cache
+    /// limit needs the room. rclone's default dropped every file not read for an hour: Time
+    /// Machine backs up hourly, found the pieces of its disk gone each time, and on
+    /// 2026-12-12 16:09 gave up waiting while ~1 s fetches brought them back ("missing band 0").
+    func testCachedFilesStayUntilTheCacheNeedsTheRoom() throws {
+        let drive = self.drive("keep")
+        let piece = randomData(8)
+
+        // Written through the drive, as Time Machine writes its pieces, and uploaded.
+        let first = try engine("keep", drive: drive)
+        first.start()
+        wait("mount") { first.state == .mounted }
+        try piece.write(to: first.mountPoint.appendingPathComponent("keep.bin"))
+        wait("uploaded", seconds: 90) {
+            first.uploadStatus()?.unsentBytes == 0
+                && FileManager.default.fileExists(atPath: self.store.appendingPathComponent("keep.bin").path)
+        }
+        XCTAssertEqual(try Data(contentsOf: first.mountPoint.appendingPathComponent("keep.bin")), piece)
+        first.stop()
+
+        // Two hours pass before the next backup reads it: rclone keeps the last read in the record.
+        let cache = paths("keep").cache(for: drive)
+        let files = FileManager.default.enumerator(at: cache, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.lastPathComponent == "keep.bin" }
+        let data = try XCTUnwrap(files.first { $0.path.contains("/vfs/") })
+        let meta = try XCTUnwrap(files.first { $0.path.contains("/vfsMeta/") })
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: meta)) as? [String: Any])
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        record["ATime"] = format.string(from: Date().addingTimeInterval(-7200))
+        try JSONSerialization.data(withJSONObject: record).write(to: meta)
+
+        let second = try engine("keep", drive: drive)
+        second.extraArguments = ["--vfs-cache-poll-interval", "2s"]   // the cleaner runs every minute
+        let log = paths("keep").log(for: drive)
+        let before = DriveEngine.size(of: log)
+        second.start()
+        wait("mount") { second.state == .mounted }
+        // Two passes of the cleaner after the mount.
+        wait("cleaner") {
+            let handle = try? FileHandle(forReadingFrom: log)
+            try? handle?.seek(toOffset: before)
+            let text = String(decoding: handle?.readDataToEndOfFile() ?? Data(), as: UTF8.self)
+            return text.components(separatedBy: "vfs cache: cleaned:").count > 2
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: data.path),
+                      "rclone dropped keep.bin from the cache, with the cache far from full")
         second.stop()
     }
 

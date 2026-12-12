@@ -65,7 +65,7 @@ Files you write to a drive are saved on your Mac first and uploaded in the backg
 
 Large copies go at the speed of your upload, as they would to a network disk: once half the cache limit is waiting to upload, writes to the drive wait for uploads to catch up. A copy of a folder bigger than the cache therefore works, and does not fill the Mac's disk. A single file bigger than half the cache limit is the exception: a file is uploaded whole, so it is kept on the Mac in full until its upload finishes.
 
-The space the drive may use on your Mac is its cache limit, chosen per drive (50 GB by default), so the Mac does not need room for a full copy of the bucket. Files already uploaded leave the cache when space is needed, so the cache size stays near its limit after a while; the amount still to send is the number that shows uploads progressing.
+The space the drive may use on your Mac is its cache limit, chosen per drive (50 GB by default), so the Mac does not need room for a full copy of the bucket. Files already uploaded leave the cache only when space is needed, least recently read first, however long ago they were read; so the cache size stays near its limit after a while, and the files used most (such as the parts of a backup disk every backup reads) stay on the Mac; the amount still to send is the number that shows uploads progressing.
 
 ## Remove a drive
 
@@ -160,7 +160,7 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 57 integration tests (one needs a person and is skipped by default)
+swift test                # 58 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 ```
