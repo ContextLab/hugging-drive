@@ -127,3 +127,23 @@
 - Gotcha: in zsh, `log` is a builtin; use /usr/bin/log for macOS's log tool.
 - 2026-12-12 11:14: thinning done; backup 2026-12-12-093002 recorded, RESULT 0 (the first completed
   backup to the bucket). Thinning took 1 h 45 min.
+
+## 2026-12-12 12:40 UI fixes (user: "says the backup failed"; update notice styling; in-place updates)
+
+- The bucket backup did NOT fail: 12:18 "Successfully completed backing up 11.34 GB", RESULT 0, two
+  snapshots. Time Machine rotates through this Mac's three destinations; the other two fail
+  (ChamNAS(TimeMachine) not found on Bonjour: RESULT 18; "array" not connected: RESULT 22). That is
+  most likely the "failed" the user saw (not confirmed where). The Time Machine card now says when the
+  last backup to the drive finished (DriveDetail.readyLine), so another disk's failure is not taken
+  for this one's.
+- Main window came up blank (no sidebar, no detail; main thread idle) in the installed app, which was
+  launched with --background. At launch the app closed its window; now it orderOut()s it and
+  applicationShouldHandleReopen shows it. Not reproduced in a demo copy (no window at all on reopen
+  there), so the fix is unconfirmed until tried on the installed app.
+- Updates: UpdateStrip in the sidebar -> UpdateCard at the top of the detail (Card style, icon,
+  bordered-prominent button). Update builds with a determinate bar: Updater.BuildProgress from the
+  build's "==> " steps and Swift's "[n/m]"; Shell.run(onLine:) streams lines. When built, the app
+  swaps in the new version and restarts by itself (no "Restart to Finish").
+- build-app.sh: HD_SCRATCH = own build folder; a build inside `swift test` otherwise waits forever on
+  SwiftPM's .build lock (that hung a test for 20 min).
+- scripts/demo.sh still uses `rclone` from PATH (Homebrew's) for its test server: fine, but note it.

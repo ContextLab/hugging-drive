@@ -23,8 +23,12 @@ trap 'if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi' EXIT
 rclone="$("$root/scripts/build-rclone.sh")"
 
 echo "==> Compiling"
-swift build -c release --product HuggingDrive
-binary="$(swift build -c release --show-bin-path)/HuggingDrive"
+# HD_SCRATCH: a build folder of its own, for a build that runs while `swift test` holds .build
+# (SwiftPM locks the folder, and a second build there waits for the first to end).
+scratch=()
+if [ -n "${HD_SCRATCH:-}" ]; then scratch=(--scratch-path "$HD_SCRATCH"); fi
+swift build -c release --product HuggingDrive ${scratch[@]+"${scratch[@]}"}
+binary="$(swift build -c release --show-bin-path ${scratch[@]+"${scratch[@]}"})/HuggingDrive"
 
 echo "==> Drawing the icon"
 "$binary" --render-icon "$work/icon.png"

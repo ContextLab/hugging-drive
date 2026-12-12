@@ -126,10 +126,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source.resume()
             signals.append(source)
         }
-        // Opened at login: stay in the menu bar without showing the window.
+        // Opened at login: stay in the menu bar without showing the window. It is hidden, not
+        // closed: a window closed this early came back empty when the app was opened again.
         if CommandLine.arguments.contains("--background") {
-            NSApp.windows.filter { $0.identifier?.rawValue.contains("main") == true }.forEach { $0.close() }
+            Self.mainWindows().forEach { $0.orderOut(nil) }
         }
+    }
+
+    static func mainWindows() -> [NSWindow] {
+        NSApp.windows.filter { $0.identifier?.rawValue.contains("main") == true }
+    }
+
+    // Opening the app again (Finder, Spotlight, the Dock) shows its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag, let window = Self.mainWindows().first else { return true }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return false
     }
 
     // Closing the window leaves the drives mounted; the menu bar item keeps running.

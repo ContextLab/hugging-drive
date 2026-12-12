@@ -63,13 +63,60 @@ public enum Updater {
     /// The tools the build needs, wherever the app was opened from (Finder gives apps a bare PATH).
     static let path = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
 
+    /// How far an update has got, from the lines scripts/build-app.sh prints: its "==> " steps,
+    /// and Swift's "[n/m]" while compiling, which takes most of the time.
+    public struct BuildProgress: Equatable {
+        public var fraction: Double
+        public var step: String
+
+        public init(fraction: Double = 0, step: String = "Downloading the new version") {
+            self.fraction = fraction
+            self.step = step
+        }
+
+        /// Where each step starts, as a share of the whole update.
+        static let steps: [(prefix: String, start: Double, step: String)] = [
+            ("==> Installing Go", 0.05, "Installing Go, to build rclone"),
+            ("==> Building rclone", 0.10, "Building rclone"),
+            ("==> Compiling", 0.35, "Compiling"),
+            ("==> Drawing the icon", 0.92, "Putting the app together"),
+            ("==> Assembling the app", 0.95, "Putting the app together"),
+        ]
+        static let compiling = (start: 0.35, end: 0.92)
+
+        /// The progress after `line`. It never goes back.
+        public func after(_ line: String) -> BuildProgress {
+            var next = self
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if let known = Self.steps.first(where: { text.hasPrefix($0.prefix) }) {
+                next = BuildProgress(fraction: known.start, step: known.step)
+            } else if step == "Compiling", text.hasPrefix("["),
+                      let close = text.firstIndex(of: "]") {
+                let counts = text[text.index(after: text.startIndex)..<close].split(separator: "/")
+                if counts.count == 2, let done = Double(counts[0]), let total = Double(counts[1]), total > 0 {
+                    let share = min(1, done / total)
+                    next.fraction = Self.compiling.start + share * (Self.compiling.end - Self.compiling.start)
+                }
+            }
+            next.fraction = max(fraction, next.fraction)
+            return next
+        }
+    }
+
     /// Bring the checkout up to `main` and build the app into `<source>/dist`, while the running
     /// app and its drives carry on. Returns the built app, or the reason it could not.
-    public static func build(source: URL, log: URL) -> Result<URL, DriveError> {
+    /// `progress` is called as the build goes, on a background queue.
+    public static func build(source: URL, log: URL,
+                             progress: @escaping (BuildProgress) -> Void = { _ in }) -> Result<URL, DriveError> {
         let environment = ["PATH": path, "HOME": NSHomeDirectory()]
         var transcript = ""
+        var state = BuildProgress()
+        progress(state)
         func step(_ tool: String, _ arguments: [String], timeout: TimeInterval) -> Bool {
-            let result = Shell.run(tool, arguments, environment: environment, timeout: timeout)
+            let result = Shell.run(tool, arguments, environment: environment, timeout: timeout) { line in
+                let next = state.after(line)
+                if next != state { state = next; progress(next) }
+            }
             transcript += "$ \(([tool] + arguments).joined(separator: " "))\n\(result.output)\(result.error)\n"
             return result.succeeded
         }
@@ -84,6 +131,7 @@ public enum Updater {
         guard FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/MacOS/HuggingDrive").path) else {
             return .failure(.command("The build left no app behind (see \(log.path))."))
         }
+        progress(BuildProgress(fraction: 1, step: "Built"))
         return .success(app)
     }
 

@@ -58,7 +58,10 @@ struct MainWindow: View {
         } detail: {
             // The detail states the room it needs. Without it the window could be narrower than
             // sidebar plus detail, and the sidebar slid under the window's left edge.
-            Group {
+            VStack(spacing: 0) {
+                if UpdateCard.content(model.updateState) != nil {
+                    UpdateCard().padding(.horizontal, 28).padding(.top, 24)
+                }
                 if let drive = model.drives.first(where: { $0.id == model.selection }) {
                     DriveDetail(drive: drive)
                 } else {
@@ -70,7 +73,15 @@ struct MainWindow: View {
         .navigationTitle("Hugging Drive")
         .sheet(isPresented: $adding) { AddDriveSheet() }
         // `--show-about` opens the About window at launch (for screenshots).
-        .onAppear { if CommandLine.arguments.contains("--show-about") { openWindow(id: "about") } }
+        .onAppear {
+            let arguments = CommandLine.arguments
+            if arguments.contains("--show-about") { openWindow(id: "about") }
+            // `--show-update` and `--show-updating` show the update card's steps (for screenshots).
+            if arguments.contains("--show-update") { model.updateState = .available(behindBy: 3) }
+            if arguments.contains("--show-updating") {
+                model.updateState = .building(Updater.BuildProgress().after("==> Compiling").after("[52/80] Compiling"))
+            }
+        }
         .confirmationDialog(removalTitle, isPresented: Binding(
             get: { !removing.isEmpty }, set: { if !$0 { removing = [] } })) {
             Button(removing.count == 1 ? "Remove Drive" : "Remove \(removing.count) Drives", role: .destructive) {
@@ -93,7 +104,6 @@ struct MainWindow: View {
     /// Add and remove at the foot of the sidebar; Edit ticks several drives to remove at once.
     private var sidebarBar: some View {
         VStack(spacing: 0) {
-            UpdateStrip()
             Divider()
             HStack(spacing: 2) {
                 if editing {
@@ -340,6 +350,19 @@ struct DriveDetail: View {
         return line + "."
     }
 
+    /// Between backups: when the last one to this drive finished. Time Machine also reports on any
+    /// other backup disks this Mac has, so a failure shown there is not taken for this drive's.
+    static func readyLine(lastBackup: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let last = lastBackup else { return "Backing up to this drive. No backup has finished yet." }
+        let time = last.formatted(date: .omitted, time: .shortened)
+        let day: String
+        if calendar.isDate(last, inSameDayAs: now) { day = "today at \(time)" }
+        else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(last, inSameDayAs: yesterday) {
+            day = "yesterday at \(time)"
+        } else { day = "\(last.formatted(date: .abbreviated, time: .omitted)) at \(time)" }
+        return "Backing up to this drive. Last backup finished \(day)."
+    }
+
     /// Why no backup runs right now, when the app will start one by itself.
     static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, uploads: UploadStatus? = nil,
                             resumeBytes: Int64 = 0, now: Date = Date()) -> String? {
@@ -367,7 +390,7 @@ struct DriveDetail: View {
                                             : "Keep an encrypted backup of this Mac in the bucket."
         }
         if model.backupVolumes[drive.id] == nil { return mounted ? "Opening the backup disk…" : "Mount the drive to back up." }
-        return model.isTimeMachineDestination(drive) ? "Backing up to this drive."
+        return model.isTimeMachineDestination(drive) ? Self.readyLine(lastBackup: model.lastBackup[drive.id])
                                                      : "The backup disk \u{201C}\(model.backupVolumes[drive.id]?.lastPathComponent ?? "")\u{201D} is ready but is not in Time Machine yet."
     }
 }
@@ -688,7 +711,6 @@ struct MenuBarContent: View {
             }
             switch model.updateState {
             case .available: menuButton("Update Hugging Drive") { model.installUpdate() }
-            case .ready: menuButton("Restart to Finish Update") { model.restartToFinishUpdate() }
             default: EmptyView()
             }
             menuButton(model.updateState == .checking ? "Checking for Updates…" : "Check for Updates…") {
@@ -732,54 +754,90 @@ func hint(_ text: String) -> some View {
 
 // MARK: - Updates
 
-/// Above the sidebar's buttons: a newer version, its build, and the restart that puts it in place.
-struct UpdateStrip: View {
+/// At the top of the window, like the drive's other cards: a newer version, and the update
+/// itself, with a bar that follows the build. Once built, the app puts the new version in place
+/// and restarts by itself.
+struct UpdateCard: View {
     @EnvironmentObject var model: AppModel
 
-    /// What the strip says, and its button, for each step. Nothing while all is current.
-    static func content(_ state: AppModel.UpdateState) -> (text: String, button: String?)? {
+    struct Content: Equatable {
+        var title: String
+        var detail: String
+        var button: String?
+        var progress: Double?
+    }
+
+    /// What the card says at each step. Nothing while all is current.
+    static func content(_ state: AppModel.UpdateState) -> Content? {
         switch state {
-        case .none, .checking: return nil
-        case .upToDate: return nil
-        case .confirmedUpToDate: return ("Hugging Drive is up to date.", "OK")
+        case .none, .checking, .upToDate: return nil
+        case .confirmedUpToDate:
+            return Content(title: "Hugging Drive is up to date", detail: "You have the latest version.", button: "OK")
         case .available(let behind):
-            return ("A new version is available (\(behind) change\(behind == 1 ? "" : "s")).", "Update")
-        case .building:
-            return ("Building the new version. Drives and backups carry on meanwhile.", nil)
+            return Content(title: "A new version of Hugging Drive is available",
+                           detail: "\(behind) change\(behind == 1 ? "" : "s") since this version. Updating takes a few minutes; drives and backups carry on, and the app restarts by itself at the end.",
+                           button: "Update")
+        case .building(let progress):
+            return Content(title: "Updating Hugging Drive",
+                           detail: "\(progress.step)… \(Int((progress.fraction * 100).rounded()))%",
+                           progress: progress.fraction)
         case .ready:
-            return ("The new version is ready. Restarting takes a minute; a running backup stops and goes on by itself.",
-                    "Restart to Finish")
+            return Content(title: "Updating Hugging Drive",
+                           detail: "Restarting into the new version. A running backup stops and goes on by itself.",
+                           progress: 1)
         case .failed(let reason):
-            return ("Update: \(reason)", "Try Again")
+            return Content(title: "The update did not finish", detail: reason, button: "Try Again")
         }
     }
 
     var body: some View {
         if let content = Self.content(model.updateState) {
-            VStack(alignment: .leading, spacing: 6) {
-                Divider()
-                HStack(alignment: .top, spacing: 8) {
-                    if model.updateState == .building { ProgressView().controlSize(.small) }
-                    Text(content.text).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 10).padding(.top, 4)
-                if let button = content.button {
-                    HStack {
-                        Spacer()
-                        Button(button) { act() }.controlSize(.small)
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 14) {
+                        Image(systemName: icon).font(.system(size: 20)).foregroundStyle(tint)
+                            .frame(width: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(content.title).font(.system(size: 13.5, weight: .semibold))
+                            Text(content.detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .monospacedDigit()
+                        }
+                        Spacer(minLength: 8)
+                        if let button = content.button {
+                            Button(button) { act() }
+                                .buttonStyle(.borderedProminent)
+                                .fixedSize()
+                        }
                     }
-                    .padding(.horizontal, 10)
+                    if let progress = content.progress {
+                        ProgressView(value: progress).padding(.leading, 36)
+                            .animation(.easeOut(duration: 0.3), value: progress)
+                    }
                 }
             }
-            .padding(.bottom, 6)
+        }
+    }
+
+    private var icon: String {
+        switch model.updateState {
+        case .failed: return "exclamationmark.triangle.fill"
+        case .confirmedUpToDate: return "checkmark.circle.fill"
+        default: return "arrow.down.circle.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch model.updateState {
+        case .failed: return .orange
+        case .confirmedUpToDate: return .green
+        default: return .accentColor
         }
     }
 
     private func act() {
         switch model.updateState {
         case .available: model.installUpdate()
-        case .ready: model.restartToFinishUpdate()
         case .failed: model.updateState = .none; model.checkForUpdates(manual: true)
         case .confirmedUpToDate: model.updateState = .upToDate
         default: break

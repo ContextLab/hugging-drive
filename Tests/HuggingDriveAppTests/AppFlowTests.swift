@@ -144,18 +144,57 @@ final class AppFlowTests: XCTestCase {
                        "Copying files (40%) · this session: 10.05 GB, 219,791 files · whole backup: 1.51 TB, 14,766,771 files · estimated time remaining: 2 hr, 26 min")
     }
 
-    /// Each step of an update, as the strip above the sidebar's buttons says it.
-    func testUpdateStripWalksThroughEachStep() {
-        XCTAssertNil(UpdateStrip.content(.none))
-        XCTAssertNil(UpdateStrip.content(.checking))
-        XCTAssertNil(UpdateStrip.content(.upToDate))
-        XCTAssertEqual(UpdateStrip.content(.confirmedUpToDate)?.text, "Hugging Drive is up to date.")
-        XCTAssertEqual(UpdateStrip.content(.available(behindBy: 1))?.text, "A new version is available (1 change).")
-        XCTAssertEqual(UpdateStrip.content(.available(behindBy: 3))?.button, "Update")
-        XCTAssertNil(UpdateStrip.content(.building)?.button)
-        XCTAssertEqual(UpdateStrip.content(.ready(URL(fileURLWithPath: "/tmp/x.app")))?.button, "Restart to Finish")
-        XCTAssertEqual(UpdateStrip.content(.failed("Could not reach GitHub."))?.text, "Update: Could not reach GitHub.")
-        XCTAssertEqual(UpdateStrip.content(.failed("x"))?.button, "Try Again")
+    /// Each step of an update, as the card at the top of the window says it: no button to press
+    /// once it has started, a bar that follows the build, and the restart without asking.
+    func testUpdateCardWalksThroughEachStep() {
+        XCTAssertNil(UpdateCard.content(.none))
+        XCTAssertNil(UpdateCard.content(.checking))
+        XCTAssertNil(UpdateCard.content(.upToDate))
+        XCTAssertEqual(UpdateCard.content(.confirmedUpToDate)?.title, "Hugging Drive is up to date")
+        XCTAssertEqual(UpdateCard.content(.confirmedUpToDate)?.button, "OK")
+        let one = UpdateCard.content(.available(behindBy: 1))
+        XCTAssertEqual(one?.title, "A new version of Hugging Drive is available")
+        XCTAssertTrue(one?.detail.hasPrefix("1 change since this version.") == true, one?.detail ?? "")
+        XCTAssertEqual(UpdateCard.content(.available(behindBy: 3))?.button, "Update")
+        XCTAssertNil(UpdateCard.content(.available(behindBy: 3))?.progress)
+
+        let compiling = Updater.BuildProgress().after("==> Compiling").after("[40/80] Compiling HuggingDriveCore Engine.swift")
+        let building = UpdateCard.content(.building(compiling))
+        XCTAssertNil(building?.button)
+        XCTAssertEqual(building?.detail, "Compiling… 64%")
+        XCTAssertEqual(building?.progress ?? 0, 0.635, accuracy: 0.001)
+
+        let restarting = UpdateCard.content(.ready(URL(fileURLWithPath: "/tmp/x.app")))
+        XCTAssertNil(restarting?.button)
+        XCTAssertEqual(restarting?.progress, 1)
+        XCTAssertTrue(restarting?.detail.hasPrefix("Restarting into the new version.") == true)
+
+        XCTAssertEqual(UpdateCard.content(.failed("Could not reach GitHub."))?.detail, "Could not reach GitHub.")
+        XCTAssertEqual(UpdateCard.content(.failed("x"))?.button, "Try Again")
+    }
+
+    /// Between backups the card says when the last one to this drive finished.
+    func testTimeMachineCardSaysWhenTheLastBackupFinished() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T17:40:00Z")!       // 12:40 in New York
+        let today = ISO8601DateFormatter().date(from: "2026-12-12T17:17:19Z")!
+        let yesterday = ISO8601DateFormatter().date(from: "2026-12-11T14:30:02Z")!
+        let older = ISO8601DateFormatter().date(from: "2026-12-01T14:30:02Z")!
+        let time = { (date: Date) in date.formatted(date: .omitted, time: .shortened) }
+        XCTAssertEqual(DriveDetail.readyLine(lastBackup: nil, now: now, calendar: calendar),
+                       "Backing up to this drive. No backup has finished yet.")
+        XCTAssertEqual(DriveDetail.readyLine(lastBackup: today, now: now, calendar: calendar),
+                       "Backing up to this drive. Last backup finished today at \(time(today)).")
+        XCTAssertEqual(DriveDetail.readyLine(lastBackup: yesterday, now: now, calendar: calendar),
+                       "Backing up to this drive. Last backup finished yesterday at \(time(yesterday)).")
+        XCTAssertTrue(DriveDetail.readyLine(lastBackup: older, now: now, calendar: calendar)
+                        .hasSuffix("at \(time(older))."))
+        // Read from Time Machine's own record, as the app does
+        let record = DestinationRecord(preferences: try! PropertyListSerialization.data(fromPropertyList: [
+            "Destinations": [["DestinationID": "X", "RESULT": 0, "SnapshotDates": [yesterday, today]]]], format: .xml, options: 0),
+                                       destinationID: "X")
+        XCTAssertEqual(record?.completed.last, today)
     }
 
     /// When no backup runs because the app is waiting, the card says so and that it needs nobody.

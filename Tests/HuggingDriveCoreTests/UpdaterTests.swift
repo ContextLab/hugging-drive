@@ -72,4 +72,45 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(error.localizedDescription.contains("Could not fetch"), error.localizedDescription)
         XCTAssertTrue(try String(contentsOf: log).contains("git -C"))
     }
+
+    /// A tool's lines arrive while it runs, not only when it ends: the update's progress bar
+    /// moves with the build.
+    func testLinesArriveWhileTheToolRuns() {
+        let start = Date()
+        var seen: [(String, TimeInterval)] = []
+        let result = Shell.run("/bin/bash", ["-c", "echo first; sleep 2; echo second >&2; printf last"]) { line in
+            seen.append((line, Date().timeIntervalSince(start)))
+        }
+        let ended = Date().timeIntervalSince(start)
+        XCTAssertEqual(seen.map(\.0), ["first", "second", "last"])
+        XCTAssertLessThan(seen[0].1, ended - 1.5, "the first line came only when the tool ended")
+        XCTAssertEqual(result.output, "first\nlast")
+        XCTAssertEqual(result.error, "second\n")
+    }
+
+    /// The progress of a real build of the app: it only moves forward, counts through the
+    /// compile, and ends at putting the app together.
+    func testProgressFollowsARealBuildOfTheApp() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var progress = Updater.BuildProgress()
+        var fractions: [Double] = [progress.fraction]
+        var steps: [String] = []
+        let result = Shell.run("/bin/bash", [root.appendingPathComponent("scripts/build-app.sh").path],
+                               environment: ["PATH": Updater.path, "HOME": NSHomeDirectory(),
+                                             // its own build folder: this test's `swift test` holds .build
+                                             "HD_SCRATCH": root.appendingPathComponent(".build/test-release").path],
+                               timeout: 1800) { line in
+            progress = progress.after(line)
+            fractions.append(progress.fraction)
+            if steps.last != progress.step { steps.append(progress.step) }
+        }
+        XCTAssertTrue(result.succeeded, result.error)
+        XCTAssertEqual(fractions, fractions.sorted(), "progress went back")
+        XCTAssertTrue(steps.contains("Compiling"), "\(steps)")
+        XCTAssertEqual(steps.last, "Putting the app together")
+        XCTAssertGreaterThanOrEqual(progress.fraction, 0.95)
+        XCTAssertTrue(fractions.contains { $0 > 0.35 && $0 < 0.92 } || !result.output.contains("Compiling HuggingDrive"),
+                      "compiling files did not move the bar")
+        print("build steps: \(steps), \(fractions.count) lines, final \(progress.fraction)")
+    }
 }

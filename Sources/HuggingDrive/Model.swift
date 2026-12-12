@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "lastUpdateCheck") }
     }
     @Published var retryAt: [String: Date] = [:]
+    @Published var lastBackup: [String: Date] = [:]        // when Time Machine last finished a backup to the drive
     @Published var damaged: Set<String> = []              // Time Machine found the drive's backup damaged          // when a backup that did not finish goes again
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
     private var retries: [String: Int] = [:]              // starts since the last one that reached copying
@@ -374,6 +375,7 @@ final class AppModel: ObservableObject {
     /// again after a wait that grows with each try.
     private func supervise(_ drive: Drive, record: DestinationRecord?, status: TimeMachineStatus, ourID: String?) {
         let id = drive.id
+        if lastBackup[id] != record?.completed.last { lastBackup[id] = record?.completed.last }
         if status.running {
             if status.destinationID == ourID {
                 if notes[id] == Self.shareNote { notes[id] = nil }
@@ -670,14 +672,15 @@ final class AppModel: ObservableObject {
         case none, checking, upToDate
         case confirmedUpToDate                // up to date, after someone asked
         case available(behindBy: Int)
-        case building
-        case ready(URL)                       // built, waiting for a restart
+        case building(Updater.BuildProgress)
+        case ready(URL)                       // built; restarting into it
         case failed(String)
     }
 
     /// Ask GitHub whether a newer version exists. At launch, once a day, and from "Check for Updates…".
     func checkForUpdates(manual: Bool) {
-        guard updateState != .checking, updateState != .building else { return }
+        guard updateState != .checking else { return }
+        if case .building = updateState { return }
         if case .ready = updateState { return }
         guard let commit = Updater.commit() else {
             if manual { updateState = .failed("This copy was not built by the installer, so it cannot tell its version.") }
@@ -702,12 +705,21 @@ final class AppModel: ObservableObject {
             if Updater.source() == nil { updateState = .failed("This copy does not know where its source is; run the installer again.") }
             return
         }
-        updateState = .building
+        updateState = .building(Updater.BuildProgress())
         let log = store.paths.logs.appendingPathComponent("update.log")
         Task {
-            let result = await Task.detached { Updater.build(source: source, log: log) }.value
+            let result = await Task.detached {
+                Updater.build(source: source, log: log) { progress in
+                    Task { @MainActor in
+                        if case .building = self.updateState { self.updateState = .building(progress) }
+                    }
+                }
+            }.value
             switch result {
-            case .success(let app): updateState = .ready(app)
+            case .success(let app):
+                updateState = .ready(app)
+                try? await Task.sleep(for: .seconds(1))       // the full bar, then the restart
+                restartToFinishUpdate()
             case .failure(let error): updateState = .failed(error.localizedDescription)
             }
         }

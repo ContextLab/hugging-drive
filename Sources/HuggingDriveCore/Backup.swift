@@ -83,6 +83,9 @@ public enum DiskImage {
 /// go through the standard macOS password prompt.
 public enum TimeMachine {
     private static let tmutil = "/usr/bin/tmutil"
+    /// tmutil waits for Time Machine, which can wait on a network volume that no longer answers
+    /// (a drive whose rclone is gone): no call to it may hold the app up for longer than this.
+    static let tmutilTimeout: TimeInterval = 60
 
     /// The shell command that adds `volume` as a backup destination, keeping existing ones.
     public static func addDestinationCommand(volume: URL) -> String {
@@ -105,7 +108,7 @@ public enum TimeMachine {
 
     /// Mount points of the destinations Time Machine currently has.
     public static func destinationMountPoints() -> [String] {
-        Shell.run(tmutil, ["destinationinfo"]).output
+        Shell.run(tmutil, ["destinationinfo"], timeout: tmutilTimeout).output
             .split(separator: "\n")
             .filter { $0.hasPrefix("Mount Point") }
             .compactMap { $0.split(separator: ":", maxSplits: 1).last }
@@ -114,7 +117,7 @@ public enum TimeMachine {
 
     /// True when Time Machine has the share on `port` as a destination.
     public static func hasShareDestination(port: Int, share: String) -> Bool {
-        Shell.run(tmutil, ["destinationinfo"]).output.contains("@127.0.0.1:\(port)/\(share)")
+        Shell.run(tmutil, ["destinationinfo"], timeout: tmutilTimeout).output.contains("@127.0.0.1:\(port)/\(share)")
     }
 
     /// Add this Mac's own share as a destination. macOS asks for an administrator password.
@@ -205,13 +208,13 @@ public enum TimeMachine {
         guard let id = destinationID(port: port, share: share) else {
             return "Time Machine does not list this drive's backup share."
         }
-        let result = Shell.run(tmutil, ["startbackup", "--destination", id])
+        let result = Shell.run(tmutil, ["startbackup", "--destination", id], timeout: tmutilTimeout)
         return result.output + result.error
     }
 
     /// Time Machine's ID for the share on `port`, if it is one of its destinations.
     public static func destinationID(port: Int, share: String) -> String? {
-        destinationID(in: Shell.run(tmutil, ["destinationinfo"]).output, port: port, share: share)
+        destinationID(in: Shell.run(tmutil, ["destinationinfo"], timeout: tmutilTimeout).output, port: port, share: share)
     }
 
     public static func destinationID(in info: String, port: Int, share: String) -> String? {
@@ -226,7 +229,7 @@ public enum TimeMachine {
 
     /// The destination a running backup is going to, or nil when none runs.
     public static func runningDestinationID() -> String? {
-        runningDestinationID(in: Shell.run(tmutil, ["status"]).output)
+        runningDestinationID(in: Shell.run(tmutil, ["status"], timeout: tmutilTimeout).output)
     }
 
     public static func runningDestinationID(in status: String) -> String? {
@@ -240,7 +243,7 @@ public enum TimeMachine {
 
     /// What Time Machine is doing right now: whether a backup runs and how much it has copied.
     public static func progress() -> (running: Bool, bytes: Int64) {
-        let status = Shell.run(tmutil, ["status"]).output
+        let status = Shell.run(tmutil, ["status"], timeout: tmutilTimeout).output
         var bytes: Int64 = 0
         for line in status.split(separator: "\n") where line.contains(" bytes = ") {
             bytes = Int64(line.split(separator: "=").last?.trimmingCharacters(in: CharacterSet(charactersIn: " ;")) ?? "") ?? 0
@@ -248,8 +251,8 @@ public enum TimeMachine {
         return (status.contains("Running = 1"), bytes)
     }
 
-    public static func startBackup() { Shell.run(tmutil, ["startbackup", "--auto"]) }
-    public static func stopBackup() { Shell.run(tmutil, ["stopbackup"]) }
+    public static func startBackup() { Shell.run(tmutil, ["startbackup", "--auto"], timeout: tmutilTimeout) }
+    public static func stopBackup() { Shell.run(tmutil, ["stopbackup"], timeout: tmutilTimeout) }
 
     /// Whether macOS has this app's share mounted, which it does only while Time Machine is
     /// using it.

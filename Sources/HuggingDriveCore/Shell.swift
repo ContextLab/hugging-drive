@@ -16,7 +16,8 @@ public enum Shell {
     public static func run(_ executable: String, _ arguments: [String],
                            input: String? = nil,
                            environment: [String: String]? = nil,
-                           timeout: TimeInterval? = nil) -> ShellResult {
+                           timeout: TimeInterval? = nil,
+                           onLine: ((String) -> Void)? = nil) -> ShellResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -30,10 +31,35 @@ public enum Shell {
         do { try process.run() } catch {
             return ShellResult(status: -1, output: "", error: "\(error.localizedDescription)")
         }
-        group.enter()
-        DispatchQueue.global().async { outData = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-        group.enter()
-        DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        // Both streams are read as they come, so `onLine` sees each line while the tool runs
+        // (a build's progress); lines from the two streams are handed over one at a time.
+        let lines = DispatchQueue(label: "Shell.run.lines")
+        func read(_ handle: FileHandle, into store: @escaping (Data) -> Void) {
+            group.enter()
+            DispatchQueue.global().async {
+                var all = Data(), pending = Data()
+                while true {
+                    let chunk = handle.availableData
+                    if chunk.isEmpty { break }
+                    all.append(chunk)
+                    guard let onLine else { continue }
+                    pending.append(chunk)
+                    while let end = pending.firstIndex(of: 0x0A) {
+                        let line = String(decoding: pending[pending.startIndex..<end], as: UTF8.self)
+                        pending.removeSubrange(pending.startIndex...end)
+                        lines.sync { onLine(line) }
+                    }
+                }
+                if let onLine, !pending.isEmpty {
+                    let line = String(decoding: pending, as: UTF8.self)
+                    lines.sync { onLine(line) }
+                }
+                store(all)
+                group.leave()
+            }
+        }
+        read(out.fileHandleForReading) { outData = $0 }
+        read(err.fileHandleForReading) { errData = $0 }
         if let input {
             stdin.fileHandleForWriting.write(Data(input.utf8))
             try? stdin.fileHandleForWriting.close()
