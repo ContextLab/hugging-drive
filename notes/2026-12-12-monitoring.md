@@ -78,3 +78,39 @@ the next morning after 12 hours, and updated observations after 12 more.
 - **07:38 (H 11.1): no issues.** Disk opened in 3.5 s (07:06:14-07:06:18); backup completed 07:23
   (12:23Z), RESULT 0. No rclone errors; 11 cancelled uploads all sent again; 3 files (0.03 GB) left
   to upload.
+
+- **08:38 (H 12.1): no issues.** Disk opened in 4 s (08:06:15-08:06:19); backup completed 08:18
+  (13:18Z), RESULT 0. No rclone errors; 32 cancelled uploads all sent again; upload queue empty.
+  - Two completed backups, 23:27 (04:27Z) and 04:30 (09:30Z), are no longer in SnapshotDates.
+    `tmutil listbackups` attached the bucket disk and listed 14 backups, 2026-12-12-093002 to
+    2026-12-13-081849, without those two. Each came about 52 min after the previous one, so this
+    looks like Time Machine's own thinning, but backupd logged no thinning or deletion message for
+    them: not confirmed.
+
+## Recommendation after 12 hours (2026-12-13 08:40)
+
+**Best guess: ready for a pilot, not yet as anyone's only backup.**
+
+Evidence (from the checks above):
+- Every backup to the bucket in the 12 hours completed with RESULT 0: 21:15, 22:35, 23:27, 00:31,
+  02:23, 03:38, 04:30, 05:32, 06:36, 07:23, 08:18. That is 11 backups. The 01:06 backup ran 77 min,
+  so the 02:06 slot was taken up by it.
+- Time Machine opened the disk in 3.5-7.3 s every hour. Before 45e1092 it gave up after 46 s
+  ("missing band 0", RESULT 26, at 16:09 and 18:54).
+- rclone logged no errors except "context canceled" uploads (a piece changed while it was being
+  sent). Each one was queued and sent again: "uploads cancelled and sent again" on every check.
+- The upload backlog peaked at 7.33 GB (03:38) and 7.03 GB (06:38). It was empty again by the next
+  check or the one after.
+- The drive, rclone and Samba ran the whole night without a restart (app pid 64148, rclone pid
+  64185 at every check).
+- Two oddities, neither harmful so far: the 05:33 unmount failure (gone by 06:06, the next backup
+  fine), and the two backups missing from the list (above; probably thinning).
+
+What remains before telling lab members to rely on it:
+1. A restore test: restore one folder from the bucket with Time Machine and compare it with the
+   original. Not done yet; nothing has been read back from the bucket except by Time Machine itself.
+2. An end-to-end test of the in-app update on an installed copy.
+3. Conditions not seen in this run: sleep and wake with a backlog queued (the Mac stayed awake all
+   night), a lid closed or the network lost mid-upload, a slower network, and a second machine.
+   Until a backlog is uploaded, those pieces exist only in this Mac's cache.
+4. The second 12 hours of monitoring (every 2 h, to about 20:30).
