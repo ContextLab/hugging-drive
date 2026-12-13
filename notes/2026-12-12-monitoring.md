@@ -274,3 +274,14 @@ yet covered.
   - The step's first try at 16:47:08 exited 1 with no message. The likely cause is
     `tmutil status | grep -q` under pipefail, failing on SIGPIPE; the `run` loop that waits for a
     backup used the same form. All three checks now read the whole output. Not proven.
+
+- **17:38 (H 6.9): no issues.**
+  - The 15:04-attach backup completed at 16:46 (21:46Z), RESULT 0. The backup copying now (26%,
+    1.97 GB) made no attach of its own either: it uses one made at 16:47:10-16:47:39 (28.7 s) by
+    backupd's helper (pid 67573, euid 0), set off by the restore step's `tmutil listbackups`.
+  - `hdiutil info` lists that image writeable, owner uid 0: the restore step attached nothing
+    itself.
+  - The two attaches set off by `tmutil listbackups` took 37 s and 29 s; attaches by backups took
+    3.5-12.7 s.
+  - No rclone errors; 1839 files (14.64 GB) uploading, 11 cancelled uploads queued again.
+  - The restore test waits for this backup, which includes `HD-restore-test-2`.
