@@ -253,3 +253,15 @@ yet covered.
   now records link counts and ACLs. A full `run` started at 16:22.
 - A separate run of the restore step against the 12:23 backup goes once the current backup ends,
   to exercise the self-attach path.
+
+- **16:21 (H 5.6): no issues so far; the test of the 09:07 hypothesis is under way.**
+  - The 13:15 backup completed at 15:01 (20:01Z), RESULT 0.
+  - At 15:04 the assistant's `tmutil listbackups` attached the disk, taking 37 s (15:04:40-15:05:17),
+    close to the 46 s after which Time Machine gave up before 45e1092. "Failed to create attach
+    parameters" was logged at 15:04:38.
+  - The backup copying now (22%, 1.79 GB) logged no attach of its own, so it uses that left-over
+    attach: the situation of the 09:07 failure.
+  - The assistant also mounted one of its snapshots read-only for about 20 s at 16:20, during this
+    backup.
+  - Upload queue 18.57 GB (2214 files), the most so far; the app pauses backups at 37.5 GB. No
+    rclone errors; 8 cancelled uploads queued again.
