@@ -42,3 +42,7 @@ the next morning after 12 hours, and updated observations after 12 more.
 - **01:38 (H 5.1): no issues.** Disk opened in 7 s (01:06:01-01:06:08); that backup is still copying
   (402 MB so far, Running = 1), so the last completed is still 00:31. No rclone errors; 237 files
   (1.99 GB) uploading, among them 5 cancelled uploads still queued (bands/cd since the last check).
+
+- **02:38 (H 6.1): no issues.** The 01:06 backup completed at 02:23 (07:23Z), RESULT 0 (77 min, the
+  longest so far; no new disk open since). No rclone errors; all 72 cancelled uploads sent again,
+  bands/cd included; upload queue empty.
