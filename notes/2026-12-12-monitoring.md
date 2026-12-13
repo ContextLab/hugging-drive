@@ -147,3 +147,33 @@ yet covered.
   the newest backup, 09:49:27 local. The folder was made again at 10:07 and the run restarted:
   it waits for the 10:06 backup, then the 11:06 one, then deletes the folder and waits for
   the 12:06 one.
+
+## Checks after the clock restarted at 10:45 on 2026-12-13
+
+- **10:38 (H 14.1 on the old clock): ISSUE, one failed backup.** The backup that began at 09:07
+  (`2026-12-13-091804.inprogress`) failed at 09:23:50 with "Backup failed:
+  BACKUP_FAILED_DISCONNECTED_DISK_IMAGE (70)" and the underlying "Operation timed out".
+  - The order of events. At 09:22:28 diskimagesiod (pid 76454, serving the inner
+    `hypernet.sparsebundle` over Samba) logged "fsync failed wih error -60" and "band 35e: flush
+    failed (-60)", then "Encountered an irrecoverable I/O error, all future I/Os will be
+    invalidated". backupd forced the unmount.
+  - Time Machine recovered by itself: it attached the disk again at 09:24:04 and completed a backup
+    at 09:49:27, RESULT 0. The 10:06 backup is copying at 10:41. rclone kept uploading the whole
+    time, with no rclone errors and no "not responding" from the kernel NFS or SMB clients.
+  - Ruled out:
+    - The cache at its size limit, alone: size eviction ("RemoveNotInUse (maxAge=0 ...)") has run
+      every minute since 05:54 at least, and the 06:06, 07:06 and 08:06 backups completed. The
+      cleaner passes near 09:22 ended on schedule at :48.
+    - Samba: its log holds only the usual idmap lines.
+  - The one difference from every other backup since 45e1092: the 09:07 backup did not attach the
+    disk itself. Samba's log shows connections at 08:40:23 and next at 09:23:58. The 08:40
+    connection was the assistant's `tmutil listbackups` (the 08:38 check), which attached the disk
+    outside a backup and left it attached; the 09:07 backup used that attach.
+  - Hypothesis, not proven: a disk attached by `tmutil listbackups` and left behind may be what
+    failed. Another hypothesis cannot be ruled out: a slow flush on the start disk, which was 99%
+    full.
+  - Next test: the restore test runs `tmutil listbackups` and `tmutil restore` after the 12:06
+    backup, so the 13:06 backup will meet the same left-over attach. Do not run
+    `tmutil listbackups` in the hourly checks.
+  - Nothing fixed yet, because the cause is not known. The clock restarted at 10:45 as asked: hourly
+    to 22:45, then every 2 h to 10:45 on 2026-12-14.
