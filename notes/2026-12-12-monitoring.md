@@ -290,3 +290,8 @@ yet covered.
   17:51:38 backup (`2026-12-13-175138.backup`), the first since the folder was made, holds all of
   it. The script now runs `chmod -RN` before deleting. Its second half is a step of its own,
   `after-backup NAME DIR MANIFEST RESTORED`, now running from that backup.
+
+- **18:38 (H 7.9): no issues.** The backup begun on the 16:47 attach completed at 17:51 (22:51Z),
+  RESULT 0. The backup copying now (11%, 464 MB) again uses an attach set off by the assistant's
+  `tmutil listbackups`, at 17:53:08-17:53:13 (5.7 s). No rclone errors; 460 files (3.70 GB) uploading;
+  6 cancelled uploads queued again. The restore test waits for this backup.
