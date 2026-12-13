@@ -285,3 +285,8 @@ yet covered.
     3.5-12.7 s.
   - No rclone errors; 1839 files (14.64 GB) uploading, 11 cancelled uploads queued again.
   - The restore test waits for this backup, which includes `HD-restore-test-2`.
+- **17:52:** the full run's delete step failed: "rm: .../nested/with-acl.txt: Permission denied". The
+  new ACL (`everyone deny delete`) blocks `rm -rf`, so the folder was only partly deleted. The
+  17:51:38 backup (`2026-12-13-175138.backup`), the first since the folder was made, holds all of
+  it. The script now runs `chmod -RN` before deleting. Its second half is a step of its own,
+  `after-backup NAME DIR MANIFEST RESTORED`, now running from that backup.

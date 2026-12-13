@@ -11,6 +11,9 @@
 #       Unicode normalization, which Time Machine changes; it says so).
 #   scripts/restore-test.sh restore NAME DIR MANIFEST RESTORED
 #       the last step alone: restore DIR from backup NAME (e.g. 2026-12-13-122317.backup).
+#   scripts/restore-test.sh after-backup NAME DIR MANIFEST RESTORED
+#       the second half of run, for a backup NAME known to hold DIR: delete DIR, wait for the
+#       next backup, restore DIR from NAME and compare.
 #
 # The destination is the one named hd4455 (Hugging Drive's Samba share). Reads no secrets.
 set -euo pipefail
@@ -203,13 +206,22 @@ run() {   # run DIR MANIFEST RESTORED
     created=$(( $(date +%s) ))
     echo "$(date '+%F %T') waiting for a backup that includes $d (made $(date -r "$created" '+%T'))"
     wait_for_backup_after "$created"
+    after_backup "$(date -r "$(completed)" '+%Y-%m-%d-%H%M%S').backup" "$d" "$m" "$r"
+}
+
+after_backup() {   # after_backup NAME DIR MANIFEST RESTORED: NAME has DIR; delete DIR, wait for
+                   # the next backup, then restore DIR from NAME and compare
+    local name=$1 d=$2 m=$3 r=$4
     local with
-    with=$(completed)
-    rm -rf "$d"
+    with=$(date -j -f '%Y-%m-%d-%H%M%S' "${name%.backup}" +%s)
+    if [ -e "$d" ]; then
+        # The folder's own ACL denies deletion (2026-12-13 17:52): take the ACLs off first.
+        chmod -RN "$d"
+        rm -rf "$d"
+    fi
     echo "$(date '+%F %T') deleted $d; waiting for the next backup"
     wait_for_backup_after "$with"
-    # The backup that has the folder is the one named after the first wait's completion time.
-    restore_from "$(date -r "$with" '+%Y-%m-%d-%H%M%S').backup" "$d" "$m" "$r"
+    restore_from "$name" "$d" "$m" "$r"
 }
 
 case "${1:-}" in
@@ -217,5 +229,6 @@ case "${1:-}" in
     manifest) manifest "$2" "$3" ;;
     run) run "$2" "$3" "$4" ;;
     restore) restore_from "$2" "$3" "$4" "$5" ;;
-    *) sed -n '2,15p' "$0"; exit 2 ;;
+    after-backup) after_backup "$2" "$3" "$4" "$5" ;;
+    *) sed -n '2,18p' "$0"; exit 2 ;;
 esac
