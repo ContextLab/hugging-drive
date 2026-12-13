@@ -1,0 +1,162 @@
+#!/bin/bash
+# Restore test for the bucket's Time Machine backups.
+#
+#   scripts/restore-test.sh create DIR MANIFEST   make DIR with files of many kinds; write MANIFEST
+#   scripts/restore-test.sh manifest DIR OUT      describe DIR (paths, kinds, sizes, modes, mtimes,
+#                                                 symlink targets, xattrs, SHA-256) into OUT
+#   scripts/restore-test.sh run DIR MANIFEST RESTORED
+#       the whole test: wait for a backup to the bucket to complete after now, delete DIR, wait for
+#       the next one, restore DIR from that backup's previous one into RESTORED with tmutil, and
+#       compare RESTORED with MANIFEST. Exits 0 only if they match exactly.
+#
+# The destination is the one named hd4455 (Hugging Drive's Samba share). Reads no secrets.
+set -euo pipefail
+plist=/Library/Preferences/com.apple.TimeMachine.plist
+dest_name=hd4455
+
+manifest() {   # manifest DIR OUT
+    python3 - "$1" "$2" <<'EOF'
+import hashlib, json, os, stat, subprocess, sys
+root, out = sys.argv[1], sys.argv[2]
+entries = []
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames.sort()
+    for name in sorted(dirnames) + sorted(filenames):
+        p = os.path.join(dirpath, name)
+        rel = os.path.relpath(p, root)
+        st = os.lstat(p)
+        e = {"path": rel, "mode": oct(stat.S_IMODE(st.st_mode)), "mtime": int(st.st_mtime)}
+        if stat.S_ISLNK(st.st_mode):
+            e.update(kind="link", target=os.readlink(p))
+        elif stat.S_ISDIR(st.st_mode):
+            e.update(kind="dir")
+        else:
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            e.update(kind="file", size=st.st_size, sha256=h.hexdigest())
+        if not stat.S_ISLNK(st.st_mode):
+            xs = {}
+            # macOS's Python has no os.listxattr: ask the xattr tool.
+            names = subprocess.run(["xattr", p], capture_output=True, text=True).stdout.split("\n")
+            for x in sorted(n for n in names if n):
+                if x.startswith("com.apple.") and x != "com.apple.FinderInfo":
+                    continue   # system bookkeeping (quarantine, provenance), not content
+                v = subprocess.run(["xattr", "-px", x, p], capture_output=True, text=True, check=True).stdout
+                xs[x] = hashlib.sha256(v.encode()).hexdigest()
+            e["xattrs"] = xs
+        entries.append(e)
+json.dump(entries, open(out, "w"), indent=1, ensure_ascii=False)
+print("%d entries, %d bytes in files" % (len(entries), sum(e.get("size", 0) for e in entries)))
+EOF
+}
+
+create() {   # create DIR MANIFEST
+    local d=$1
+    [ ! -e "$d" ] || { echo "$d exists already" >&2; exit 1; }
+    mkdir -p "$d/text" "$d/binary" "$d/media" "$d/nested/a/b/c/d" "$d/empty folder" "$d/links"
+    # Text: prose, a CSV, a long log, a file with no newline at the end, a zero-length file.
+    cp "$(dirname "$0")/../README.md" "$d/text/README.md"
+    python3 -c '
+import random, sys
+r = random.Random(20261213)
+with open(sys.argv[1], "w") as f:
+    f.write("id,value,label\n")
+    for i in range(50000): f.write("%d,%.6f,%s\n" % (i, r.random(), r.choice("abcdef")))
+with open(sys.argv[2], "w") as f:
+    for i in range(200000): f.write("2026-12-13 line %d %s\n" % (i, "x" * r.randrange(80)))
+' "$d/text/data.csv" "$d/text/long.log"
+    printf 'no newline at the end' > "$d/text/no-newline.txt"
+    : > "$d/text/empty.txt"
+    printf 'r\xc3\xa9sum\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac\n' > "$d/text/résumé 日本 (unicode name).txt"
+    # Binary: random bytes at sizes around block and band edges.
+    for n in 1 4095 4096 4097 1048576 8388608 67108864; do
+        head -c "$n" /dev/urandom > "$d/binary/random-$n.bin"
+    done
+    # Zeros compress to nothing and may be stored sparse.
+    dd if=/dev/zero of="$d/binary/zeros-16M.bin" bs=1048576 count=16 2>/dev/null
+    # Media: an image converted from a system icon, and a PDF made from text.
+    sips -s format png /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns \
+        --out "$d/media/icon.png" >/dev/null
+    sips -s format jpeg "$d/media/icon.png" --out "$d/media/icon.jpg" >/dev/null
+    cupsfilter "$d/text/README.md" > "$d/media/readme.pdf" 2>/dev/null || true
+    [ -s "$d/media/readme.pdf" ] || rm -f "$d/media/readme.pdf"
+    ditto -c -k --sequesterRsrc "$d/text" "$d/media/text.zip"
+    # Deep nesting, permissions, an executable, extended attributes, symbolic links.
+    printf 'deep\n' > "$d/nested/a/b/c/d/deep.txt"
+    printf '#!/bin/sh\necho hello\n' > "$d/nested/run.sh"; chmod 755 "$d/nested/run.sh"
+    printf 'private\n' > "$d/nested/private.txt"; chmod 600 "$d/nested/private.txt"
+    printf 'tagged\n' > "$d/nested/tagged.txt"
+    xattr -w org.contextlab.restore-test "a value of the test's own" "$d/nested/tagged.txt"
+    ln -s ../text/README.md "$d/links/readme-link"
+    ln -s /nonexistent/target "$d/links/dangling-link"
+    # A file with an older time, to check that times come back.
+    printf 'old\n' > "$d/nested/old.txt"; touch -t 202612120900.00 "$d/nested/old.txt"
+    manifest "$d" "$2"
+}
+
+completed() {   # newest completed backup to the bucket, as seconds since the epoch (0 if none)
+    plutil -extract Destinations xml1 -o - "$plist" | python3 -c '
+import plistlib, sys
+for d in plistlib.loads(sys.stdin.buffer.read()):
+    if d.get("LastKnownVolumeName") == sys.argv[1]:
+        s = d.get("SnapshotDates", [])
+        print(int(max(s).timestamp()) if s else 0); break
+else: print(0)' "$dest_name"
+}
+
+wait_for_backup_after() {   # wait_for_backup_after EPOCH: wait (3 h at most) for one to complete
+    local after=$1 deadline=$(( $(date +%s) + 3 * 3600 ))
+    while [ "$(completed)" -le "$after" ]; do
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "no backup completed within 3 h" >&2; exit 1; }
+        sleep 60
+    done
+    echo "$(date '+%F %T') backup completed at $(date -r "$(completed)" '+%F %T')"
+}
+
+run() {   # run DIR MANIFEST RESTORED
+    local d=$1 m=$2 r=$3
+    [ -d "$d" ] && [ -s "$m" ] || { echo "make $d first: $0 create $d $m" >&2; exit 1; }
+    [ ! -e "$r" ] || { echo "$r exists already" >&2; exit 1; }
+    # A backup already running may have passed the folder: let it finish first.
+    if tmutil status 2>/dev/null | grep -q 'Running = 1'; then
+        echo "$(date '+%F %T') a backup is running; waiting for it to finish"
+        while tmutil status 2>/dev/null | grep -q 'Running = 1'; do sleep 30; done
+    fi
+    local created
+    created=$(( $(date +%s) ))
+    echo "$(date '+%F %T') waiting for a backup that includes $d (made $(date -r "$created" '+%T'))"
+    wait_for_backup_after "$created"
+    local with
+    with=$(completed)
+    rm -rf "$d"
+    echo "$(date '+%F %T') deleted $d; waiting for the next backup"
+    wait_for_backup_after "$with"
+    # The backup that has the folder is the one named after the first wait's completion time.
+    local name src
+    name="$(date -r "$with" '+%Y-%m-%d-%H%M%S').backup"
+    src=$(tmutil listbackups 2>/dev/null | grep -F "/$name/" | head -1)
+    [ -n "$src" ] || { echo "tmutil does not list $name" >&2; tmutil listbackups 2>&1 | tail -5 >&2; exit 1; }
+    # Inside a backup the start volume appears under its own name, then the path.
+    local inside="" v
+    for v in "$src"/*/; do [ -e "$v${d#/}" ] && { inside=${v%/}; break; }; done
+    [ -n "$inside" ] || { echo "$d is not in $src" >&2; ls "$src" >&2; exit 1; }
+    echo "$(date '+%F %T') restoring from $src"
+    tmutil restore -v "$inside$d" "$r"
+    local got
+    got=$(mktemp -t restore-manifest)
+    manifest "$r" "$got"
+    if cmp -s "$m" "$got"; then
+        echo "$(date '+%F %T') MATCH: $r is the same as the folder that was deleted"
+    else
+        echo "$(date '+%F %T') DIFFERENT:"; diff "$m" "$got" | head -40; exit 1
+    fi
+}
+
+case "${1:-}" in
+    create) create "$2" "$3" ;;
+    manifest) manifest "$2" "$3" ;;
+    run) run "$2" "$3" "$4" ;;
+    *) sed -n '2,12p' "$0"; exit 2 ;;
+esac

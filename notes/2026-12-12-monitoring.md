@@ -114,3 +114,29 @@ What remains before telling lab members to rely on it:
    night), a lid closed or the network lost mid-upload, a slower network, and a second machine.
    Until a backlog is uploaded, those pieces exist only in this Mac's cache.
 4. The second 12 hours of monitoring (every 2 h, to about 20:30).
+
+## Tests asked for on 2026-12-13 09:40
+
+The user asked for a restore test, an end-to-end in-app update test, and tests of situations not
+yet covered.
+
+- **Restore test**, running since about 09:50: `scripts/restore-test.sh run /Users/jmanning/HD-restore-test
+  <manifest> /Users/jmanning/HD-restore-test-restored`, with its log in the session scratchpad.
+  - `create` made 35 entries (103 MB): text and CSV, an empty file, a file with no final newline, a
+    unicode name, random binaries of 1 B to 64 MiB, 16 MiB of zeros, PNG, JPEG, PDF, zip, deep
+    nesting, an empty folder, modes 755 and 600, a custom xattr, a symlink, a dangling symlink and
+    an older mtime.
+  - The manifest is repeatable: written twice over the same folder, the two copies are identical.
+  - Steps: wait for a backup that started after the folder existed, delete the folder, wait for
+    the next backup, restore from the first of the two with `tmutil restore`, and compare manifests.
+  - Not covered: the restore may be served from rclone's local cache rather than fetched from the
+    bucket.
+- **Agreed order after the restore test**:
+  1. The in-app update. The assistant clicks Update; the user approves the keychain prompt.
+  2. `kill -9` of rclone during a backup.
+  3. A slow network, using rclone's own bandwidth limit for one backup.
+  4. Network off and sleep with a backlog, later and with the user.
+- **Found while planning**: the cache holds 55 GB (the limit is 50 GB) and the start disk has
+  35 GB free (99% used). Since 45e1092, only the size limit empties the cache, so it stays near
+  50 GB. rclone runs without `--vfs-cache-min-free-space`. A Mac with less free space than the
+  cache limit could fill its disk. To look at.
