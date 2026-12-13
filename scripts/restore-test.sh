@@ -98,11 +98,12 @@ with open(sys.argv[2], "w") as f:
 
 completed() {   # newest completed backup to the bucket, as seconds since the epoch (0 if none)
     plutil -extract Destinations xml1 -o - "$plist" | python3 -c '
-import plistlib, sys
+import datetime, plistlib, sys
 for d in plistlib.loads(sys.stdin.buffer.read()):
     if d.get("LastKnownVolumeName") == sys.argv[1]:
         s = d.get("SnapshotDates", [])
-        print(int(max(s).timestamp()) if s else 0); break
+        # plistlib gives UTC times without a zone; naive .timestamp() would read them as local.
+        print(int(max(s).replace(tzinfo=datetime.timezone.utc).timestamp()) if s else 0); break
 else: print(0)' "$dest_name"
 }
 

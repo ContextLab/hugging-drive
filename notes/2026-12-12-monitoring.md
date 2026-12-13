@@ -140,3 +140,10 @@ yet covered.
   35 GB free (99% used). Since 45e1092, only the size limit empties the cache, so it stays near
   50 GB. rclone runs without `--vfs-cache-min-free-space`. A Mac with less free space than the
   cache limit could fill its disk. To look at.
+- **Restore test, first attempt void (09:49):** `completed()` turned Time Machine's SnapshotDates
+  (UTC, given without a zone by plistlib) into epoch seconds as if they were local time, five hours
+  late. The wait ended at once, and the folder was deleted after the 09:49 backup, which had begun
+  scanning at 09:43, before the folder was finished. The times are now read as UTC; checked against
+  the newest backup, 09:49:27 local. The folder was made again at 10:07 and the run restarted:
+  it waits for the 10:06 backup, then the 11:06 one, then deletes the folder and waits for
+  the 12:06 one.
