@@ -192,3 +192,9 @@ yet covered.
   45e1092 (others 3.5-7.3 s); still well within the time Time Machine allows. That backup is copying
   (61 MB so far), so the last completed is still 12:23. No rclone errors; 207 files (1.74 GB)
   uploading, among them 2 cancelled uploads queued again. The restore test waits for it.
+
+- **14:38 (H 3.9): no issues; a long backup.** The 13:15 backup is still copying after 83 min (31%,
+  1.45 GB by Time Machine's count). The upload queue grew from 1.74 GB to 12.46 GB (1486 files) in
+  the hour, the most seen so far, but still far below the 37.5 GB at which the app pauses backups.
+  No rclone errors; 8 cancelled uploads queued again. The restore test waits for this backup; its
+  wait gives up at 15:24 if no backup has completed.
