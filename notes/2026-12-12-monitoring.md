@@ -21,3 +21,8 @@ the next morning after 12 hours, and updated observations after 12 more.
   reports a cancelled upload only if no later upload of the piece succeeded.
 
 ## Checks
+
+- **21:38 (H 1.1): no issues.** One backup to the bucket ran: Time Machine opened the disk in 7 s
+  (attach 20:46:22, mounted 20:46:29; it gave up after 46 s at 16:09 and 18:54) and the backup
+  completed at 21:15 (02:15Z), RESULT 0. No rclone errors; 23 cancelled uploads all sent again;
+  nothing waiting to upload.
