@@ -38,7 +38,7 @@ for dirpath, dirnames, filenames in os.walk(root):
             with open(p, "rb") as f:
                 for chunk in iter(lambda: f.read(1 << 20), b""):
                     h.update(chunk)
-            e.update(kind="file", size=st.st_size, sha256=h.hexdigest())
+            e.update(kind="file", size=st.st_size, sha256=h.hexdigest(), links=st.st_nlink)
         if not stat.S_ISLNK(st.st_mode):
             xs = {}
             # macOS's Python has no os.listxattr: ask the xattr tool.
@@ -49,6 +49,9 @@ for dirpath, dirnames, filenames in os.walk(root):
                 v = subprocess.run(["xattr", "-px", x, p], capture_output=True, text=True, check=True).stdout
                 xs[x] = hashlib.sha256(v.encode()).hexdigest()
             e["xattrs"] = xs
+            # ACL entries: the lines after the first of `ls -lde`.
+            acl = subprocess.run(["/bin/ls", "-lde", p], capture_output=True, text=True).stdout
+            e["acl"] = [l.strip() for l in acl.splitlines()[1:]]
         entries.append(e)
 json.dump(entries, open(out, "w"), indent=1, ensure_ascii=False)
 print("%d entries, %d bytes in files" % (len(entries), sum(e.get("size", 0) for e in entries)))
@@ -63,7 +66,7 @@ create() {   # create DIR MANIFEST
     cp "$(dirname "$0")/../README.md" "$d/text/README.md"
     python3 -c '
 import random, sys
-r = random.Random(20261213)
+r = random.Random()   # new contents on every run
 with open(sys.argv[1], "w") as f:
     f.write("id,value,label\n")
     for i in range(50000): f.write("%d,%.6f,%s\n" % (i, r.random(), r.choice("abcdef")))
@@ -74,7 +77,7 @@ with open(sys.argv[2], "w") as f:
     : > "$d/text/empty.txt"
     printf 'r\xc3\xa9sum\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac\n' > "$d/text/résumé 日本 (unicode name).txt"
     # Binary: random bytes at sizes around block and band edges.
-    for n in 1 4095 4096 4097 1048576 8388608 67108864; do
+    for n in 1 4095 4096 4097 1048576 $((8388608 + RANDOM)) $((67108864 + RANDOM)) 134217729; do
         head -c "$n" /dev/urandom > "$d/binary/random-$n.bin"
     done
     # Zeros compress to nothing and may be stored sparse.
@@ -94,6 +97,11 @@ with open(sys.argv[2], "w") as f:
     xattr -w org.contextlab.restore-test "a value of the test's own" "$d/nested/tagged.txt"
     ln -s ../text/README.md "$d/links/readme-link"
     ln -s /nonexistent/target "$d/links/dangling-link"
+    # A hard link, an access control entry, an emoji in a name, a name with a leading dot.
+    ln "$d/nested/tagged.txt" "$d/nested/tagged-hardlink.txt"
+    printf 'acl\n' > "$d/nested/with-acl.txt"; chmod +a "everyone deny delete" "$d/nested/with-acl.txt"
+    printf 'emoji\n' > "$d/text/notes 📦 $(date +%H%M).txt"
+    printf 'hidden\n' > "$d/nested/.hidden"
     # A file with an older time, to check that times come back.
     printf 'old\n' > "$d/nested/old.txt"; touch -t 202612120900.00 "$d/nested/old.txt"
     manifest "$d" "$2"
@@ -119,6 +127,12 @@ wait_for_backup_after() {   # wait_for_backup_after EPOCH: wait (3 h at most) fo
     echo "$(date '+%F %T') backup completed at $(date -r "$(completed)" '+%F %T')"
 }
 
+rt_mnt="" rt_attached=""
+release() {   # unmount the snapshot and detach an image this script attached
+    if [ -n "$rt_mnt" ]; then umount "$rt_mnt" 2>/dev/null || true; rmdir "$rt_mnt" 2>/dev/null || true; rt_mnt=""; fi
+    if [ -n "$rt_attached" ]; then hdiutil detach "${rt_attached%s*}" -quiet || true; rt_attached=""; fi
+}
+
 restore_from() {   # restore_from NAME DIR MANIFEST RESTORED: restore DIR from backup NAME, compare
     local name=$1 d=$2 m=$3 r=$4
     # grep -q would stop reading early and, under pipefail, fail on tmutil's SIGPIPE.
@@ -126,19 +140,36 @@ restore_from() {   # restore_from NAME DIR MANIFEST RESTORED: restore DIR from b
         || { echo "tmutil does not list $name" >&2; tmutil listbackups 2>&1 | tail -5 >&2; exit 1; }
     # listbackups names each backup's path but leaves it unmounted (2026-12-13 15:02): mount
     # the backup's snapshot read-only from the volume Time Machine has attached, and let it go after.
-    local dev mnt
+    # Only between backups: a snapshot mounted during one may keep Time Machine from unmounting.
+    tmutil status 2>/dev/null | grep -q 'Running = 0' || { echo "a backup is running; try after it" >&2; exit 1; }
+    local dev
     dev=$(mount | sed -nE 's/^com\.apple\.TimeMachine\.[0-9-]+\.backup@(\/dev\/disk[0-9]+s[0-9]+) on .*/\1/p' | head -1)
-    # Attaching Time Machine's image outside a backup is avoided on purpose (see the 09:07 failure
-    # in notes/2026-12-12-monitoring.md); run this while Time Machine has the volume attached.
-    [ -n "$dev" ] || { echo "no Time Machine backup volume is attached" >&2; exit 1; }
-    mnt=$(mktemp -d -t restore-snapshot)
-    mount_apfs -o rdonly,nobrowse -s "com.apple.TimeMachine.$name" "$dev" "$mnt"
-    trap 'umount "$mnt" 2>/dev/null; rmdir "$mnt" 2>/dev/null' EXIT
+    rt_attached=""
+    if [ -z "$dev" ]; then
+        # Time Machine detaches its image after a backup; listbackups leaves only the share
+        # mounted. Attach the image read-only, only while no backup runs, and detach it after:
+        # a disk left attached into the next backup may be what failed at 09:07 on 2026-12-13.
+        local bundle
+        bundle=$(find /Volumes/.timemachine/127.0.0.1 -maxdepth 3 -name '*.sparsebundle' 2>/dev/null | head -1)
+        [ -n "$bundle" ] || { echo "the bucket's backup share is not mounted" >&2; exit 1; }
+        rt_attached=$(hdiutil attach -readonly -nomount -noverify -noautofsck -plist "$bundle" | python3 -c '
+import plistlib, sys
+es = plistlib.loads(sys.stdin.buffer.read())["system-entities"]
+print(next(e["dev-entry"] for e in es if e.get("content-hint") == "41504653-0000-11AA-AA11-00306543ECAC"))')
+        dev=$rt_attached
+        echo "$(date '+%F %T') attached $bundle read-only: $dev"
+    fi
+    # Globals, not locals: the EXIT trap runs after this function has returned.
+    rt_mnt=$(mktemp -d -t restore-snapshot)
+    trap release EXIT
+    mount_apfs -o rdonly,nobrowse -s "com.apple.TimeMachine.$name" "$dev" "$rt_mnt"
+    local mnt=$rt_mnt
     local src="$mnt/$name" inside="" v
     for v in "$src"/*/; do [ -e "$v${d#/}" ] && { inside=${v%/}; break; }; done
     [ -n "$inside" ] || { echo "$d is not in $name" >&2; ls "$src" >&2; exit 1; }
     echo "$(date '+%F %T') restoring from $name ($dev)"
     tmutil restore -v "$inside$d" "$r" | tail -2
+    release
     local got
     got=$(mktemp -t restore-manifest)
     manifest "$r" "$got"

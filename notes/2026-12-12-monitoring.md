@@ -233,3 +233,23 @@ yet covered.
   - The restore step does not attach Time Machine's image itself; it needs Time Machine to have the
     volume attached.
 - `/Users/jmanning/HD-restore-test-restored` is kept for the user to look at.
+
+## Restore test, second run (asked 2026-12-13 ~15:15: the steps done by hand belong in the tooling; run again with a new folder and new files)
+
+- The user chose test tooling only: no restore feature in the app.
+- `restore-test.sh` now does what was done by hand:
+  - It refuses while a backup runs.
+  - It uses the volume Time Machine has attached, or else attaches the image read-only from the
+    share `tmutil listbackups` mounts (`hdiutil attach -readonly -nomount`), and detaches it after.
+  - It mounts the snapshot read-only, restores, then unmounts.
+- 16:20, a run against `2026-12-13-122317.backup` (a backup was running, so it used Time Machine's
+  own attach): MATCH, 36 items in 21 s. It also showed that the EXIT trap used local variables:
+  after the function returned it failed with "mnt: unbound variable" and left the snapshot mounted.
+  The snapshot was unmounted by hand. Cleanup is now a `release` function using globals, called
+  after the restore and on exit, and the step now refuses to run during a backup.
+- New folder `/Users/jmanning/HD-restore-test-2` (16:21): 40 entries, 231 MB. New random contents
+  (the CSV and log seeds vary too) and new sizes (8 MiB + n, 64 MiB + n, 128 MiB + 1). New kinds: a
+  hard link, an ACL (`group:everyone deny delete`), an emoji name and a hidden dot-file. The manifest
+  now records link counts and ACLs. A full `run` started at 16:22.
+- A separate run of the restore step against the 12:23 backup goes once the current backup ends,
+  to exercise the self-attach path.
