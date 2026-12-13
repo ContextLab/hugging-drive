@@ -141,7 +141,7 @@ restore_from() {   # restore_from NAME DIR MANIFEST RESTORED: restore DIR from b
     # listbackups names each backup's path but leaves it unmounted (2026-12-13 15:02): mount
     # the backup's snapshot read-only from the volume Time Machine has attached, and let it go after.
     # Only between backups: a snapshot mounted during one may keep Time Machine from unmounting.
-    tmutil status 2>/dev/null | grep -q 'Running = 0' || { echo "a backup is running; try after it" >&2; exit 1; }
+    tmutil status 2>/dev/null | grep 'Running = 0' >/dev/null || { echo "a backup is running; try after it" >&2; exit 1; }
     local dev
     dev=$(mount | sed -nE 's/^com\.apple\.TimeMachine\.[0-9-]+\.backup@(\/dev\/disk[0-9]+s[0-9]+) on .*/\1/p' | head -1)
     rt_attached=""
@@ -195,9 +195,9 @@ run() {   # run DIR MANIFEST RESTORED
     [ -d "$d" ] && [ -s "$m" ] || { echo "make $d first: $0 create $d $m" >&2; exit 1; }
     [ ! -e "$r" ] || { echo "$r exists already" >&2; exit 1; }
     # A backup already running may have passed the folder: let it finish first.
-    if tmutil status 2>/dev/null | grep -q 'Running = 1'; then
+    if tmutil status 2>/dev/null | grep 'Running = 1' >/dev/null; then
         echo "$(date '+%F %T') a backup is running; waiting for it to finish"
-        while tmutil status 2>/dev/null | grep -q 'Running = 1'; do sleep 30; done
+        while tmutil status 2>/dev/null | grep 'Running = 1' >/dev/null; do sleep 30; done
     fi
     local created
     created=$(( $(date +%s) ))

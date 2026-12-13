@@ -265,3 +265,12 @@ yet covered.
     backup.
   - Upload queue 18.57 GB (2214 files), the most so far; the app pauses backups at 37.5 GB. No
     rclone errors; 8 cancelled uploads queued again.
+- **16:48:**
+  - The backup that used the attach left by `tmutil listbackups` (15:04) completed at 16:46:01,
+    RESULT 0. This counts against the 09:07 hypothesis (a left-over attach): one failure and one
+    success under that condition, so the cause of the 09:07 failure is still unknown.
+  - The restore step against the 12:23 backup: MATCH (36 items). Time Machine had again left its
+    volume attached after the backup, so the step used it; the self-attach path is still unrun.
+  - The step's first try at 16:47:08 exited 1 with no message. The likely cause is
+    `tmutil status | grep -q` under pipefail, failing on SIGPIPE; the `run` loop that waits for a
+    backup used the same form. All three checks now read the whole output. Not proven.
