@@ -187,3 +187,8 @@ yet covered.
   (17:23Z), RESULT 0. No rclone errors; 19 cancelled uploads all sent again; 42 files (0.35 GB)
   uploading. Restore test: that backup includes the test folder; the folder was deleted at
   12:24:05, and the test now waits for the next backup.
+
+- **13:38 (H 2.9): no issues.** The disk opened in 12.7 s (13:15:37-13:15:50), the slowest since
+  45e1092 (others 3.5-7.3 s); still well within the time Time Machine allows. That backup is copying
+  (61 MB so far), so the last completed is still 12:23. No rclone errors; 207 files (1.74 GB)
+  uploading, among them 2 cancelled uploads queued again. The restore test waits for it.
