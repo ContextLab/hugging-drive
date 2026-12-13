@@ -182,3 +182,8 @@ yet covered.
   long. No backup since: Time Machine's next one should come about an hour after the last.
   No rclone errors; 24 cancelled uploads all sent again; upload queue empty. The restore test is
   waiting for that next backup.
+
+- **12:38 (H 1.9): no issues.** Disk opened in 5.4 s (11:53:43-11:53:49); backup completed 12:23
+  (17:23Z), RESULT 0. No rclone errors; 19 cancelled uploads all sent again; 42 files (0.35 GB)
+  uploading. Restore test: that backup includes the test folder; the folder was deleted at
+  12:24:05, and the test now waits for the next backup.
