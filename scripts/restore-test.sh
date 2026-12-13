@@ -7,7 +7,10 @@
 #   scripts/restore-test.sh run DIR MANIFEST RESTORED
 #       the whole test: wait for a backup to the bucket to complete after now, delete DIR, wait for
 #       the next one, restore DIR from that backup's previous one into RESTORED with tmutil, and
-#       compare RESTORED with MANIFEST. Exits 0 only if they match exactly.
+#       compare RESTORED with MANIFEST. Exits 0 only if they match (names may differ only in
+#       Unicode normalization, which Time Machine changes; it says so).
+#   scripts/restore-test.sh restore NAME DIR MANIFEST RESTORED
+#       the last step alone: restore DIR from backup NAME (e.g. 2026-12-13-122317.backup).
 #
 # The destination is the one named hd4455 (Hugging Drive's Samba share). Reads no secrets.
 set -euo pipefail
@@ -116,6 +119,46 @@ wait_for_backup_after() {   # wait_for_backup_after EPOCH: wait (3 h at most) fo
     echo "$(date '+%F %T') backup completed at $(date -r "$(completed)" '+%F %T')"
 }
 
+restore_from() {   # restore_from NAME DIR MANIFEST RESTORED: restore DIR from backup NAME, compare
+    local name=$1 d=$2 m=$3 r=$4
+    # grep -q would stop reading early and, under pipefail, fail on tmutil's SIGPIPE.
+    tmutil listbackups 2>/dev/null | grep -F "/$name/" >/dev/null \
+        || { echo "tmutil does not list $name" >&2; tmutil listbackups 2>&1 | tail -5 >&2; exit 1; }
+    # listbackups names each backup's path but leaves it unmounted (2026-12-13 15:02): mount
+    # the backup's snapshot read-only from the volume Time Machine has attached, and let it go after.
+    local dev mnt
+    dev=$(mount | sed -nE 's/^com\.apple\.TimeMachine\.[0-9-]+\.backup@(\/dev\/disk[0-9]+s[0-9]+) on .*/\1/p' | head -1)
+    # Attaching Time Machine's image outside a backup is avoided on purpose (see the 09:07 failure
+    # in notes/2026-12-12-monitoring.md); run this while Time Machine has the volume attached.
+    [ -n "$dev" ] || { echo "no Time Machine backup volume is attached" >&2; exit 1; }
+    mnt=$(mktemp -d -t restore-snapshot)
+    mount_apfs -o rdonly,nobrowse -s "com.apple.TimeMachine.$name" "$dev" "$mnt"
+    trap 'umount "$mnt" 2>/dev/null; rmdir "$mnt" 2>/dev/null' EXIT
+    local src="$mnt/$name" inside="" v
+    for v in "$src"/*/; do [ -e "$v${d#/}" ] && { inside=${v%/}; break; }; done
+    [ -n "$inside" ] || { echo "$d is not in $name" >&2; ls "$src" >&2; exit 1; }
+    echo "$(date '+%F %T') restoring from $name ($dev)"
+    tmutil restore -v "$inside$d" "$r" | tail -2
+    local got
+    got=$(mktemp -t restore-manifest)
+    manifest "$r" "$got"
+    if cmp -s "$m" "$got"; then
+        echo "$(date '+%F %T') MATCH: $r is the same as the folder that was deleted"
+    elif python3 - "$m" "$got" <<'PY'
+import json, sys, unicodedata
+a, b = (json.load(open(f)) for f in sys.argv[1:3])
+nfc = lambda es: [dict(e, path=unicodedata.normalize("NFC", e["path"])) for e in es]
+sys.exit(0 if nfc(a) == nfc(b) else 1)
+PY
+    then
+        # Time Machine's copy stores names decomposed (NFD): the 12:23 backup itself held the
+        # name that way. Finder and APFS treat the two forms as the same name.
+        echo "$(date '+%F %T') MATCH except Unicode normalization of names:"; diff "$m" "$got" | grep '"path"'
+    else
+        echo "$(date '+%F %T') DIFFERENT:"; diff "$m" "$got" | head -40; exit 1
+    fi
+}
+
 run() {   # run DIR MANIFEST RESTORED
     local d=$1 m=$2 r=$3
     [ -d "$d" ] && [ -s "$m" ] || { echo "make $d first: $0 create $d $m" >&2; exit 1; }
@@ -135,29 +178,13 @@ run() {   # run DIR MANIFEST RESTORED
     echo "$(date '+%F %T') deleted $d; waiting for the next backup"
     wait_for_backup_after "$with"
     # The backup that has the folder is the one named after the first wait's completion time.
-    local name src
-    name="$(date -r "$with" '+%Y-%m-%d-%H%M%S').backup"
-    src=$(tmutil listbackups 2>/dev/null | grep -F "/$name/" | head -1)
-    [ -n "$src" ] || { echo "tmutil does not list $name" >&2; tmutil listbackups 2>&1 | tail -5 >&2; exit 1; }
-    # Inside a backup the start volume appears under its own name, then the path.
-    local inside="" v
-    for v in "$src"/*/; do [ -e "$v${d#/}" ] && { inside=${v%/}; break; }; done
-    [ -n "$inside" ] || { echo "$d is not in $src" >&2; ls "$src" >&2; exit 1; }
-    echo "$(date '+%F %T') restoring from $src"
-    tmutil restore -v "$inside$d" "$r"
-    local got
-    got=$(mktemp -t restore-manifest)
-    manifest "$r" "$got"
-    if cmp -s "$m" "$got"; then
-        echo "$(date '+%F %T') MATCH: $r is the same as the folder that was deleted"
-    else
-        echo "$(date '+%F %T') DIFFERENT:"; diff "$m" "$got" | head -40; exit 1
-    fi
+    restore_from "$(date -r "$with" '+%Y-%m-%d-%H%M%S').backup" "$d" "$m" "$r"
 }
 
 case "${1:-}" in
     create) create "$2" "$3" ;;
     manifest) manifest "$2" "$3" ;;
     run) run "$2" "$3" "$4" ;;
-    *) sed -n '2,12p' "$0"; exit 2 ;;
+    restore) restore_from "$2" "$3" "$4" "$5" ;;
+    *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

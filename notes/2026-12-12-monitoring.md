@@ -198,3 +198,38 @@ yet covered.
   the hour, the most seen so far, but still far below the 37.5 GB at which the app pauses backups.
   No rclone errors; 8 cancelled uploads queued again. The restore test waits for this backup; its
   wait gives up at 15:24 if no backup has completed.
+
+## Restore test result (2026-12-13 15:03): PASSED, with one difference made by Time Machine
+
+- Order of events:
+  - 11:00: the folder (35 entries, 103 MB) was in place for the next backup.
+  - 12:23:17: that backup completed, `2026-12-13-122317.backup`.
+  - 12:24:05: the folder was deleted.
+  - 15:01:23: the next backup completed (begun 13:15, about 1 h 46 min; 12.5 GB were waiting to
+    upload at 14:38).
+- The script's own restore step failed: "/Users/jmanning/HD-restore-test is not in
+  .../2026-12-13-122317.backup". `tmutil listbackups` names each backup's path but does not keep it
+  mounted.
+- Done by hand, read-only:
+  - `mount_apfs -o rdonly,nobrowse -s com.apple.TimeMachine.2026-12-13-122317.backup /dev/disk15s1 <dir>`,
+    using the volume `tmutil listbackups` had left attached.
+  - Then `tmutil restore -v <dir>/.../Users/jmanning/HD-restore-test /Users/jmanning/HD-restore-test-restored`,
+    which reported "Total copied: 103.12 MB (108125663 bytes) Items copied: 36" in 38 s.
+- Result: the restored folder's manifest matches the original's in every entry: contents (SHA-256),
+  sizes, modes, mtimes, symlinks (including the dangling one), the custom xattr, the empty folder and
+  the deep nesting.
+- The one difference is the Unicode name `résumé 日本 (unicode name).txt`. It was made in NFC and came
+  back in NFD (`65 cc81`), and the backup itself holds it in NFD. Hugging Drive's layers carry the
+  disk image's band files, not the names inside it, so the change was made by Time Machine's copy.
+  Finder and APFS treat the two forms as one name. With names normalized, the manifests are
+  identical.
+- Not shown by this test: whether the bucket's own copy is good. The bands may have been read from
+  rclone's local cache.
+- Script fixes:
+  - `restore NAME DIR MANIFEST RESTORED` mounts the snapshot read-only and unmounts it afterwards.
+  - The comparison allows a difference of name normalization only, and says so.
+  - `grep -q` under pipefail made the listing check fail on tmutil's SIGPIPE; it now reads the whole
+    listing.
+  - The restore step does not attach Time Machine's image itself; it needs Time Machine to have the
+    volume attached.
+- `/Users/jmanning/HD-restore-test-restored` is kept for the user to look at.
