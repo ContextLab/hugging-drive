@@ -26,3 +26,7 @@ the next morning after 12 hours, and updated observations after 12 more.
   (attach 20:46:22, mounted 20:46:29; it gave up after 46 s at 16:09 and 18:54) and the backup
   completed at 21:15 (02:15Z), RESULT 0. No rclone errors; 23 cancelled uploads all sent again;
   nothing waiting to upload.
+
+- **22:38 (H 2.1): no issues.** Disk opened in 6 s (22:05:17-22:05:23); backup completed 22:35
+  (03:35Z), RESULT 0. 448 files (3.76 GB) still uploading from it; 22 cancelled uploads are in that
+  queue to be sent again, 10 already were.
