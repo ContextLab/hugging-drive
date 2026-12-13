@@ -177,3 +177,8 @@ yet covered.
     `tmutil listbackups` in the hourly checks.
   - Nothing fixed yet, because the cause is not known. The clock restarted at 10:45 as asked: hourly
     to 22:45, then every 2 h to 10:45 on 2026-12-14.
+
+- **11:38 (H 0.9): no issues.** The 10:06 backup completed at 10:56 (15:56Z), RESULT 0, about 50 min
+  long. No backup since: Time Machine's next one should come about an hour after the last.
+  No rclone errors; 24 cancelled uploads all sent again; upload queue empty. The restore test is
+  waiting for that next backup.
