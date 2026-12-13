@@ -34,3 +34,7 @@ the next morning after 12 hours, and updated observations after 12 more.
 - **23:38 (H 3.1): no issues.** Disk opened in 5.5 s (23:05:28-23:05:33); backup completed 23:27
   (04:27Z), RESULT 0. No rclone errors; 15 cancelled uploads all sent again; upload queue empty
   (the 3.76 GB from 22:35 finished).
+
+- **00:38 (H 4.1): no issues.** Disk opened in 7.3 s (00:06:02-00:06:09); backup completed 00:31
+  (05:31Z), RESULT 0. No rclone errors; 93 files (0.78 GB) still uploading, including the one
+  cancelled upload not yet sent again (bands/cd).
