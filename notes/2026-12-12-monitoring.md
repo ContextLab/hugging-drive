@@ -1,0 +1,23 @@
+# Monitoring after the cache fix (45e1092), from 2026-12-12 20:30
+
+The user asked (2026-12-12 ~20:25): check once an hour for 12 hours, then every two hours until
+24 hours; fix any issue and restart the clock when one is found; give a best-guess recommendation
+the next morning after 12 hours, and updated observations after 12 more.
+
+- Check: `scripts/backup-health.sh "<last check time>"`. Its last line is `ISSUES: none` or the list.
+- State (session scratchpad, `monitor-state.env`): CLOCK_START (restarted at an issue), LAST_CHECK,
+  RECOMMENDATION_DONE, FINAL_DONE.
+- Hours 0-12 after CLOCK_START: every hourly run checks. Hours 12-24: every other hour.
+  Recommendation at hour 12 (or by 09:00 the next morning at the latest); observations at hour 24.
+
+## Before the clock started
+
+- 18:54 backup failed like 16:09 ("missing band 0", RESULT 26), 30 min after 45e1092 was installed.
+  No cache removals since 18:24:11 (the old rclone's last cleaner pass); the pieces it had dropped at
+  16:05, 17:05 and 18:05 were still to be fetched again. The 19:44 backup (00:44Z) completed.
+  Taken as left over from the old rclone; the next hourly backups test this.
+- 117 rclone ERROR lines since 15:55, all `PutObject ... context canceled`: rclone cancels an
+  upload when the piece changes during it. All 26 such pieces were uploaded again. The health check
+  reports a cancelled upload only if no later upload of the piece succeeded.
+
+## Checks
