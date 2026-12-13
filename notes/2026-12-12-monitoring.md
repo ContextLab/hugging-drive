@@ -74,3 +74,7 @@ the next morning after 12 hours, and updated observations after 12 more.
   backup attached it fresh in 4 s (06:06:21-06:06:25) and completed at 06:36 (11:36Z), RESULT 0. The
   unmount failure did not affect the next backup. No rclone errors; 841 files (7.03 GB) uploading,
   among them 7 cancelled uploads queued again.
+
+- **07:38 (H 11.1): no issues.** Disk opened in 3.5 s (07:06:14-07:06:18); backup completed 07:23
+  (12:23Z), RESULT 0. No rclone errors; 11 cancelled uploads all sent again; 3 files (0.03 GB) left
+  to upload.
