@@ -101,7 +101,7 @@ Evidence (from the checks above):
   sent). Each one was queued and sent again: "uploads cancelled and sent again" on every check.
 - The upload backlog peaked at 7.33 GB (03:38) and 7.03 GB (06:38). It was empty again by the next
   check or the one after.
-- The drive, rclone and Samba ran the whole night without a restart (app pid 64148, rclone pid
+- The app and rclone ran the whole night without a restart (app pid 64148, rclone pid
   64185 at every check).
 - Two oddities, neither harmful so far: the 05:33 unmount failure (gone by 06:06, the next backup
   fine), and the two backups missing from the list (above; probably thinning).
