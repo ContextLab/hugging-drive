@@ -83,7 +83,12 @@ import json, sys
 try: print("\n".join(i.get("name", "") for i in json.load(sys.stdin).get("queue", [])))
 except Exception: pass')
     for f in ${lost[@]+"${lost[@]}"}; do
-        printf '%s\n' "$queued" | grep -qxF "$f" || { issues+=("upload of $f cancelled and not queued again"); }
+        printf '%s\n' "$queued" | grep -qxF "$f" && continue
+        # The log was read before the queue: an upload that finished in between has left the
+        # queue and is logged now (2026-12-13 05:38, bands/2463).
+        last=$(grep -F " $f: " "$log" | grep -E 'upload succeeded|Failed to copy' | tail -1)
+        case "$last" in *succeeded*) continue ;; esac
+        issues+=("upload of $f cancelled and not queued again")
     done
 fi
 

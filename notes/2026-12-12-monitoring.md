@@ -54,3 +54,18 @@ the next morning after 12 hours, and updated observations after 12 more.
 - **04:38 (H 8.1): no issues.** The large 03:06 backup completed at 03:38 (08:38Z); the next one
   opened the disk in 5.4 s (04:05:58-04:06:03) and completed at 04:30 (09:30Z), both RESULT 0. No
   rclone errors; 159 files (1.33 GB) uploading, among them 2 cancelled uploads queued again.
+
+- **05:38 (H 9.1): no issue with the drive; one false alarm from the health check, fixed.** The disk
+  opened in 5 s (05:05:58-05:06:03) and the backup completed at 05:32 (10:32Z), RESULT 0. 328 files
+  (2.75 GB) uploading.
+  - The check reported "upload of TimeMachine.sparsebundle/bands/2463 cancelled and not queued
+    again". The upload was in flight; it succeeded at 05:38:39 ("upload succeeded try #1"), after
+    the script had read the log but before it read the queue. The script now reads the log again for
+    a piece that is missing from the queue. Run again from 04:38, it gives "ISSUES: none". The clock
+    was not reset: nothing about the drive was wrong.
+  - New, first seen this night: after that backup, Time Machine could not unmount
+    `.../2026-12-12-093002.backup` (the 09:30 snapshot), with `EBUSY` and backupd itself as the
+    dissenter. It then could not unmount the SMB share ("Failed to unmount ... hd4455", with
+    diskimagesiod as the dissenter), so the bucket disk stays attached. At 05:40, lsof shows nothing
+    open on the snapshot and only Samba on the disk. The backup itself completed. Watch whether the
+    06:06 backup works with the disk still attached.
