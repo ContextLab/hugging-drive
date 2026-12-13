@@ -69,3 +69,8 @@ the next morning after 12 hours, and updated observations after 12 more.
     diskimagesiod as the dissenter), so the bucket disk stays attached. At 05:40, lsof shows nothing
     open on the snapshot and only Samba on the disk. The backup itself completed. Watch whether the
     06:06 backup works with the disk still attached.
+
+- **06:38 (H 10.1): no issues.** The disk left attached at 05:33 was gone by 06:06, and the 06:06
+  backup attached it fresh in 4 s (06:06:21-06:06:25) and completed at 06:36 (11:36Z), RESULT 0. The
+  unmount failure did not affect the next backup. No rclone errors; 841 files (7.03 GB) uploading,
+  among them 7 cancelled uploads queued again.
