@@ -347,6 +347,13 @@ final class CoreTests: XCTestCase {
         let backlog = try XCTUnwrap((vfs["WriteBacklog"] as? NSNumber)?.doubleValue)
         XCTAssertEqual(maxSize, Double(fit.limitBytes), accuracy: Double(fit.limitBytes) * 0.0001)
         XCTAssertEqual(backlog, Double(fit.limitBytes / 2), accuracy: Double(fit.limitBytes) * 0.0001)
+        // rclone also empties already-uploaded files whenever the Mac's free space is under the level
+        // a paused backup resumes at. Its size limit counts only the ranges it read, while a partly
+        // read 8 MiB band holds 8 MiB on APFS: 64.5 GB on disk against 50.1 GB counted, and backups
+        // stayed paused at 16.9 GB free with 68 GB of uploaded data cached (2026-12-14 07:51-08:38).
+        XCTAssertTrue(command.contains("--vfs-cache-min-free-space \(DiskGuard.resumeFreeBytes)B"), String(command))
+        let minFree = try XCTUnwrap((vfs["CacheMinFreeSpace"] as? NSNumber)?.doubleValue)
+        XCTAssertEqual(minFree, Double(DiskGuard.resumeFreeBytes), accuracy: Double(DiskGuard.resumeFreeBytes) * 0.0001)
     }
 
     /// `tmutil status` during a real backup into a bucket (2026-12-09 13:44).

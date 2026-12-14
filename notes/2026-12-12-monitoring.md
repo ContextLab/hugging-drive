@@ -505,3 +505,14 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
     So rclone's size limit undercounts partly read bands by about 29% here, and the cache grows 14 GB past
     what the cache fit planned. Not fixed yet: asked the user.
   - Minor: while paused and still under 20 GB the app sends `stopbackup` again each 3 s refresh (harmless).
+
+- **08:38 (H 3.9): ISSUE, backups stuck paused; fixed; clock restarted.** The pause stopped the backup at
+  07:51:31 (free 20.0 GB); free then fell to 16.9 GB with no backup running (other use of the Mac), the upload
+  queue drained to 0, no local snapshots were left to thin, and resume needs 25 GB: nothing would ever free
+  it. A backup Time Machine began at about 08:23 stopped at once. The cache held 68.3 GB on disk, all uploaded.
+  - Cause: rclone only empties its cache by size, counted as the ranges it read (50 GB limit, 50.1 GB counted,
+    64-68 GB on disk; see 07:38). The app's cache fit is computed once, at mount.
+  - Fix: `--vfs-cache-min-free-space 25000000000B` (`DiskGuard.resumeFreeBytes`): rclone (v1.76 has the
+    flag) evicts uploaded files, least recently used first, whenever free space is under the resume level,
+    measured on the real disk. The mount test now checks the flag in the command and in rclone's running
+    options (`CacheMinFreeSpace`); it failed before the change ("-1.0" is not 25000000000.0).

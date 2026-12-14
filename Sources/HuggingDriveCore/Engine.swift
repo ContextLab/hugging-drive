@@ -376,6 +376,11 @@ public final class DriveEngine {
             // and paces uploads by (seen 2026-12-11: "Cache: 21.5 GB of 20 GB").
             // The limit fitted to the free space at this mount, not always the one chosen.
             "--vfs-cache-max-size", Self.cacheLimitArgument(gigabytes: fit.limitGB),
+            // Also empty already-uploaded files whenever this Mac's free space is under the level
+            // a paused backup resumes at. The size limit counts only the ranges rclone read, while
+            // a partly read 8 MiB band takes 8 MiB on APFS: 64.5 GB on disk against 50.1 GB
+            // counted, and backups stayed paused at 16.9 GB free (2026-12-14 07:51-08:38).
+            "--vfs-cache-min-free-space", "\(DiskGuard.resumeFreeBytes)B",
             // Only the size limit empties the cache, least recently read first. rclone's default
             // also dropped every file not read for an hour: Time Machine backs up hourly, found the
             // pieces of its disk gone each time and, on 2026-12-12 16:09, gave up waiting while
