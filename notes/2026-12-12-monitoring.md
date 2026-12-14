@@ -456,3 +456,10 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
 - **03:38 (H 2.9): no issues.** The backup begun 02:21 is copying (13%, 2.08 GB) since 02:40. Last completed
   01:47:59, RESULT 0. No rclone errors; 1096 files (9.19 GB) uploading. The build with `backup-pace.log`
   (96b8001) waits to be installed once Time Machine is idle.
+- **03:39: the 20 GB pause failed again, during copying.** Watcher: 13.2 GB free with the backup copying
+  and 9.19 GB unsent. No stop request reached backupd in the last 70 min (no "stop"/"cancel" lines), so
+  the app never got to `stopbackup` or its destination check refused it: the guess that `stopbackup`
+  is ignored while the disk opens does not explain this one. The diagnostic build (96b8001) was installed
+  at once instead of waiting for idle: quit took 57 s and stopped the backup cleanly (protecting it from
+  a purge), relaunched 03:40:37, drive mounted. At 03:48 free was 29 GiB (about 31 GB), so
+  `backup-pace.log` has no lines yet; it writes once free space is under 25 GB.
