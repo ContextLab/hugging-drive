@@ -666,3 +666,5 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   disk opens slowly from the bucket). Limit checked live: 25.4 GB free + 9.6 GB cache - 25 GB reserve = 10 GB on disk, sent to rclone as
   8.78 GB. As designed; it can rise only with more free space. Samba now logs in `~/Library/Logs/HuggingDrive/hd4455`.
   **CLOCK_START = 2026-12-14 17:55:27.** Open: the other project's files still fill the disk (user asked), next fix: companion files.
+- **18:14: free space rose from 24.6 GB (18:07) to 156.6 GB**, not by our doing. The limit followed by itself: 41.5 GB in rclone's count
+  (was 8.8), so the refit fix is proven live. Backup from 18:01 is in its disk check; restore test waits for it to complete.
