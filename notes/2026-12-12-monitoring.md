@@ -530,3 +530,8 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   (46)" at 09:28:54 is a second request during that run. Uploads 26 files (0.22 GB), no errors.
   - Watch: last completed is still 05:31 (4 h): pauses at 07:05, 07:35, 07:51 and 09:21 each ended a run
     20-45 min into copying. With 74 GB free this run should finish; if not, the 20/25 GB levels need a look.
+
+- **10:38 (H 1.9): no new fault (RESULT 22 is still the 09:21 pause).** The backup begun 09:23 has been copying
+  since 09:56, 11% (0.72 GB) so far. Free fell 74.5 -> 36.6 GB while the cache grew 10.1 -> 31.8 GB: after the
+  eviction Time Machine reads pieces of its disk back from the bucket. Uploads 162 files (1.36 GB), no errors.
+  Last completed still 05:31. If free reaches 25 GB, rclone should now evict before the 20 GB pause.
