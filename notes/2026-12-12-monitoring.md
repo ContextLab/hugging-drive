@@ -651,3 +651,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   (scratchpad `install-when-idle.sh`, log `install.log`); then set CLOCK_START. The 16:21 backup reused the disk the
   crashed one had left attached, skipped the long check and got past mounting at 16:27. At 16:24:35 Time Machine's write test
   of the disk timed out (29.4 MB written); it went on.
+- **Hourly check 16:42.** Backup from 16:21 in FindingChanges since 16:29; drive and share connected, 0 NBT errors, 33.6 GB free,
+  upload queue empty, limit still 10 GB (old build; install waits for idle). hd4455 RESULT 19, last completed 05:31 (10:31 UTC).
+  Failures listed since 14:38 are the known ones: 26 at 14:52, 18 at 15:32, and the 27 rclone errors of 15:31 (no open files left). The
+  8 pieces whose record could not be saved then had no writes waiting (rclone log 15:18-15:31): only reads were cut off, so no data lost there.
