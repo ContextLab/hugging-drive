@@ -399,3 +399,20 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   - A backup started on the new app (snapshot 23:11) and is copying (324 MB). Last completed is still 19:59.
     No rclone errors; 564 files (4.63 GB) uploading. Free space 22 GB (`df`, Data volume): the new 20 GB
     pause level is close.
+
+- **00:38 on 2026-12-14 (H 1.9): ISSUE, clock restarted. Cause not found.** The backup begun on the new app
+  failed at 00:18:13 with BACKUP_FAILED_DISCONNECTED_NETWORK (26):
+  - Samba log (`log.samba-dot-org-smbd`, main daemon up since 23:07:32): 00:17:25.4-00:17:26.2, four
+    "smbd_smb2_advance_incoming: ignore NBT[0x50|0x6C|0x2F|0x31] msg", i.e. frames on Time Machine's
+    connection that were not SMB2. First time seen in these notes.
+  - 00:18:12 backupd: "Copy failed because of a problem on destination, error: -36" (destination
+    `.../2026-12-13-231935.inprogress/.../Users/jmanning/.codex`), then "couldn't open container
+    '/Volumes/Backups of hypernet 12/2026-12-13-231935.inprogress' ... No such file or directory":
+    the inner backup volume had gone. A new smbd child started 00:18:12 (pid 1726).
+  - Not low disk: the watcher (`scripts/watch-state.sh`, now logging free space) shows 62.6-70.2 GB
+    free throughout. The app did not stop it: no pause condition (15 GB unsent, 50 GB limit).
+  - Recovery by itself: the app's retry started a backup at 00:20:30 (share mounted again), mount
+    46 s, HealthCheckFsck 2 min, FindingChanges 11 min, copying from 00:35:17. Upload queue 15.39 GB.
+  - Not ruled out: the user ran `sudo du -xhd1 /System/Volumes/Data` from about 00:16 (it reads every
+    file on the Data volume; `-x` keeps it off the SMB and NFS mounts). Raising Samba's log level would
+    show the next one in detail.
