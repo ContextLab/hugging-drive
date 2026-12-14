@@ -486,3 +486,9 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
 - **05:35: fix installed.** The backup begun 04:21 completed 05:31 (RESULT 0). Time Machine idle 05:33:35;
   app quit in 112 s; a40c5a1 running 05:35:33; drive remounted by about 05:37. "Drive not mounted" and the
   unmount message at 05:35:26 came from that quit.
+
+- **05:38 (H 0.9 since the 04:45 restart): no issues; the free-space fix seen working.** Backup 04:21-05:31
+  completed (RESULT 0). `backup-pace.log`: "05:37:49 pause: free 13.1 GB, unsent 10.19 GB, cache limit 50 GB"
+  then "stop skipped: running none" (Time Machine was idle, so nothing to stop); the watcher's `df` said
+  13.0 GB at 05:37:34, so the app now reads the true figure. Free rose to 28.6 GB by 05:38:05. Uploads
+  1170 files (9.81 GB), no rclone errors. `backup-health.sh` no longer reads `backup-pace.log` as an rclone log.

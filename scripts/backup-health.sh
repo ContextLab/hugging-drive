@@ -51,7 +51,7 @@ fi
 
 # rclone errors since SINCE
 for log in "$HOME"/Library/Logs/HuggingDrive/*.log; do
-    case "$log" in *-20??-*|*/update.log) continue ;; esac   # rotated logs and the updater's
+    case "$log" in *-20??-*|*/update.log|*/backup-pace.log) continue ;; esac   # rotated logs, the updater's and the pause log
     stamp=$(printf '%s' "$since" | tr '-' '/')
     # rclone cancels an upload when the file changes during it ("context canceled") and sends
     # it again: that is an issue only if no later upload of the file succeeded.
