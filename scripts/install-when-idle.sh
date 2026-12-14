@@ -8,9 +8,13 @@ idle() { tmutil status | grep -q 'Running = 0'; }
 pid() { pgrep -f '/Applications/Hugging Drive.app/Contents/MacOS/HuggingDrive' | head -1; }
 
 deadline=$((SECONDS + 12 * 3600))
-until idle; do
+# Idle has to hold for 40 s: tmutil says "Running = 0" while backupd still closes the disk, and quitting
+# the app then ended a stopped backup with RESULT 70 instead of 22 (2026-12-14 17:47).
+since=$SECONDS
+until [ $((SECONDS - since)) -ge 40 ]; do
   [ $SECONDS -gt $deadline ] && { say "still busy after 12 h, nothing installed"; exit 1; }
   sleep 3
+  idle || since=$SECONDS
 done
 say "Time Machine idle; asking the app to quit"
 old=$(pid)

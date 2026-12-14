@@ -668,3 +668,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   **CLOCK_START = 2026-12-14 17:55:27.** Open: the other project's files still fill the disk (user asked), next fix: companion files.
 - **18:14: free space rose from 24.6 GB (18:07) to 156.6 GB**, not by our doing. The limit followed by itself: 41.5 GB in rclone's count
   (was 8.8), so the refit fix is proven live. Backup from 18:01 is in its disk check; restore test waits for it to complete.
+- **Hourly check 18:42.** 0 NBT errors, 0 rclone errors, queue 0.39 GB, 152.9 GB free, limit 41.5 GB (rclone's count).
+  Backup from 18:01: disk open in 15 s, check 17 min, finding changes 21 min, copying since 18:41. Last completed still 05:31.
+  hd4455 RESULT 70 (17:47:31, before the clock): install-when-idle.sh quit the app 1 s after the low-space pause, while
+  backupd was still closing the disk; it now waits for 40 s of steady idle. RESULT 46 at 18:01:34: macOS's schedule and a second start
+  request 2 s apart (likely the app's), one dropped; harmless, clock kept. The other edge tests wait until this
+  backup completes, so it can serve the restore test.
