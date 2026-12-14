@@ -340,13 +340,12 @@ struct DriveDetail: View {
         return line + ". Cache: \(size(status.cacheBytes)) of \(cacheLimitGB) GB."
     }
 
-    /// "Cache limited to 18 GB of 50 GB: only 31 GB was free on this Mac when the drive mounted."
-    /// Nothing when the drive mounted with the limit chosen for it. The limit is fitted again
-    /// at each mount, so space freed since counts at the next one.
+    /// "Cache limited to 18 GB of 50 GB: this Mac has only 31 GB free."
+    /// Nothing when the drive runs with the limit chosen for it.
     static func cacheLimitLine(_ fit: CacheFit?) -> String? {
         guard let fit, fit.limited else { return nil }
         let free = ByteCountFormatter.string(fromByteCount: fit.freeBytes, countStyle: .file)
-        return "Cache limited to \(fit.limitGB) GB of \(fit.chosenGB) GB: only \(free) was free on this Mac when the drive mounted."
+        return "Cache limited to \(fit.limitGB) GB of \(fit.chosenGB) GB: this Mac has only \(free) free."
     }
 
     /// "Paused while uploads catch up: 10.5 GB still to send. The backup goes on by itself at

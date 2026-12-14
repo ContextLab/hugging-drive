@@ -594,3 +594,56 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   `TestRcCacheMaxSizeNoCache`; Swift `testCacheLimitChangesWhileMounted` (real mount, limit set to 10 MB,
   cache empties at once, file still reads back) and the 07:51 numbers in `testCacheLimitFitsTheFreeSpaceAtMount`.
 - smbd's log level was raised to 3 at 14:59 with `smbcontrol` (no restart) to catch the next reset's reason.
+
+- **Corrections (15:40).**
+  - 14:50: the image that failed was the **inner** one, on the Samba share (disk14/15; the outer image on the NFS
+    mount is disk12/13). errno 6 there means the share had gone, not that rclone's NFS mount failed.
+  - "Cause found for the run of failures: my 08:46 change" was too strong. The cache did empty (rclone's own
+    log), and the two failures fall in that stretch, but that it broke the Samba connection is not shown; the
+    same NBT signature was there at 00:17, before that change.
+  - "ignore NBT" bytes at 00:17 (P l / 1) and 13:32 (r y 5) are printable text: it looks as if smbd lost its
+    place in the stream and read file contents as a message header. Why: unknown.
+- **15:18: a68429c installed** (quit 213 s). Free was 17 GiB, so the limit was 10 GB. 1,050 old Chrome clones
+  deleted (made by another project's headless Chrome): freed nothing, they share blocks with Chrome.
+- **15:31: the whole Mac ran out of open files** ("too many open files in system", limit 491,520; 117 log lines,
+  all at 15:31, none earlier today). Finder, opendirectoryd, cfprefsd and others failed, WindowServer and every
+  app restarted about 15:32, rclone logged 27 errors. Who opened them is not known: rclone and smbd hold about 140
+  each now. A Python job started from iTerm2 (zmq, as Jupyter uses) crashed at 15:30:48: a suspect only.
+  The app started again by itself 15:32:16, drive, backup disk and share were back, and a backup began about 15:42.
+  `watch-state.sh` now logs the open-file count and, over 150,000, who holds them.
+- **Cache fit corrected.** After 15:38 the limit stayed at 10 GB with 43 GB free: the fit measured the whole cache
+  folder, including 551,000 NFS-handle files (2.3 GB) rclone does not count, and applied the 10 GB floor in
+  rclone's count. Now only `vfs` is measured, `limitGB` is space on disk, and `rcloneLimitBytes` is the same in
+  rclone's count. (It also walked those 551,000 files every minute.)
+- `scripts/smb-stress.py` (new): real smbd with the app's settings, real macOS mount, 8 writers, optional server stalls.
+- Hourly check rescheduled for the new goal (hourly for the full 24 h, edge tests listed in it).
+- **Backup from 15:42: disk check over 20 min** (usually 0.5 to 6; also 18 min at 14:16). Samba at debug 3 shows why:
+  the check reads one place after another, and each 8 MB piece not in the cache takes 2 to 5 s from the bucket
+  (3.6 GB read by 16:03). Both slow checks came after the cache had been emptied. Not a hang.
+- **15:42 full suite: 62 core tests pass (1 skipped); 2 of 13 app tests failed** (`testAddDriveThenBackupDiskThenRestoreElsewhere`,
+  `testFolderDrivesShareABucketWithoutOverlapping`). The first failed again alone at 15:55-16:00. Plain
+  `hdiutil create` on the local disk, without our code, also failed at 16:01 after 38 s and worked at 16:02 in 1 s;
+  storagekitd logged "Timeout waiting for DA idle notification". Likely, not proven: the slow disk check holds up
+  other disk images. The suite has to be run again when Time Machine is idle.
+- Samba's log now goes to the app's log folder and survives a restart of the share (test fails without the change).
+- **`smb-stress.py` results (16:04-16:14).** Server frozen 25 s: no errors. Frozen 70 s: the Mac dropped the
+  connection and opened a new one, and writers got errno 6, 5 and 22. errno 6 is what the 14:50 backup failed with.
+  macOS's `max_resp_timeout` for shares is 30 s. No NBT message appeared, so the 00:17/13:32 signature is still
+  not explained. Whether the real share was ever silent for over 30 s is not shown either.
+- **My test held up the real backup.** The live rclone log stands still until 16:06:27 and 16:09:02, the moments
+  the test server was resumed, and during the freezes from 16:09:41 and 16:12:17 as well. Stopping the test left
+  its server frozen about 100 s in all instead of 35 (the script started a program before waking it; fixed).
+  The backup stayed connected. `--stall` now refuses to run during a backup. So part of this disk check's length
+  is my doing.
+- **Each 8 MB piece is fetched as two objects**: a 4 KB companion (`._bf09`) and the piece. 15:43-16:20: 387 of
+  927 fetches were companions. 40 of 40 looked at are identical; the one opened holds only macOS's own
+  `com.apple.provenance` tag. The cache has one per piece (803 and 803). To do, with its own test: keep them in the
+  cache, or do without them, so a missing piece costs one trip to the bucket.
+- **16:20:30: the backup was lost, because of my test suite.** The disk check had passed at 16:19 (36 min). I started
+  the full suite then; one of its disk images (`HDInner-...`) went away just as backupd finished its local snapshot,
+  and backupd crashed (signal 5, "dispatch_sync called on queue already owned by current thread", in
+  `_VolumeObserverInvalidate`; report `backupd-2026-12-14-162032.ips`). The fault is in Apple's code; the trigger was
+  ours. Rule from now on: full suite only when Time Machine is idle. Last completed backup is still 05:31.
+- **16:25: full suite passes** (63 core, 1 skipped; 13 app), run from 16:19 to 16:25 after the disk check had ended, so the two app
+  failures at 15:52 did come and go with it. The app started the next backup by itself at 16:21:50. Install waits
+  until Time Machine is idle.

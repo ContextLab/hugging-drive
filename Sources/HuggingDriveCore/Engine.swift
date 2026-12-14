@@ -212,6 +212,10 @@ public final class DriveEngine {
         return (control("vfs/cache-max-size", parameters)?["size"] as? NSNumber)?.int64Value
     }
 
+    /// The part of a drive's cache folder rclone's size limit is about. Beside it are small records
+    /// and the list of NFS handles: 551,000 files, 2.3 GB on 2026-12-14, slow to walk each minute.
+    static func cachedFiles(in folder: URL) -> URL { folder.appendingPathComponent("vfs") }
+
     /// Fit the cache limit to the space free now, as at mount but in rclone's own count of what
     /// the cache holds, and give it to the running rclone. The app calls this every minute:
     /// other use of the Mac took free space to 16.9 GB with 68 GB cached and a backup paused
@@ -221,8 +225,11 @@ public final class DriveEngine {
         guard let counted = uploadStatus()?.cacheBytes else { return nil }
         let folder = paths.cache(for: drive)
         let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: folder),
-                                     cachedBytes: DiskGuard.bytesOnDisk(in: folder), countedBytes: counted)
-        guard setCacheLimit(bytes: fit.limitBytes) == fit.limitBytes else { return nil }
+                                     cachedBytes: DiskGuard.bytesOnDisk(in: Self.cachedFiles(in: folder)),
+                                     countedBytes: counted)
+        // rclone reads a byte count slightly inexactly (see cacheLimitArgument), so not compared exactly.
+        guard let set = setCacheLimit(bytes: fit.rcloneLimitBytes),
+              abs(Double(set - fit.rcloneLimitBytes)) <= Double(fit.rcloneLimitBytes) * 0.001 else { return nil }
         queue.sync { _cacheFit = fit }
         return fit
     }
@@ -381,7 +388,7 @@ public final class DriveEngine {
         // 50 GB cache on a Mac with ~23 GB free took it under macOS's purge level).
         let cacheFolder = paths.cache(for: drive)
         let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: cacheFolder),
-                                     cachedBytes: DiskGuard.bytesOnDisk(in: cacheFolder))
+                                     cachedBytes: DiskGuard.bytesOnDisk(in: Self.cachedFiles(in: cacheFolder)))
         _cacheFit = fit
 
         let launch = Process()

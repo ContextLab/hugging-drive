@@ -561,9 +561,10 @@ final class AppModel: ObservableObject {
         let password = store.keychain.get(account) ?? ShareServer.generatePassword()
         try? store.keychain.set(password, for: account)
         let folder = volume.appendingPathComponent("TimeMachine")
+        let logs = store.paths.logs.appendingPathComponent(ShareServer.shareName(port: port))
         let result: Result<ShareServer, Error> = await Task.detached {
             Result {
-                let server = try ShareServer(folder: folder, port: port, password: password)
+                let server = try ShareServer(folder: folder, port: port, password: password, logs: logs)
                 try server.start()
                 return server
             }

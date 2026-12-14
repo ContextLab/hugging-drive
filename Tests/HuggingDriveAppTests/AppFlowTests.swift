@@ -233,13 +233,13 @@ final class AppFlowTests: XCTestCase {
                        "New files are safe on this Mac: 14.1 GB still to send to the bucket. Cache: 20 GB of 20 GB.")
     }
 
-    /// A cache limited at mount for lack of space says so, with the limit chosen; a backup
+    /// A cache limited for lack of space says so, with the limit chosen; a backup
     /// paused for space says when it goes on (2026-12-13: macOS purged at about 15 GB free).
     func testCardSaysWhenSpaceLimitsTheCacheOrPausesTheBackup() {
         let gb: Int64 = 1_000_000_000
         let tight = DiskGuard.fitCache(chosenGB: 50, freeBytes: 31 * gb, cachedBytes: 12 * gb)
         XCTAssertEqual(DriveDetail.cacheLimitLine(tight),
-                       "Cache limited to 18 GB of 50 GB: only 31 GB was free on this Mac when the drive mounted.")
+                       "Cache limited to 18 GB of 50 GB: this Mac has only 31 GB free.")
         XCTAssertNil(DriveDetail.cacheLimitLine(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 0)))
         XCTAssertNil(DriveDetail.cacheLimitLine(nil))
         let status = UploadStatus(inProgress: 1, queued: 3, cacheBytes: 17_500_000_000, unsentBytes: 2_000_000_000)

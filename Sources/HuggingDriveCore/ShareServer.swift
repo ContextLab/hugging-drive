@@ -10,6 +10,7 @@ import Foundation
 public final class ShareServer {
     public let folder: URL            // what is shared
     public let directory: URL         // the server's own files (settings, state, log)
+    public let logs: URL              // its log, kept when the server starts again
     public let port: Int
     public let user: String
     public var share: String { Self.shareName(port: port) }
@@ -44,12 +45,14 @@ public final class ShareServer {
         FileManager.default.temporaryDirectory.appendingPathComponent("hd\(port)")
     }
 
-    public init(folder: URL, port: Int, password: String, user: String = NSUserName(), directory: URL? = nil) throws {
+    public init(folder: URL, port: Int, password: String, user: String = NSUserName(), directory: URL? = nil,
+                logs: URL? = nil) throws {
         let directory = directory ?? Self.directory(port: port)
         guard let smbd = Self.smbdPath, let pdbedit = Shell.find("pdbedit") else {
             throw DriveError.command("Samba is not installed (brew install samba)")
         }
         self.folder = folder; self.directory = directory; self.port = port
+        self.logs = logs ?? directory
         self.password = password; self.user = user; self.smbd = smbd; self.pdbedit = pdbedit
     }
 
@@ -68,8 +71,8 @@ public final class ShareServer {
           pid directory = \(d)/pid
           cache directory = \(d)/cache
           ncalrpc dir = \(d)/rpc
-          log file = \(d)/log
-          max log size = 2000
+          log file = \(logs.path)/log
+          max log size = 20000
           log level = \(logLevel)
           security = user
           username map = \(d)/usermap
@@ -107,6 +110,7 @@ public final class ShareServer {
             try manager.createDirectory(at: directory.appendingPathComponent(name), withIntermediateDirectories: true,
                                         attributes: [.posixPermissions: 0o700])
         }
+        try manager.createDirectory(at: logs, withIntermediateDirectories: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         let conf = directory.appendingPathComponent("smb.conf")
         try configuration.write(to: conf, atomically: true, encoding: .utf8)
@@ -120,7 +124,7 @@ public final class ShareServer {
         }
         let launch = Process()
         launch.executableURL = URL(fileURLWithPath: smbd)
-        launch.arguments = ["-s", conf.path, "-F", "--no-process-group", "-l", directory.path]
+        launch.arguments = ["-s", conf.path, "-F", "--no-process-group", "-l", logs.path]
         launch.standardInput = FileHandle.nullDevice
         launch.standardOutput = FileHandle.nullDevice
         launch.standardError = FileHandle.nullDevice
@@ -133,7 +137,7 @@ public final class ShareServer {
             usleep(200_000)
         }
         stop()
-        throw DriveError.command("The backup share did not start. See \(directory.path)/log.")
+        throw DriveError.command("The backup share did not start. See \(logs.path).")
     }
 
     public func stop() {

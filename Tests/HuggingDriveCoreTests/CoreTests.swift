@@ -296,23 +296,50 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(fit(1, free: 0).limited)
         // rclone counts a partly read 8 MiB band as the range it read, while it takes 8 MiB on
         // disk: 68.3 GB on disk, 50.1 GB counted, 16.9 GB free, and the backup stayed paused
-        // (2026-12-14 07:51-08:38). The limit rclone gets is in its own count, so the cache ends
-        // at the on-disk size the fit allows: 50 GB on disk -> 36 GB counted, 35 GB then free.
+        // (2026-12-14 07:51-08:38). The drive's limit is what the cache takes on disk; rclone is
+        // given the same in its own count: 50 GB on disk is 36.7 GB counted, 35 GB then free.
         let counted = DiskGuard.fitCache(chosenGB: 50, freeBytes: 16_900_000_000, cachedBytes: 68_300_000_000,
                                          countedBytes: 50_100_000_000)
-        XCTAssertEqual(counted.limitGB, 36)
-        XCTAssertTrue(counted.limited)
-        XCTAssertEqual(counted.countedBytes, 50_100_000_000)
-        // Counted as on disk, or nothing counted yet: no change.
-        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 8 * gb).limitGB, 50)
-        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 0).limitGB, 50)
-        // Still never under the floor.
-        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 0, cachedBytes: 20 * gb, countedBytes: 10 * gb).limitGB, 10)
+        XCTAssertEqual(counted.limitGB, 50)
+        XCTAssertEqual(Double(counted.rcloneLimitBytes), 36_676_000_000, accuracy: 1_000_000)
+        // 2026-12-14 15:38: 43 GB free, 2.45 GB on disk, 1.13 GB counted. 20 GB fits; rclone's
+        // limit stays above what it counts, so it empties nothing while the cache is under it.
+        let small = DiskGuard.fitCache(chosenGB: 50, freeBytes: 43 * gb, cachedBytes: 2_450_000_000, countedBytes: 1_130_000_000)
+        XCTAssertEqual(small.limitGB, 20)
+        XCTAssertGreaterThan(small.rcloneLimitBytes, 9 * gb)
+        // Counted as on disk, or nothing counted yet: the same number.
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 8 * gb).rcloneLimitBytes, 50 * gb)
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 0).rcloneLimitBytes, 50 * gb)
+        XCTAssertEqual(fit(50, free: 500 * gb).rcloneLimitBytes, 50 * gb)
+        // The floor is on disk as well: 10 GB, which rclone counts as 5 here.
+        let floor = DiskGuard.fitCache(chosenGB: 50, freeBytes: 0, cachedBytes: 20 * gb, countedBytes: 10 * gb)
+        XCTAssertEqual(floor.limitGB, 10)
+        XCTAssertEqual(floor.rcloneLimitBytes, 5 * gb)
         // What the cache holds already counts as room: 2026-12-13, 61 GB cached, ~12 GB free.
         XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 48)
         XCTAssertEqual(fit(50, free: 23 * gb, cached: 61 * gb).limitGB, 50)
         // The drive's write backlog is half the limit in use.
         XCTAssertEqual(DriveEngine.writeBacklog(limitGB: 18), 9 * gb)
+    }
+
+    /// The share's log outlives a restart of the share: it was deleted with the server's own folder at
+    /// each start, and with it what smbd said when Time Machine's connection broke (2026-12-14 14:50).
+    func testShareLogSurvivesARestart() throws {
+        let port = ShareServer.freePort(from: 14655)
+        let logs = Self.work.appendingPathComponent("share-logs")
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("share-folder"), port: port,
+                                     password: ShareServer.generatePassword(), logs: logs)
+        defer { server.stop(); try? FileManager.default.removeItem(at: server.directory) }
+        func starts() throws -> Int {
+            try FileManager.default.contentsOfDirectory(at: logs, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("log") }          // smbd also makes a "cores" folder here
+                .map { try String(contentsOf: $0, encoding: .utf8).components(separatedBy: " started.").count - 1 }.reduce(0, +)
+        }
+        try server.start()
+        XCTAssertEqual(try starts(), 1)
+        server.stop()
+        try server.start()
+        XCTAssertEqual(try starts(), 2, "the log of the first run is gone")
     }
 
     /// Bytes the drive's cache folder takes on disk, as the fit counts them, files in subfolders too.
@@ -336,8 +363,14 @@ final class CoreTests: XCTestCase {
         let engine = try engine(name, drive: chosen)
         // Something already in the drive's cache folder counts as room.
         let cache = paths(name).cache(for: chosen)
-        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-        try randomData(8).write(to: cache.appendingPathComponent("left-over.bin"))
+        let files = cache.appendingPathComponent("vfs")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try randomData(8).write(to: files.appendingPathComponent("left-over.bin"))
+        // rclone's list of NFS handles is not cache its limit can empty (551,000 files, 2.3 GB on
+        // 2026-12-14): not room, and not counted.
+        let handles = cache.appendingPathComponent("serve-nfs-handle-cache-disk")
+        try FileManager.default.createDirectory(at: handles, withIntermediateDirectories: true)
+        try randomData(16).write(to: handles.appendingPathComponent("left-over.bin"))
         engine.start()
         wait("mount") { engine.state == .mounted }
         defer { engine.stop() }
@@ -345,6 +378,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(engine.drive.cacheLimitGB, 500)
         XCTAssertEqual(fit.chosenGB, 500)
         XCTAssertGreaterThanOrEqual(fit.cachedBytes, 8 * 1_048_576)
+        XCTAssertLessThan(fit.cachedBytes, 16 * 1_048_576)
         XCTAssertEqual(fit, DiskGuard.fitCache(chosenGB: 500, freeBytes: fit.freeBytes, cachedBytes: fit.cachedBytes))
         XCTAssertEqual(Double(fit.freeBytes), Double(DiskGuard.freeBytes(at: cache)), accuracy: 2_000_000_000)
         print("cache fit: \(fit)")
@@ -720,7 +754,8 @@ final class CoreTests: XCTestCase {
 
         // refitCache applies the fit for the space free now, in rclone's count.
         let fit = try XCTUnwrap(engine.refitCache())
-        XCTAssertEqual(engine.setCacheLimit(bytes: nil), fit.limitBytes)
+        XCTAssertEqual(Double(try XCTUnwrap(engine.setCacheLimit(bytes: nil))), Double(fit.rcloneLimitBytes),
+                       accuracy: Double(fit.rcloneLimitBytes) * 0.001)
         XCTAssertEqual(engine.cacheFit, fit)
     }
 
