@@ -91,7 +91,7 @@ Closing the window leaves drives mounted. Quitting the app unmounts them. **Abou
 | Drive icon | `.VolumeIcon.icns`, `._.` and `._.VolumeIcon.icns` at the top of each drive (in the bucket) |
 | Backup disk | `TimeMachine.sparsebundle` at the top of the drive (in the bucket; for a folder drive, inside its folder) |
 | Upload cache | `~/Library/Caches/HuggingDrive/` |
-| Logs | `~/Library/Logs/HuggingDrive/` |
+| Logs (including `backup-pace.log`, the app's pause decisions near low space) | `~/Library/Logs/HuggingDrive/` |
 | Mount points | `~/HuggingDrive/` |
 
 ## How it works

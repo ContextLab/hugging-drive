@@ -438,3 +438,17 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   (688eb0a). Copying ran 00:35-01:48, ThinningPostBackup to 02:00. Free space at its end 25.9 GB, 20.3 GB at
   02:09 (still falling while uploads drain; the 23:11 and 00:23 snapshots remain). The 20 GB pause was
   never reached during the backup, so it is still untested on a live backup.
+
+- **02:38 (H 1.9): no Time Machine failure, but the 20 GB pause did not act.** A new backup began 02:21
+  (disk mounted 02:21:02-02:21:38, 36 s). Watcher: free 19.1 GB at 02:21, 18.5 at 02:21:38, 13.8 GB at
+  02:27:04 (PreparingSourceVolumes, new local snapshot 02:27:01), with uploads still draining (about 70
+  finished a minute, so unsent > 0). No Stopping phase was seen. macOS purged at 02:31:28
+  (CD_NEAR_LOW_DISK_EVENT), the 18:18 and 23:11 snapshots went, free 61.8 GB; the backup went on
+  (FindingChanges), reference snapshot 00:23 kept. Last completed 01:47:59, RESULT 0. Upload queue 3.87 GB.
+  - Checked and fine: Time Machine's `DestinationID` matches `tmutil destinationinfo`'s hd4455 ID;
+    `tmutil destinationinfo` 0.02-0.47 s; rclone `vfs/queue` 0.04 s; the app's main thread idle (sample).
+  - A fill test (scratch file to 18 GB free) was refused by the permission check: not done.
+  - Unproven guess: `tmutil stopbackup` is ignored while Time Machine mounts and checks the disk; the
+    app marks the backup paused, then un-pauses when free space is back over 25 GB.
+  - Added `backup-pace.log` (each decision under 25 GB free or not "keep", and what the stop found),
+    with a real-file test. It goes in at the next idle moment.

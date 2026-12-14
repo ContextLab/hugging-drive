@@ -469,15 +469,29 @@ final class AppModel: ObservableObject {
     private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64, limitBytes: Int64) {
         guard let port = drive.backup?.sharePort else { return }
         let share = ShareServer.shareName(port: port), id = drive.id
-        switch DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
-                              freeBytes: freeBytes, paused: pausedForUploads(id)) {
+        let decision = DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
+                                      freeBytes: freeBytes, paused: pausedForUploads(id))
+        // The pause did not stop backups at 13.8 GB free (2026-12-14 02:27) with nothing to say
+        // why: write down each decision near the low-space levels, and what the stop found.
+        let log = store.paths.logs.appendingPathComponent("backup-pace.log")
+        if decision != .keep || freeBytes < DiskGuard.resumeFreeBytes {
+            PaceLog.write(to: log, PaceLog.decisionLine(decision: decision, freeBytes: freeBytes,
+                                                         unsentBytes: unsentBytes, limitBytes: limitBytes,
+                                                         paused: pausedForUploads(id)))
+        }
+        switch decision {
         case .pause:
             let note = freeBytes < DiskGuard.pauseBelowFreeBytes ? Self.lowSpaceNote : Self.pausedNote
             Task.detached {
                 // Stop only a backup to this drive; other destinations are not ours to hold up.
-                guard let running = TimeMachine.runningDestinationID(),
-                      running == TimeMachine.destinationID(port: port, share: share) else { return }
+                let running = TimeMachine.runningDestinationID()
+                let ours = TimeMachine.destinationID(port: port, share: share)
+                guard let running, running == ours else {
+                    PaceLog.write(to: log, "stop skipped: running \(running ?? "none"), ours \(ours ?? "none")")
+                    return
+                }
                 TimeMachine.stopBackup()
+                PaceLog.write(to: log, "stopbackup sent; Time Machine now: \(TimeMachine.runningDestinationID() == nil ? "idle" : "still running")")
                 await MainActor.run {
                     self.setPaused(id, true)
                     self.notes[id] = note

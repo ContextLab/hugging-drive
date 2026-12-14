@@ -184,6 +184,24 @@ final class CoreTests: XCTestCase {
     /// Hugging Face took ~8-15 MB/s while Time Machine wrote 40-60 MB/s: unsent data grew to
     /// 397 GB against a 20 GB cache limit and the backup failed (2026-12-09). Unsent data
     /// counts against the drive's cache limit.
+    /// The pause decisions near low space are written down, so a pause that did not happen can be
+    /// traced (2026-12-14 02:27: 13.8 GB free, the backup went on, nothing said why).
+    func testPaceDecisionsAreWrittenToARealLog() throws {
+        let line = PaceLog.decisionLine(decision: .pause, freeBytes: 18_500_000_000, unsentBytes: 3_870_000_000,
+                                        limitBytes: 50_000_000_000, paused: false)
+        XCTAssertEqual(line, "pause: free 18.5 GB, unsent 3.87 GB, cache limit 50 GB, paused before: no")
+        let log = Self.work.appendingPathComponent("pace/backup-pace.log")
+        PaceLog.write(to: log, line)
+        PaceLog.write(to: log, "stopbackup sent; Time Machine now: still running")
+        let text = try String(contentsOf: log, encoding: .utf8)
+        let lines = text.split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines[0].hasSuffix(" " + line), String(lines[0]))
+        XCTAssertTrue(lines[1].hasSuffix(" stopbackup sent; Time Machine now: still running"))
+        // Each line starts with the local time, to the second, to line up with Time Machine's log.
+        XCTAssertNotNil(lines[0].range(of: #"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} "#, options: .regularExpression))
+    }
+
     func testBackupPausesWhenUnsentDataNearsTheCacheLimitAndResumesWhenItDrains() {
         let limit: Int64 = 20_000_000_000, plenty: Int64 = 500_000_000_000
         func pace(_ unsent: Int64, paused: Bool, free: Int64 = plenty) -> BackupPace {

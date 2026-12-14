@@ -31,6 +31,30 @@ public struct LoginItem {
 
 public enum BackupPace: Equatable { case pause, resume, keep }
 
+/// A plain log of the app's pause decisions near low space and what each stop found, kept in
+/// `backup-pace.log` beside the drives' logs. A pause that did not happen (2026-12-14 02:27,
+/// 13.8 GB free) left nothing to trace it by.
+public enum PaceLog {
+    public static func decisionLine(decision: BackupPace, freeBytes: Int64, unsentBytes: Int64,
+                                    limitBytes: Int64, paused: Bool) -> String {
+        func gb(_ bytes: Int64, _ digits: Int) -> String { String(format: "%.\(digits)f GB", Double(bytes) / 1e9) }
+        return "\(decision): free \(gb(freeBytes, 1)), unsent \(gb(unsentBytes, 2)), cache limit \(gb(limitBytes, 0)), paused before: \(paused ? "yes" : "no")"
+    }
+
+    /// Append one line, starting with the local time to the second.
+    public static func write(to url: URL, _ line: String) {
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let data = Data((stamp.string(from: Date()) + " " + line + "\n").utf8)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+        } else {
+            try? data.write(to: url)
+        }
+    }
+}
+
 /// The cache limit a drive mounted with, fitted to the free space (`DiskGuard.fitCache`). The
 /// drive keeps the limit that was chosen; this one is worked out again at each mount.
 public struct CacheFit: Equatable {
