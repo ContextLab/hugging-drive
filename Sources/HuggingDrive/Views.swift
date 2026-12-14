@@ -286,10 +286,13 @@ struct DriveDetail: View {
         case .mounted:
             guard model.uploads[drive.id] != nil else { return "Looking at what is left to upload…" }
             let used = ByteCountFormatter.string(fromByteCount: model.uploads[drive.id]?.cacheBytes ?? 0, countStyle: .file)
+            let fit = model.cacheFits[drive.id]
+            let limit = fit?.limitGB ?? drive.cacheLimitGB
+            let limited = Self.cacheLimitLine(fit).map { " " + $0 } ?? ""
             if let status = model.uploads[drive.id], status.pending > 0 {
-                return Self.sendingLine(status, cacheLimitGB: drive.cacheLimitGB)
+                return Self.sendingLine(status, cacheLimitGB: limit) + limited
             }
-            return "Everything on this drive is saved in the bucket. Cache: \(used) of \(drive.cacheLimitGB) GB."
+            return "Everything on this drive is saved in the bucket. Cache: \(used) of \(limit) GB." + limited
         case .waitingForNetwork: return "The drive will come back by itself when this Mac is online."
         case .connecting, .reconnecting: return "This usually takes a few seconds."
         case .stopped: return "Files that were not uploaded yet stay on this Mac and go up at the next mount."
@@ -337,6 +340,15 @@ struct DriveDetail: View {
         return line + ". Cache: \(size(status.cacheBytes)) of \(cacheLimitGB) GB."
     }
 
+    /// "Cache limited to 18 GB of 50 GB: only 31 GB was free on this Mac when the drive mounted."
+    /// Nothing when the drive mounted with the limit chosen for it. The limit is fitted again
+    /// at each mount, so space freed since counts at the next one.
+    static func cacheLimitLine(_ fit: CacheFit?) -> String? {
+        guard let fit, fit.limited else { return nil }
+        let free = ByteCountFormatter.string(fromByteCount: fit.freeBytes, countStyle: .file)
+        return "Cache limited to \(fit.limitGB) GB of \(fit.chosenGB) GB: only \(free) was free on this Mac when the drive mounted."
+    }
+
     /// "Paused while uploads catch up: 10.5 GB still to send. The backup goes on by itself at
     /// 10 GB, in about 1 min."
     static func pausedLine(unsentBytes: Int64?, resumeBytes: Int64, bytesPerSecond: Double?) -> String {
@@ -365,9 +377,13 @@ struct DriveDetail: View {
 
     /// Why no backup runs right now, when the app will start one by itself.
     static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, uploads: UploadStatus? = nil,
-                            resumeBytes: Int64 = 0, now: Date = Date()) -> String? {
+                            resumeBytes: Int64 = 0, freeBytes: Int64? = nil, now: Date = Date()) -> String? {
         if damaged {
             return "Time Machine checked this backup, found it damaged and will not add to it. It needs a new backup."
+        }
+        if paused, let free = freeBytes, free < DiskGuard.resumeFreeBytes {
+            let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+            return "Paused while this Mac is low on space: \(size(free)) is free. The backup goes on by itself once \(size(DiskGuard.resumeFreeBytes)) is free."
         }
         if paused {
             return pausedLine(unsentBytes: uploads?.unsentBytes, resumeBytes: resumeBytes, bytesPerSecond: uploads?.bytesPerSecond)
@@ -382,7 +398,9 @@ struct DriveDetail: View {
         if drive.backup != nil, model.backupVolumes[drive.id] != nil,
            let waiting = Self.waitingLine(paused: model.pausedForUploads(drive.id), retryAt: model.retryAt[drive.id],
                                           damaged: model.damaged.contains(drive.id), uploads: model.uploads[drive.id],
-                                          resumeBytes: Int64(Double(drive.cacheLimitGB) * 1_000_000_000 * DiskGuard.resumeFraction)) {
+                                          resumeBytes: Int64(Double(model.cacheFits[drive.id]?.limitBytes ?? Int64(drive.cacheLimitGB) * 1_000_000_000)
+                                                             * DiskGuard.resumeFraction),
+                                          freeBytes: model.freeBytes) {
             return waiting
         }
         if drive.backup == nil {

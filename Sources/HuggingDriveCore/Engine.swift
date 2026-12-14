@@ -69,8 +69,11 @@ public final class DriveEngine {
     /// Seconds a write waits before upload starts (short in tests).
     public var writeBackSeconds = 5
     /// Writes wait while more than this is waiting to upload (rclone --vfs-write-backlog); nil:
-    /// half the cache limit.
+    /// half the cache limit in use.
     public var writeBacklogBytes: Int64?
+    /// The cache limit of the running mount, fitted to the free space when it started; nil
+    /// before the first mount attempt.
+    public var cacheFit: CacheFit? { queue.sync { _cacheFit } }
     /// More rclone options (tests use --bwlimit to make the upload slow).
     public var extraArguments: [String] = []
 
@@ -85,6 +88,7 @@ public final class DriveEngine {
     private var controlPort = 0
     private let controlPassword = Keychain.generateRecoveryKey(groups: 4)
     private var _state: DriveState = .stopped
+    private var _cacheFit: CacheFit?
     private var logStart: UInt64 = 0          // where this launch's lines begin in the log
     private var savedFiles = 0                // files in the cache when this launch began
     private var logSeen: UInt64 = 0           // log size at the last patience check
@@ -199,6 +203,9 @@ public final class DriveEngine {
             unsentBytes: unsent)
     }
 
+    /// The options the running rclone uses, as it reports them.
+    func runningOptions() -> [String: Any]? { control("options/get") }
+
     /// One call to rclone's control port; nil if rclone is not running or does not answer.
     private func control(_ command: String) -> [String: Any]? {
         let port = queue.sync { controlPort }
@@ -227,7 +234,7 @@ public final class DriveEngine {
     /// to be paused and resumed, each resume costing it 10-30 min (2026-12-11). The other half
     /// keeps room for files being read. A single file bigger than this still goes through: rclone
     /// uploads files whole, so its writer does not wait for its own file.
-    public static func writeBacklog(for drive: Drive) -> Int64 { Int64(drive.cacheLimitGB) * 500_000_000 }
+    public static func writeBacklog(limitGB: Int) -> Int64 { Int64(limitGB) * 500_000_000 }
 
     /// rclone's option for it; a negative value leaves it off (tests compare with and without).
     static func backlogArguments(_ bytes: Int64) -> [String] {
@@ -346,6 +353,12 @@ public final class DriveEngine {
             try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         controlPort = Self.freePort()
+        // Fitted again at each mount, so a remount picks up space freed since (2026-12-13: a
+        // 50 GB cache on a Mac with ~23 GB free took it under macOS's purge level).
+        let cacheFolder = paths.cache(for: drive)
+        let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: cacheFolder),
+                                     cachedBytes: DiskGuard.bytesOnDisk(in: cacheFolder))
+        _cacheFit = fit
 
         let launch = Process()
         launch.executableURL = URL(fileURLWithPath: rclone)
@@ -361,7 +374,8 @@ public final class DriveEngine {
             "--vfs-cache-mode", "full",                   // every write lands on disk first
             // In bytes: rclone reads "20G" as 20 GiB (21.5 GB), more than the 20 GB the app shows
             // and paces uploads by (seen 2026-12-11: "Cache: 21.5 GB of 20 GB").
-            "--vfs-cache-max-size", Self.cacheLimitArgument(gigabytes: drive.cacheLimitGB),
+            // The limit fitted to the free space at this mount, not always the one chosen.
+            "--vfs-cache-max-size", Self.cacheLimitArgument(gigabytes: fit.limitGB),
             // Only the size limit empties the cache, least recently read first. rclone's default
             // also dropped every file not read for an hour: Time Machine backs up hourly, found the
             // pieces of its disk gone each time and, on 2026-12-12 16:09, gave up waiting while
@@ -387,7 +401,7 @@ public final class DriveEngine {
             "--retries", "10", "--low-level-retries", "20",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ] + Self.listingArguments(for: drive)
-          + Self.backlogArguments(writeBacklogBytes ?? Self.writeBacklog(for: drive))
+          + Self.backlogArguments(writeBacklogBytes ?? Self.writeBacklog(limitGB: fit.limitGB))
           + extraArguments
         var environment = Self.environment(for: drive, credentials: credentials)
         // The control port's login also goes through the environment, never the command line.

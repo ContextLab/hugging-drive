@@ -8,6 +8,8 @@ final class AppModel: ObservableObject {
     @Published var drives: [Drive] = []
     @Published var states: [String: DriveState] = [:]
     @Published var uploads: [String: UploadStatus] = [:]
+    @Published var cacheFits: [String: CacheFit] = [:]     // cache limit each drive mounted with
+    @Published var freeBytes: Int64?                      // free on this Mac at the last look
     private var drains: [String: DrainRate] = [:]
     @Published var preparing: [String: Preparation] = [:]
     @Published var preparingLeft: [String: TimeInterval] = [:]   // seconds, once there is a rate
@@ -293,13 +295,19 @@ final class AppModel: ObservableObject {
             Task.detached {
                 let status = engine.uploadStatus()
                 let free = DiskGuard.freeBytes(at: caches)
+                let fit = engine.cacheFit
                 await MainActor.run {
+                    if self.cacheFits[drive.id] != fit { self.cacheFits[drive.id] = fit }
+                    if self.freeBytes != free { self.freeBytes = free }
                     var status = status
                     if let unsent = status?.unsentBytes {
                         status?.bytesPerSecond = self.drains[drive.id, default: DrainRate()].sample(unsentBytes: unsent)
                     }
                     self.uploads[drive.id] = status
-                    if let status { self.pace(drive, unsentBytes: status.unsentBytes, freeBytes: free) }
+                    if let status {
+                        self.pace(drive, unsentBytes: status.unsentBytes, freeBytes: free,
+                                  limitBytes: fit?.limitBytes ?? Int64(drive.cacheLimitGB) * 1_000_000_000)
+                    }
                     self.thinSnapshotsIfLow(freeBytes: free)
                 }
             }
@@ -420,6 +428,8 @@ final class AppModel: ObservableObject {
 
     /// Local snapshots hold on to every piece the cache has uploaded and deleted since they were
     /// taken; when space runs low, ask macOS to thin them, as it would itself only much later.
+    /// Never while a Time Machine backup runs (any destination): thinning removes the oldest
+    /// snapshots, and one of them can be that backup's reference snapshot (`LocalSnapshots`).
     private func thinSnapshotsIfLow(freeBytes: Int64) {
         guard !thinning, drives.contains(where: { $0.backup != nil }),
               freeBytes < LocalSnapshots.thinBelowBytes,
@@ -427,11 +437,14 @@ final class AppModel: ObservableObject {
         thinning = true
         lastSnapshotLook = Date()
         let last = lastThinned
-        let wanted = Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000 + DiskGuard.minimumFreeBytes
+        let wanted = Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000 + DiskGuard.resumeFreeBytes
         Task.detached {
             let now = Date()
-            let snapshots = LocalSnapshots.current().count
-            let thin = LocalSnapshots.shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: last, now: now)
+            // Asked right before thinning, not from the last refresh: a backup may have just started.
+            let running = TimeMachine.progress().running
+            let snapshots = running ? 0 : LocalSnapshots.current().count
+            let thin = LocalSnapshots.shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: last, now: now,
+                                                 backupRunning: running)
             if thin { LocalSnapshots.thin(bytes: wanted) }
             await MainActor.run {
                 if thin { self.lastThinned = now }
@@ -447,16 +460,19 @@ final class AppModel: ObservableObject {
     }
 
     private static let pausedNote = "Backup paused until uploads catch up"
+    private static let lowSpaceNote = "Backup paused until 25 GB is free on this Mac"
     private static let shareNote = "The backup share did not start; trying again in a few minutes."
 
     /// Keep the drive's cache within its limit, data not yet uploaded included: pause this
-    /// drive's Time Machine backup while the bucket catches up, and go on once it has.
-    private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64) {
+    /// drive's Time Machine backup while the bucket catches up, and go on once it has. Also
+    /// pause it while this Mac is low on space, before macOS purges the backup's snapshot.
+    private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64, limitBytes: Int64) {
         guard let port = drive.backup?.sharePort else { return }
         let share = ShareServer.shareName(port: port), id = drive.id
-        switch DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: Int64(drive.cacheLimitGB) * 1_000_000_000,
+        switch DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
                               freeBytes: freeBytes, paused: pausedForUploads(id)) {
         case .pause:
+            let note = freeBytes < DiskGuard.pauseBelowFreeBytes ? Self.lowSpaceNote : Self.pausedNote
             Task.detached {
                 // Stop only a backup to this drive; other destinations are not ours to hold up.
                 guard let running = TimeMachine.runningDestinationID(),
@@ -464,12 +480,12 @@ final class AppModel: ObservableObject {
                 TimeMachine.stopBackup()
                 await MainActor.run {
                     self.setPaused(id, true)
-                    self.notes[id] = Self.pausedNote
+                    self.notes[id] = note
                 }
             }
         case .resume:
             setPaused(id, false)
-            if notes[id] == Self.pausedNote { notes[id] = nil }
+            if notes[id] == Self.pausedNote || notes[id] == Self.lowSpaceNote { notes[id] = nil }
             asked.insert(id)
             startBackup(drive)
         case .keep:

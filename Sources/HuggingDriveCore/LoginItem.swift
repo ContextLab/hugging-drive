@@ -31,13 +31,39 @@ public struct LoginItem {
 
 public enum BackupPace: Equatable { case pause, resume, keep }
 
+/// The cache limit a drive mounted with, fitted to the free space (`DiskGuard.fitCache`). The
+/// drive keeps the limit that was chosen; this one is worked out again at each mount.
+public struct CacheFit: Equatable {
+    public var chosenGB: Int
+    public var limitGB: Int
+    public var freeBytes: Int64          // free on the Mac when the drive mounted
+    public var cachedBytes: Int64        // what the drive's cache held then
+    public init(chosenGB: Int, limitGB: Int, freeBytes: Int64, cachedBytes: Int64) {
+        self.chosenGB = chosenGB; self.limitGB = limitGB; self.freeBytes = freeBytes; self.cachedBytes = cachedBytes
+    }
+    public var limited: Bool { limitGB < chosenGB }
+    public var limitBytes: Int64 { Int64(limitGB) * 1_000_000_000 }
+}
+
 /// Decides when a backup should pause so the drive's cache stays within its limit, and when
 /// it may go on. Hugging Face took ~8-15 MB/s while Time Machine wrote 40-60 MB/s: data not
 /// yet uploaded cannot leave the cache, so it grew to 397 GB against a 20 GB limit and filled
 /// the disk (2026-12-09). rclone has no way to make writes wait, so the app pauses Time
 /// Machine instead.
 public enum DiskGuard {
-    public static let minimumFreeBytes: Int64 = 5_000_000_000
+    /// Pause a backup to the drive below this much free space. macOS starts purging on its own
+    /// at about 15 GB free and removes a running backup's local reference snapshot, which fails
+    /// the backup: 2026-12-13 21:57, "space-based purge is removing its Time Machine local
+    /// reference snapshot" with ~11.8 GB free and a purge goal of 14.8 GB (RESULT 70 after
+    /// 39 min). Pausing at 20 GB stops the drive's cache from taking the Mac down there.
+    public static let pauseBelowFreeBytes: Int64 = 20_000_000_000
+    /// A backup paused for space goes on only at this much free space, 5 GB above the pause
+    /// level, so it does not stop and start again around one level. It is also the room the
+    /// drive's cache leaves free on the Mac (`fitCache`).
+    public static let resumeFreeBytes: Int64 = 25_000_000_000
+    /// A cache fitted to the disk is never made smaller than this (unless chosen smaller): less
+    /// leaves too little for Time Machine's pieces and the write backlog to work.
+    public static let cacheFloorGB = 10
     /// Pause at 75% of the limit: the rest is room for what Time Machine writes while it stops.
     public static let pauseFraction = 0.75
     /// Go on at 50%: each restart spends minutes checking before it copies, and uploads keep
@@ -49,11 +75,39 @@ public enum DiskGuard {
     public static func pace(unsentBytes: Int64, limitBytes: Int64, freeBytes: Int64,
                             paused: Bool) -> BackupPace {
         let overLimit = Double(unsentBytes) >= Double(limitBytes) * pauseFraction
-        let diskLow = unsentBytes > 0 && freeBytes < minimumFreeBytes
+        // Only while something waits to upload. With nothing unsent, rclone can evict all of
+        // the drive's cache down to its limit, which is fitted to leave 25 GB free at mount, so
+        // the space went elsewhere and stopping Time Machine gives none of it back. A backup
+        // to the drive leaves bytes unsent within seconds of writing, so it is paused at the
+        // next look once it adds to the cache.
+        let diskLow = unsentBytes > 0 && freeBytes < pauseBelowFreeBytes
         if overLimit || diskLow { return .pause }
         if paused, Double(unsentBytes) <= Double(limitBytes) * resumeFraction,
-           freeBytes >= minimumFreeBytes { return .resume }
+           freeBytes >= resumeFreeBytes { return .resume }
         return .keep
+    }
+
+    /// The cache limit a drive mounts with: the one chosen, or what leaves `resumeFreeBytes`
+    /// free once the cache is full, whichever is smaller. What the drive's cache already holds
+    /// counts as room, since it is within the limit. Never under `cacheFloorGB` unless chosen
+    /// so. In whole GB, rounded down, so the card and rclone use the same number.
+    public static func fitCache(chosenGB: Int, freeBytes: Int64, cachedBytes: Int64) -> CacheFit {
+        let room = max(0, freeBytes) + max(0, cachedBytes) - resumeFreeBytes
+        let roomGB = room > 0 ? Int(room / 1_000_000_000) : 0
+        let limit = min(chosenGB, max(roomGB, cacheFloorGB))
+        return CacheFit(chosenGB: chosenGB, limitGB: limit, freeBytes: freeBytes, cachedBytes: cachedBytes)
+    }
+
+    /// What the files under `folder` take on disk; 0 when it does not exist.
+    public static func bytesOnDisk(in folder: URL) -> Int64 {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey]
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walk {
+            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? 0)
+        }
+        return total
     }
 
     /// Space that is free now. Finder's figure also counts what macOS could purge (local

@@ -233,6 +233,31 @@ final class AppFlowTests: XCTestCase {
                        "New files are safe on this Mac: 14.1 GB still to send to the bucket. Cache: 20 GB of 20 GB.")
     }
 
+    /// A cache limited at mount for lack of space says so, with the limit chosen; a backup
+    /// paused for space says when it goes on (2026-12-13: macOS purged at about 15 GB free).
+    func testCardSaysWhenSpaceLimitsTheCacheOrPausesTheBackup() {
+        let gb: Int64 = 1_000_000_000
+        let tight = DiskGuard.fitCache(chosenGB: 50, freeBytes: 31 * gb, cachedBytes: 12 * gb)
+        XCTAssertEqual(DriveDetail.cacheLimitLine(tight),
+                       "Cache limited to 18 GB of 50 GB: only 31 GB was free on this Mac when the drive mounted.")
+        XCTAssertNil(DriveDetail.cacheLimitLine(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 0)))
+        XCTAssertNil(DriveDetail.cacheLimitLine(nil))
+        let status = UploadStatus(inProgress: 1, queued: 3, cacheBytes: 17_500_000_000, unsentBytes: 2_000_000_000)
+        XCTAssertEqual(DriveDetail.sendingLine(status, cacheLimitGB: tight.limitGB),
+                       "New files are safe on this Mac: 2 GB still to send to the bucket. Cache: 17.5 GB of 18 GB.")
+        // Paused with little space: the space is what it waits for.
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: nil, uploads: status, resumeBytes: 9 * gb,
+                                               freeBytes: 19_400_000_000),
+                       "Paused while this Mac is low on space: 19.4 GB is free. The backup goes on by itself once 25 GB is free.")
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: nil, uploads: status, resumeBytes: 9 * gb,
+                                               freeBytes: 24_900_000_000),
+                       "Paused while this Mac is low on space: 24.9 GB is free. The backup goes on by itself once 25 GB is free.")
+        // Space is back: the uploads rule speaks.
+        XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: nil, uploads: status, resumeBytes: 9 * gb,
+                                               freeBytes: 25 * gb),
+                       "Uploads have caught up: the backup goes on in a moment.")
+    }
+
     /// No "(estimated time remaining: estimating…)": the parenthesis appears with the estimate.
     func testCheckingLineShowsTimeLeftOnlyOnceItIsKnown() {
         let progress = Preparation(checked: 410, total: 46_948)

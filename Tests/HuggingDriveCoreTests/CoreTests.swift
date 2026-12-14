@@ -202,6 +202,116 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(pace(0, paused: false), .keep)
     }
 
+    /// 2026-12-13 21:57: with about 11.8 GB free macOS purged space "to Desirable" (its goal
+    /// about 14.8 GB free), removed the running backup's local reference snapshot and Time
+    /// Machine failed the backup after 39 min. The drive's cache was 61 GB, 13.35 GB of it
+    /// unsent. The app pauses before macOS's ~15 GB, at 20 GB, and goes on only at 25 GB, so
+    /// it does not stop and start the backup at one level.
+    func testBackupPausesBeforeMacOSPurgesSpaceAndGoesOnWithRoomToSpare() {
+        let limit: Int64 = 50_000_000_000, unsent: Int64 = 1_000_000_000
+        func pace(_ free: Int64, paused: Bool, unsent: Int64 = unsent) -> BackupPace {
+            DiskGuard.pace(unsentBytes: unsent, limitBytes: limit, freeBytes: free, paused: paused)
+        }
+        XCTAssertEqual(DiskGuard.pauseBelowFreeBytes, 20_000_000_000)
+        XCTAssertEqual(DiskGuard.resumeFreeBytes, 25_000_000_000)
+        XCTAssertEqual(pace(11_800_000_000, paused: false, unsent: 13_350_000_000), .pause)   // the failure
+        XCTAssertEqual(pace(19_999_999_999, paused: false), .pause)
+        XCTAssertEqual(pace(20_000_000_000, paused: false), .keep)
+        XCTAssertEqual(pace(24_000_000_000, paused: false), .keep)
+        // Paused: no going on between 20 and 25 GB free.
+        XCTAssertEqual(pace(19_000_000_000, paused: true), .pause)
+        XCTAssertEqual(pace(20_000_000_000, paused: true), .keep)
+        XCTAssertEqual(pace(24_999_999_999, paused: true), .keep)
+        XCTAssertEqual(pace(25_000_000_000, paused: true), .resume)
+        // Enough space, but the unsent-bytes rule still holds the backup.
+        XCTAssertEqual(pace(30_000_000_000, paused: true, unsent: 30_000_000_000), .keep)
+        XCTAssertEqual(pace(30_000_000_000, paused: true, unsent: 25_000_000_000), .resume)
+        XCTAssertEqual(pace(30_000_000_000, paused: false, unsent: 37_500_000_000), .pause)
+        // Nothing unsent: all of the cache can be evicted, so space is short for other reasons
+        // and stopping the backup gives none back; a paused one still waits for 25 GB.
+        XCTAssertEqual(pace(15_000_000_000, paused: false, unsent: 0), .keep)
+        XCTAssertEqual(pace(15_000_000_000, paused: true, unsent: 0), .keep)
+        XCTAssertEqual(pace(26_000_000_000, paused: true, unsent: 0), .resume)
+    }
+
+    /// The cache limit used at mount fits the disk: the chosen limit, or what leaves 25 GB free
+    /// counting what the drive's cache already holds, never under 10 GB.
+    func testCacheLimitFitsTheFreeSpaceAtMount() {
+        let gb: Int64 = 1_000_000_000
+        func fit(_ chosen: Int, free: Int64, cached: Int64 = 0) -> CacheFit {
+            DiskGuard.fitCache(chosenGB: chosen, freeBytes: free, cachedBytes: cached)
+        }
+        // Plenty of space: the chosen limit.
+        XCTAssertEqual(fit(50, free: 500 * gb).limitGB, 50)
+        XCTAssertFalse(fit(50, free: 500 * gb).limited)
+        XCTAssertEqual(fit(50, free: 75 * gb).limitGB, 50)
+        // Tight: 31 GB free + 12 GB already cached - 25 GB reserve.
+        let tight = fit(50, free: 31 * gb, cached: 12 * gb)
+        XCTAssertEqual(tight, CacheFit(chosenGB: 50, limitGB: 18, freeBytes: 31 * gb, cachedBytes: 12 * gb))
+        XCTAssertTrue(tight.limited)
+        XCTAssertEqual(tight.limitBytes, 18 * gb)
+        XCTAssertEqual(fit(50, free: 31 * gb + 900_000_000, cached: 12 * gb).limitGB, 18)   // whole GB, down
+        // Floor: never under 10 GB, however little is free.
+        XCTAssertEqual(fit(50, free: 20 * gb).limitGB, 10)
+        XCTAssertEqual(fit(50, free: 0).limitGB, 10)
+        // A chosen limit under the floor stays as chosen.
+        XCTAssertEqual(fit(1, free: 0).limitGB, 1)
+        XCTAssertFalse(fit(1, free: 0).limited)
+        // What the cache holds already counts as room: 2026-12-13, 61 GB cached, ~12 GB free.
+        XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 48)
+        XCTAssertEqual(fit(50, free: 23 * gb, cached: 61 * gb).limitGB, 50)
+        // The drive's write backlog is half the limit in use.
+        XCTAssertEqual(DriveEngine.writeBacklog(limitGB: 18), 9 * gb)
+    }
+
+    /// Bytes the drive's cache folder takes on disk, as the fit counts them, files in subfolders too.
+    func testCacheBytesOnDiskAreCounted() throws {
+        let folder = Self.work.appendingPathComponent("counted/vfs/bucket")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try randomData(3).write(to: folder.appendingPathComponent("a.bin"))
+        try randomData(2).write(to: folder.deletingLastPathComponent().appendingPathComponent("b.bin"))
+        let counted = DiskGuard.bytesOnDisk(in: Self.work.appendingPathComponent("counted"))
+        XCTAssertGreaterThanOrEqual(counted, 5 * 1_048_576)
+        XCTAssertLessThan(counted, 6 * 1_048_576)
+        XCTAssertEqual(DiskGuard.bytesOnDisk(in: Self.work.appendingPathComponent("no-such-folder")), 0)
+    }
+
+    /// A real mount: rclone runs with the limit fitted to this Mac's free space, and with half
+    /// of it as the write backlog, while the drive keeps the limit that was chosen.
+    func testMountUsesTheCacheLimitFittedToTheDisk() throws {
+        let name = "fitted"
+        var chosen = drive(name)
+        chosen.cacheLimitGB = 500
+        let engine = try engine(name, drive: chosen)
+        // Something already in the drive's cache folder counts as room.
+        let cache = paths(name).cache(for: chosen)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try randomData(8).write(to: cache.appendingPathComponent("left-over.bin"))
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let fit = try XCTUnwrap(engine.cacheFit)
+        XCTAssertEqual(engine.drive.cacheLimitGB, 500)
+        XCTAssertEqual(fit.chosenGB, 500)
+        XCTAssertGreaterThanOrEqual(fit.cachedBytes, 8 * 1_048_576)
+        XCTAssertEqual(fit, DiskGuard.fitCache(chosenGB: 500, freeBytes: fit.freeBytes, cachedBytes: fit.cachedBytes))
+        XCTAssertEqual(Double(fit.freeBytes), Double(DiskGuard.freeBytes(at: cache)), accuracy: 2_000_000_000)
+        print("cache fit: \(fit)")
+        // rclone is started with these numbers...
+        let command = try XCTUnwrap(Shell.run("/bin/ps", ["-Axo", "command="]).output.split(separator: "\n")
+            .first { $0.contains("nfsmount") && $0.contains(engine.mountPoint.path) })
+        XCTAssertTrue(command.contains("--vfs-cache-max-size \(fit.limitBytes)B"), String(command))
+        XCTAssertTrue(command.contains("--vfs-write-backlog \(fit.limitBytes / 2)B"), String(command))
+        // ...and runs with them, as it reports them. rclone reads a decimal byte count a little
+        // inexactly (seen 2026-12-13: "10000000000B" -> 9,999,757,606), so within 0.01%.
+        let options = try XCTUnwrap(engine.runningOptions())
+        let vfs = try XCTUnwrap(options["vfs"] as? [String: Any])
+        let maxSize = try XCTUnwrap((vfs["CacheMaxSize"] as? NSNumber)?.doubleValue)
+        let backlog = try XCTUnwrap((vfs["WriteBacklog"] as? NSNumber)?.doubleValue)
+        XCTAssertEqual(maxSize, Double(fit.limitBytes), accuracy: Double(fit.limitBytes) * 0.0001)
+        XCTAssertEqual(backlog, Double(fit.limitBytes / 2), accuracy: Double(fit.limitBytes) * 0.0001)
+    }
+
     /// `tmutil status` during a real backup into a bucket (2026-12-09 13:44).
     static let copyingStatus = """
     Backup session status:

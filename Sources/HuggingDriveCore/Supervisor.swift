@@ -80,13 +80,20 @@ public enum LocalSnapshots {
         names(in: Shell.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"], timeout: 30).output)
     }
 
-    /// Below this much free space, the app asks macOS to thin local snapshots.
-    public static let thinBelowBytes: Int64 = 15_000_000_000
+    /// Below this much free space, the app asks macOS to thin local snapshots: the level a
+    /// backup paused for space waits for (`DiskGuard.resumeFreeBytes`). Under 20 GB the backup
+    /// is paused, and thinning, which may only run while no backup does, is what brings the
+    /// space back to 25 GB, well before macOS's own purge at about 15 GB.
+    public static let thinBelowBytes: Int64 = DiskGuard.resumeFreeBytes
     /// At most one request in this time: thinning takes a while to show in the free space.
     public static let thinInterval: TimeInterval = 600
 
-    public static func shouldThin(freeBytes: Int64, snapshots: Int, lastThinned: Date?, now: Date) -> Bool {
-        guard freeBytes < thinBelowBytes, snapshots > 0 else { return false }
+    /// Never while any Time Machine backup runs: thinning removes the oldest snapshots first,
+    /// and the oldest can be the running backup's reference snapshot. macOS's own purge removed
+    /// one on 2026-12-13 21:57 and the backup failed after 39 min.
+    public static func shouldThin(freeBytes: Int64, snapshots: Int, lastThinned: Date?, now: Date,
+                                  backupRunning: Bool = false) -> Bool {
+        guard !backupRunning, freeBytes < thinBelowBytes, snapshots > 0 else { return false }
         return lastThinned.map { now.timeIntervalSince($0) >= thinInterval } ?? true
     }
 

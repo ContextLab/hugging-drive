@@ -178,6 +178,25 @@ final class SupervisorTests: XCTestCase {
                                                 lastThinned: now.addingTimeInterval(-601), now: now))
     }
 
+    /// Thinning removes the oldest local snapshots, which can be a running backup's reference
+    /// snapshot: macOS's own purge did exactly that on 2026-12-13 21:57 and the backup failed.
+    /// So never while any backup runs; below 25 GB free, the level a paused backup waits for.
+    func testLocalSnapshotsAreNeverThinnedWhileABackupRuns() {
+        let now = Date()
+        XCTAssertEqual(LocalSnapshots.thinBelowBytes, DiskGuard.resumeFreeBytes)
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 11_800_000_000, snapshots: 2, lastThinned: nil, now: now,
+                                                 backupRunning: true))
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 11_800_000_000, snapshots: 2, lastThinned: nil, now: now,
+                                                backupRunning: false))
+        // A backup paused for space (under 20 GB) waits for 25 GB: thinning gets it there.
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 22_000_000_000, snapshots: 2, lastThinned: nil, now: now,
+                                                backupRunning: false))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 25_000_000_000, snapshots: 2, lastThinned: nil, now: now,
+                                                 backupRunning: false))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 22_000_000_000, snapshots: 2,
+                                                 lastThinned: now.addingTimeInterval(-60), now: now, backupRunning: false))
+    }
+
     /// A real Time Machine-style image on a backup-disk folder: every piece is looked at.
     func testBackupImageIsReadThroughBeforeABackupStarts() throws {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory())
