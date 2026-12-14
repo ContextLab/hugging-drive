@@ -356,3 +356,10 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
 - Nobody touched anything after clicking Update.
 - Open: why no keychain question. Possibly the entry was set to "Always Allow" at an earlier install; not checked (the entry's access list is not read, by rule).
 - The resumed backup's outcome is followed in the hourly checks.
+
+- **21:38 (H 10.9): no app issues.** The check printed "ISSUES: bucket RESULT 22". That is the stop the
+  in-app update made on purpose at 21:10, before it quit; the resumed backup is copying (7%), so the
+  clock was not restarted. After the restart: disk mounted 21:16:49 (10 s), HealthCheckFsck 3 min,
+  PreparingSourceVolumes 2 min, FindingChanges 5 min, copying from 21:27:18, 10.5 min after the start.
+  App 1820d0f; no rclone errors; 821 files (6.89 GB) uploading; 3 cancelled uploads waiting to be sent
+  again. Extra rclone processes at 21:36 were the test suite's own mounts.
