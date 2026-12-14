@@ -311,10 +311,14 @@ final class AppFlowTests: XCTestCase {
     func testKeyFinderWaitsForBothKeys() async throws {
         let view = WKWebView(frame: .zero)
         func find(in html: String) async throws -> (String, String)? {
-            view.loadHTMLString(html, baseURL: nil)
-            for _ in 0..<50 {
+            // Wait for this page, not the last one: the last page also says "complete" until the
+            // new one replaces it, and under load the finder ran on it (2026-12-14 08:43, full suite).
+            let marker = "page-" + UUID().uuidString
+            view.loadHTMLString(html + "<i id=\"\(marker)\"></i>", baseURL: nil)
+            for _ in 0..<100 {
                 try await Task.sleep(nanoseconds: 100_000_000)
-                if (try? await view.evaluateJavaScript("document.readyState") as? String) == "complete" { break }
+                let ready = "document.readyState == 'complete' && !!document.getElementById('\(marker)')"
+                if (try? await view.evaluateJavaScript(ready) as? Bool) == true { break }
             }
             return TokenPage.keys(fromFinderResult: try? await view.evaluateJavaScript(TokenPage.finder))
         }

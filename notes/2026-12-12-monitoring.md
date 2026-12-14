@@ -516,3 +516,10 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
     flag) evicts uploaded files, least recently used first, whenever free space is under the resume level,
     measured on the real disk. The mount test now checks the flag in the command and in rclone's running
     options (`CacheMinFreeSpace`); it failed before the change ("-1.0" is not 25000000000.0).
+- **08:46: be97be6 installed (Time Machine idle).** At 08:49:56 free was 25 GiB, the cache 56.8 GB on disk
+  (from 68.3 GB): rclone emptied uploaded files down to the free-space level, and a backup was at
+  HealthCheckFsck. The full suite first had 3 failures, in tests only: the cache-age test ran on a Mac under
+  25 GB free, so the new flag emptied its file (the test is about age, so it now passes
+  `--vfs-cache-min-free-space off`); the key-finder test read the last page before the new one loaded
+  under load (now waits for a marker on the new page). Both pass alone; full suite rerun.
+  Rerun: 61 core (1 skipped) and 13 app tests, 0 failures.

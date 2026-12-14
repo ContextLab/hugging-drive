@@ -710,7 +710,10 @@ final class CoreTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: record).write(to: meta)
 
         let second = try engine("keep", drive: drive)
-        second.extraArguments = ["--vfs-cache-poll-interval", "2s"]   // the cleaner runs every minute
+        // The cleaner runs every minute. This test is about age alone: rclone also empties uploaded
+        // files while the Mac is under 25 GB free (--vfs-cache-min-free-space), and the test Mac can
+        // be (14 GB free, 2026-12-14 08:43), so that limit is off here; the later flag wins.
+        second.extraArguments = ["--vfs-cache-poll-interval", "2s", "--vfs-cache-min-free-space", "off"]
         let log = paths("keep").log(for: drive)
         let before = DriveEngine.size(of: log)
         second.start()
