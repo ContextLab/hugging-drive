@@ -553,3 +553,20 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
 - **13:38 (H 4.9): no new fault; no pause since 09:21; free 25.0-25.1 GB (eviction).** The backup begun 09:23 sped
   up: 44.8% and 8.4 GB copied (27.7% / 3.07 GB at 12:38, so +5.4 GB this hour). Uploads 310 files (2.12 GB),
   no errors. Last completed still 05:31.
+
+- **14:38 (H 5.9): ISSUE, not fixed yet (cause unknown).** The backup begun 09:23 (about 45% at 13:38) ended
+  14:11:48: "Copy stage cancelled with error ... Code=22", then "validateMountPoint(timeout:) timed out" at
+  14:11:59 and RESULT 26 (BACKUP_FAILED_DISCONNECTED_NETWORK, "Elapsed time: About 5 hours"). Time Machine
+  dropped the share at 14:15:56 and a new backup began 14:16 (FindingBackupVol 14:16:02, open to
+  PreparingSourceVolumes 14:34:32, 18 min). Last completed still 05:31. Uploads drained (1 file).
+  - Not the app's pause: `backup-pace.log` shows only "keep" at 14:11:19 and 14:11:52 (free 25.0 GB). But
+    the log has a 33 s gap there (it writes every 3 s), so the app's refresh stalled too.
+  - Samba (smbd started 08:49): "ignore NBT[0x72|0x79|0x35] msg" at 13:32:12 (the same signature as the
+    00:17 failure), then new connections 13:32:58/13:33:00 and 13:51:06/13:51:51, each followed by
+    "scavenger_timer: Failed to cleanup open global ... NT_STATUS_CANNOT_DELETE" for about 100 files: the
+    client reconnected and its old durable handles were left. No smbd line at 14:11; next at 14:15:59.
+  - rclone: no errors at 14:11 apart from the usual cancelled re-uploads; "Failed to read last modified"
+    notices every few seconds (seen before).
+  - Not checked yet: the macOS SMB client's side (no smbfs lines found by the simple log search); whether
+    reads of bands evicted by the new 25 GB free-space level stall smbd long enough for the client to
+    reset (eviction began about 11:18). Next step: raise smbd's log level to see each reconnect's reason.
