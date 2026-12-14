@@ -239,8 +239,8 @@ yet covered.
 - The user chose test tooling only: no restore feature in the app.
 - `restore-test.sh` now does what was done by hand:
   - It refuses while a backup runs.
-  - It uses the volume Time Machine has attached, or else attaches the image read-only from the
-    share `tmutil listbackups` mounts (`hdiutil attach -readonly -nomount`), and detaches it after.
+  - It uses the volume Time Machine has attached. (Its fallback, attaching the image itself, could
+    never have worked and was removed at 20:05: see the second run's result below.)
   - It mounts the snapshot read-only, restores, then unmounts.
 - 16:20, a run against `2026-12-13-122317.backup` (a backup was running, so it used Time Machine's
   own attach): MATCH, 36 items in 21 s. It also showed that the EXIT trap used local variables:
@@ -299,3 +299,29 @@ yet covered.
 - **19:38 (H 8.9): no issues.** The same backup is still copying, on the same attach (no new disk open):
   39%, 1.47 GB, against 464 MB an hour earlier. No rclone errors; 590 files (4.75 GB) uploading;
   7 cancelled uploads waiting to be sent again. Last completed is still 17:51. The restore test waits.
+
+## Restore test, second run: PASSED (2026-12-13 20:04)
+
+- Folder `/Users/jmanning/HD-restore-test-2`: 40 entries, 242,404,113 bytes in files. It was taken
+  by the 17:51 backup (`2026-12-13-175138.backup`) and deleted at 17:53:27. The next backup
+  completed at 19:59:18, and the folder was restored from the 17:51 backup into
+  `/Users/jmanning/HD-restore-test-2-restored` ("Items copied: 41", 231.17 MB).
+- Result: "MATCH except Unicode normalization of names". Every entry matched: content hash, size,
+  mode, mtime, link count, xattrs, ACL and symlink targets. The only difference was again the
+  NFC name `text/résumé 日本 (unicode name).txt`, which Time Machine stores as NFD, as in run 1.
+  The restored copy kept the deny-delete ACL and the hard link.
+- Three faults in `restore-test.sh` showed up on the way, and each is fixed:
+  1. 20:01:34: the wait step returned as soon as the backup's date was recorded. Time Machine was
+     still thinning old backups (`BackupPhase = ThinningPostBackup`, `Running = 1`), so the restore
+     step refused ("a backup is running; try after it") and the run exited 1. The wait now also
+     waits for `Running = 0`, within the same 3 h limit.
+  2. With Time Machine idle, the step found no snapshot mount line and tried to attach the image
+     itself. It ran `find` in the share's mount point, which is root's only ("Permission denied"),
+     and under `set -e`/`pipefail` it exited 1 with no message. That fallback could never have
+     worked. The image was in fact attached (as `/dev/disk15`) by the step's own
+     `tmutil listbackups`. The step now finds the APFS volume with `hdiutil info -plist` (the image
+     whose path starts `/Volumes/.timemachine/`) and stops with a message if there is none.
+  3. On a "MATCH except Unicode normalization" result, `diff | grep` returned diff's exit 1 through
+     pipefail, and the passing test exited 1. diff's status is now ignored there. A second restore
+     into a scratch folder (20:04:56) gave the same MATCH and exit 0, with no snapshot left mounted.
+- Not re-run end to end since the fixes: `run`/`after-backup` waits again at the next restore test.

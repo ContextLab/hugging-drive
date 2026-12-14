@@ -128,12 +128,18 @@ wait_for_backup_after() {   # wait_for_backup_after EPOCH: wait (3 h at most) fo
         sleep 60
     done
     echo "$(date '+%F %T') backup completed at $(date -r "$(completed)" '+%F %T')"
+    # The completion date is recorded before the job ends: it goes on thinning old backups
+    # (ThinningPostBackup), and the restore step refuses to run until it does (2026-12-13 20:01).
+    while tmutil status 2>/dev/null | grep 'Running = 1' >/dev/null; do
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "backup still running after 3 h" >&2; exit 1; }
+        sleep 30
+    done
+    echo "$(date '+%F %T') Time Machine idle"
 }
 
-rt_mnt="" rt_attached=""
-release() {   # unmount the snapshot and detach an image this script attached
+rt_mnt=""
+release() {   # unmount the snapshot this script mounted
     if [ -n "$rt_mnt" ]; then umount "$rt_mnt" 2>/dev/null || true; rmdir "$rt_mnt" 2>/dev/null || true; rt_mnt=""; fi
-    if [ -n "$rt_attached" ]; then hdiutil detach "${rt_attached%s*}" -quiet || true; rt_attached=""; fi
 }
 
 restore_from() {   # restore_from NAME DIR MANIFEST RESTORED: restore DIR from backup NAME, compare
@@ -145,23 +151,19 @@ restore_from() {   # restore_from NAME DIR MANIFEST RESTORED: restore DIR from b
     # the backup's snapshot read-only from the volume Time Machine has attached, and let it go after.
     # Only between backups: a snapshot mounted during one may keep Time Machine from unmounting.
     tmutil status 2>/dev/null | grep 'Running = 0' >/dev/null || { echo "a backup is running; try after it" >&2; exit 1; }
+    # The volume inside the bucket's image: listbackups (above) attaches the image and leaves it
+    # attached. Find it with hdiutil, which needs no access to the share's mount point: that
+    # folder is root's only, so a find there gets "Permission denied" (2026-12-13 20:05).
     local dev
-    dev=$(mount | sed -nE 's/^com\.apple\.TimeMachine\.[0-9-]+\.backup@(\/dev\/disk[0-9]+s[0-9]+) on .*/\1/p' | head -1)
-    rt_attached=""
-    if [ -z "$dev" ]; then
-        # Time Machine detaches its image after a backup; listbackups leaves only the share
-        # mounted. Attach the image read-only, only while no backup runs, and detach it after:
-        # a disk left attached into the next backup may be what failed at 09:07 on 2026-12-13.
-        local bundle
-        bundle=$(find /Volumes/.timemachine/127.0.0.1 -maxdepth 3 -name '*.sparsebundle' 2>/dev/null | head -1)
-        [ -n "$bundle" ] || { echo "the bucket's backup share is not mounted" >&2; exit 1; }
-        rt_attached=$(hdiutil attach -readonly -nomount -noverify -noautofsck -plist "$bundle" | python3 -c '
+    dev=$(hdiutil info -plist | python3 -c '
 import plistlib, sys
-es = plistlib.loads(sys.stdin.buffer.read())["system-entities"]
-print(next(e["dev-entry"] for e in es if e.get("content-hint") == "41504653-0000-11AA-AA11-00306543ECAC"))')
-        dev=$rt_attached
-        echo "$(date '+%F %T') attached $bundle read-only: $dev"
-    fi
+for i in plistlib.loads(sys.stdin.buffer.read())["images"]:
+    if i.get("image-path", "").startswith("/Volumes/.timemachine/"):
+        for e in i.get("system-entities", []):
+            if e.get("content-hint") == "41504653-0000-11AA-AA11-00306543ECAC":
+                print(e["dev-entry"]); sys.exit()')
+    [ -n "$dev" ] || { echo "the bucket's backup image is not attached (tmutil listbackups attaches it)" >&2; exit 1; }
+    echo "$(date '+%F %T') backup volume: $dev"
     # Globals, not locals: the EXIT trap runs after this function has returned.
     rt_mnt=$(mktemp -d -t restore-snapshot)
     trap release EXIT
@@ -187,7 +189,9 @@ PY
     then
         # Time Machine's copy stores names decomposed (NFD): the 12:23 backup itself held the
         # name that way. Finder and APFS treat the two forms as the same name.
-        echo "$(date '+%F %T') MATCH except Unicode normalization of names:"; diff "$m" "$got" | grep '"path"'
+        echo "$(date '+%F %T') MATCH except Unicode normalization of names:"
+        # diff exits 1 on any difference: under pipefail that would fail a passing test (20:04).
+        { diff "$m" "$got" || true; } | grep '"path"'
     else
         echo "$(date '+%F %T') DIFFERENT:"; diff "$m" "$got" | head -40; exit 1
     fi
