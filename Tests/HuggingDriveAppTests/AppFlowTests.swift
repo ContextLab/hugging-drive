@@ -16,7 +16,7 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        for bucket in ["appbucket", "removebucket1", "removebucket2", "removebucket3"] {
+        for bucket in ["appbucket", "labbucket", "removebucket1", "removebucket2", "removebucket3"] {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
@@ -413,5 +413,64 @@ final class AppFlowTests: XCTestCase {
         other.backupVolumes[restored.id] = nil
         other.remove(other.drives[0])
         await wait("unmounted") { !DriveEngine.isMountPoint(other.mountPoint(restored).path) }
+    }
+
+    /// Several Macs back up to one bucket, each to its own folder. A drive that would overlap one
+    /// already on this Mac is refused; another Mac's folder does not show this Mac's backup disk.
+    func testFolderDrivesShareABucketWithoutOverlapping() async throws {
+        let keys = (access: "appkey", secret: "appsecret12345")
+        let alice = model("lab-alice")
+        let added = await alice.addDrive(bucketText: "tester/labbucket/macs/alice", accessKey: keys.access,
+                                         secretKey: keys.secret, cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(added)
+        let drive = try XCTUnwrap(alice.drives.first)
+        XCTAssertEqual(drive.name, "alice")
+        XCTAssertEqual(drive.folder, "macs/alice")
+        XCTAssertEqual(drive.location, "tester/labbucket/macs/alice")
+        await wait("mount") { alice.state(drive) == .mounted }
+
+        // The same folder, the bucket around it, and a folder inside it are all refused.
+        let twice = await alice.addDrive(bucketText: "tester/labbucket/macs/alice", accessKey: keys.access,
+                                         secretKey: keys.secret, cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertEqual(twice, "That folder is already one of your drives.")
+        let around = await alice.addDrive(bucketText: "tester/labbucket", accessKey: keys.access,
+                                          secretKey: keys.secret, cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertEqual(around?.contains("tester/labbucket holds the drive “alice” (tester/labbucket/macs/alice)"), true, around ?? "")
+        let inside = await alice.addDrive(bucketText: "tester/labbucket/macs/alice/photos", accessKey: keys.access,
+                                          secretKey: keys.secret, cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertEqual(inside?.contains("is inside the drive “alice” (tester/labbucket/macs/alice)"), true, inside ?? "")
+        XCTAssertEqual(alice.drives.map(\.id), [drive.id])
+        XCTAssertEqual(alice.store.load().map(\.id), [drive.id])
+
+        // This Mac's backup disk goes into its folder.
+        let key = Keychain.generateRecoveryKey()
+        let volume = try await alice.prepareBackupDisk(drive, sizeGB: 1, recoveryKey: key).get()
+        try DiskImage.detach(volume)
+        alice.backupVolumes[drive.id] = nil
+        await wait("uploads", seconds: 120) { alice.uploads[drive.id]?.pending == 0 }
+        let bands = Self.work.appendingPathComponent("store/labbucket/macs/alice/TimeMachine.sparsebundle/bands")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bands.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: Self.work.appendingPathComponent("store/labbucket/TimeMachine.sparsebundle").path))
+
+        // Another Mac, its own folder in the same bucket: a folder that does not exist yet is
+        // added and mounted, and it holds no backup disk, so it is offered a new one.
+        let bob = model("lab-bob")
+        let bobAdded = await bob.addDrive(bucketText: "tester/labbucket/macs/bob", accessKey: keys.access,
+                                          secretKey: keys.secret, cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(bobAdded)
+        let bobs = try XCTUnwrap(bob.drives.first)
+        XCTAssertEqual(bobs.name, "bob")
+        await wait("bob's mount") { bob.state(bobs) == .mounted }
+        XCTAssertFalse(bob.imageExists(bobs))
+
+        // The same Mac's folder, added elsewhere, does show its disk (to restore from).
+        let restorer = model("lab-restore")
+        let restoreAdded = await restorer.addDrive(bucketText: "tester/labbucket/macs/alice", accessKey: keys.access,
+                                                   secretKey: keys.secret, cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(restoreAdded)
+        let restored = try XCTUnwrap(restorer.drives.first)
+        await wait("restore mount") { restorer.state(restored) == .mounted }
+        XCTAssertTrue(restorer.imageExists(restored))
     }
 }
