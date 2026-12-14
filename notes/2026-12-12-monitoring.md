@@ -427,3 +427,9 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   because the local snapshots taken at 23:11 and 00:23 still hold the deleted copies' blocks, and the
   running backup keeps writing to the cache. How much the cleanup frees (estimated at most ~380 GB)
   will only show once those snapshots go.
+
+- **01:38 (H 0.9 on the 00:45 clock): no new issue** (RESULT 26 is the 00:18 failure above). The backup
+  begun 00:20 is copying, 59%, 14.29 GB. Upload queue 4385 files, 25.00 GB: at the write backlog
+  (25 GB), so writes wait for uploads. No rclone errors. Free space falling (watcher: 31.3 GB, lowest
+  so far tonight on the new app); the local snapshots of 23:11 and 00:23 hold the deleted cache pieces
+  and Chrome clones. The 20 GB pause has not been reached yet. Last completed still 19:59.
