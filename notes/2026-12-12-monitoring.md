@@ -494,3 +494,14 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   1170 files (9.81 GB), no rclone errors. `backup-health.sh` no longer reads `backup-pace.log` as an rclone log.
 - **06:38 (H 1.9): no issues.** A new backup is at FindingChanges; free 35.4 GB; upload queue drained to
   16 files (0.13 GB); no rclone errors. Last completed 05:31, RESULT 0. No new pause decisions since 05:37:49.
+
+- **07:38 (H 2.9): RESULT 22 is the new pause working, not a failure.** `backup-pace.log`: "07:05:07 pause:
+  free 20.0 GB, unsent 3.17 GB", "07:05:08 stopbackup sent", Time Machine idle 07:05:15; free back to 25.3 GB
+  and "07:05:55 resume"; the same again at 07:35:34-07:36:49. Backups restart within a minute (mount ~1 min).
+  The backup begun 06:22 has not completed yet; last completed 05:31. Uploads 721 files (6.05 GB), no errors.
+  - Finding: the cache uses **64.5 GB on disk while rclone counts 50.1 GB** (its limit is 50 GB). 3482 bands
+    hold 8 MiB on disk but only the 1 MiB range rclone read (fe99: 1 of 8 MiB has data). Test on this
+    volume: truncating a file to 8 MiB and writing 1 MiB allocates 8 MiB (APFS does not keep it sparse).
+    So rclone's size limit undercounts partly read bands by about 29% here, and the cache grows 14 GB past
+    what the cache fit planned. Not fixed yet: asked the user.
+  - Minor: while paused and still under 20 GB the app sends `stopbackup` again each 3 s refresh (harmless).
