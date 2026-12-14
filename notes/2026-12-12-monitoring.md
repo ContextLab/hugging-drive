@@ -295,3 +295,7 @@ yet covered.
   RESULT 0. The backup copying now (11%, 464 MB) again uses an attach set off by the assistant's
   `tmutil listbackups`, at 17:53:08-17:53:13 (5.7 s). No rclone errors; 460 files (3.70 GB) uploading;
   6 cancelled uploads queued again. The restore test waits for this backup.
+
+- **19:38 (H 8.9): no issues.** The same backup is still copying, on the same attach (no new disk open):
+  39%, 1.47 GB, against 464 MB an hour earlier. No rclone errors; 590 files (4.75 GB) uploading;
+  7 cancelled uploads waiting to be sent again. Last completed is still 17:51. The restore test waits.
