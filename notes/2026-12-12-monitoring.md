@@ -334,3 +334,25 @@ yet covered.
   - The backup now copying (2%) attached the disk at 20:19:49, and the mount completed at 20:20:28
     (39 s), the slowest open by a backup itself so far (others 3.5-12.7 s). No rclone errors; 194 files
     (1.38 GB) uploading; 48 cancelled uploads all sent again.
+
+## In-app update test (2026-12-13 21:10): PASSED, during a running backup
+
+Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup was copying
+(about 6%, 494 MB). A watcher logged app, rclone, mounts and Time Machine every 5 s:
+
+| Time | Event |
+|-|-|
+| 21:09:4x | Update clicked; `git pull --ff-only`, then `build-app.sh` (compile 44.19 s) |
+| ~21:10:40 | Build signed. No keychain question appeared: the user saw none, though the log prints its usual notice |
+| 21:10:40 | The quitting app stopped the backup (`BackupPhase = Stopping`) |
+| 21:10:50 | Time Machine idle (RESULT 22 recorded for hd4455) |
+| 21:11:16 | Share unmounted by Time Machine; the app quit only after that (`letGo`) |
+| 21:11:21 | New app running, `HDCommit` 1820d0f, new rclone (pid 87706) with the same cache flags |
+| 21:12:43 | Drive mounted again (82 s after launch) |
+| 21:15:39 | Samba share started on the backup disk |
+| 21:16:44 | App started the backup again (`resumeAfterRestart` -> `asked`, retry rule due) |
+| 21:16:49 | Time Machine mounting the disk image; 21:16:59 HealthCheckFsck (opening the disk) |
+
+- Nobody touched anything after clicking Update.
+- Open: why no keychain question. Possibly the entry was set to "Always Allow" at an earlier install; not checked (the entry's access list is not read, by rule).
+- The resumed backup's outcome is followed in the hourly checks.
