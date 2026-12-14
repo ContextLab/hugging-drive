@@ -655,3 +655,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   upload queue empty, limit still 10 GB (old build; install waits for idle). hd4455 RESULT 19, last completed 05:31 (10:31 UTC).
   Failures listed since 14:38 are the known ones: 26 at 14:52, 18 at 15:32, and the 27 rclone errors of 15:31 (no open files left). The
   8 pieces whose record could not be saved then had no writes waiting (rclone log 15:18-15:31): only reads were cut off, so no data lost there.
+- **17:44: what uses the disk space.** Free space fell from 36.5 GB (16:20) to 21.4 GB (17:43). Our cache took about 5 GB of it and stops at
+  10 GB. Most of the rest: another project's temporary site copies under `/private/tmp` (90 GB in 260 folders; 13
+  changed in the last hour, 6.1 GB). Not ours, not touched; the user has to decide. My stress test had left 1 GB (deleted).
+  The app will pause the backup at 20 GB and resume at 25 GB, so it stays paused as long as nothing frees space.
