@@ -468,3 +468,18 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   pattern as 23:01:41: Time Machine retried while the share was going away during the hand install. A new
   backup is copying on 96b8001; free 26.0 GB; uploads 390 files (3.27 GB); no rclone errors.
   `backup-pace.log` not created yet (free has stayed at or above 25 GB since the install).
+
+- **04:38 (H 3.9): ISSUE, root cause found and fixed; clock restarted.** The backup failed at about 04:19:
+  RESULT 71 (its local snapshot was purged) and "BACKUP_FAILED_NO_SPACE_FOR_LOCAL_SNAPSHOT (50)" at
+  04:19:44. Watcher (`df`): free under 25 GB from 03:59, under 20 GB from 04:07 (19.9, then 18.7 by
+  04:10), backup copying throughout. `backup-pace.log` was never created, so the app never saw free
+  space under 25 GB.
+  - Cause: `DiskGuard.freeBytes(at:)` read `volumeAvailableCapacity` with `url.resourceValues` on the
+    same stored URL (`store.paths.caches`) every 3 s, and Foundation caches resource values on a URL.
+    The figure stayed at its first value since launch, so neither the old 5 GB pause nor the new 20 GB
+    one could fire (this explains 02:27 and 03:39 too).
+  - Proof: scratch Swift run: after writing 2 GB, the same URL still said 44.65 GB, a fresh URL 42.50 GB.
+    New test `testFreeSpaceIsReadAnewThroughTheSameURL` (writes 2 GiB, reads through the same URL)
+    failed on the old code ("43637706752 -> 43637706752") and passes with a fresh URL per read.
+  - Recovery: a new backup started at 04:21 (mount 41 s) and is copying; free 44.9 GB; 9.54 GB unsent.
+  - Also: the test of 02:41 had been put between another test's doc comment and its function; moved back.

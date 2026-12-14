@@ -181,9 +181,25 @@ final class CoreTests: XCTestCase {
         XCTAssertGreaterThan(DiskGuard.freeBytes(at: Self.work), 0)
     }
 
-    /// Hugging Face took ~8-15 MB/s while Time Machine wrote 40-60 MB/s: unsent data grew to
-    /// 397 GB against a 20 GB cache limit and the backup failed (2026-12-09). Unsent data
-    /// counts against the drive's cache limit.
+    /// Free space is read anew each time. Foundation caches resource values on a URL, and the app
+    /// asks through the same stored URL every 3 s: the figure stayed at its first value, so the
+    /// low-space pause never fired (2026-12-14 04:07, 19 GB free by `df`, no pause; 04:19 failed).
+    func testFreeSpaceIsReadAnewThroughTheSameURL() throws {
+        let folder = Self.work.appendingPathComponent("free")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let before = DiskGuard.freeBytes(at: folder)
+        let file = folder.appendingPathComponent("fill.bin")
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: file)
+        let chunk = randomData(64)
+        for _ in 0..<32 { handle.write(chunk) }                 // 2 GiB that cannot be shared
+        try handle.synchronize(); try handle.close()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let after = DiskGuard.freeBytes(at: folder)             // the same URL value as before
+        XCTAssertLessThan(after, before - 1_000_000_000,
+                          "free space read through the same URL did not drop after writing 2 GiB: \(before) -> \(after)")
+    }
+
     /// The pause decisions near low space are written down, so a pause that did not happen can be
     /// traced (2026-12-14 02:27: 13.8 GB free, the backup went on, nothing said why).
     func testPaceDecisionsAreWrittenToARealLog() throws {
@@ -202,6 +218,9 @@ final class CoreTests: XCTestCase {
         XCTAssertNotNil(lines[0].range(of: #"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} "#, options: .regularExpression))
     }
 
+    /// Hugging Face took ~8-15 MB/s while Time Machine wrote 40-60 MB/s: unsent data grew to
+    /// 397 GB against a 20 GB cache limit and the backup failed (2026-12-09). Unsent data
+    /// counts against the drive's cache limit.
     func testBackupPausesWhenUnsentDataNearsTheCacheLimitAndResumesWhenItDrains() {
         let limit: Int64 = 20_000_000_000, plenty: Int64 = 500_000_000_000
         func pace(_ unsent: Int64, paused: Bool, free: Int64 = plenty) -> BackupPace {

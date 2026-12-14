@@ -137,7 +137,11 @@ public enum DiskGuard {
     /// Space that is free now. Finder's figure also counts what macOS could purge (local
     /// snapshots, caches): 66 GB there when only 19 GB was free.
     public static func freeBytes(at url: URL) -> Int64 {
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        // A fresh URL each time: Foundation caches resource values on a URL, and the app asks
+        // through the same stored URL every 3 s, so the answer stayed at its first value and the
+        // low-space pause never fired (2026-12-14 04:07-04:19, 19 GB free, backup failed).
+        let fresh = URL(fileURLWithPath: url.path)
+        let values = try? fresh.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         return values?.volumeAvailableCapacity.map(Int64.init) ?? .max
     }
 }
