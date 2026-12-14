@@ -325,3 +325,12 @@ yet covered.
      pipefail, and the passing test exited 1. diff's status is now ignored there. A second restore
      into a scratch folder (20:04:56) gave the same MATCH and exit 0, with no snapshot left mounted.
 - Not re-run end to end since the fixes: `run`/`after-backup` waits again at the next restore test.
+
+- **20:38 (H 9.9): no issues for the app; one Time Machine error caused by the assistant.**
+  - The backup copying at 19:38 completed at 19:59:18 (00:59Z), RESULT 0.
+  - 20:02:04 "Failed to unmount '/Volumes/Backups of hypernet 12'": "Unmount of disk15s1 blocked
+    by dissenter PID=84136", a process of the assistant's Claude Code session, which was running the
+    restore step and inspecting disk15 then. It cleared by itself.
+  - The backup now copying (2%) attached the disk at 20:19:49, and the mount completed at 20:20:28
+    (39 s), the slowest open by a backup itself so far (others 3.5-12.7 s). No rclone errors; 194 files
+    (1.38 GB) uploading; 48 cancelled uploads all sent again.
