@@ -659,3 +659,6 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   10 GB. Most of the rest: another project's temporary site copies under `/private/tmp` (90 GB in 260 folders; 13
   changed in the last hour, 6.1 GB). Not ours, not touched; the user has to decide. My stress test had left 1 GB (deleted).
   The app will pause the backup at 20 GB and resume at 25 GB, so it stays paused as long as nothing frees space.
+- **Hourly check 17:44.** No new failures, 0 NBT errors, 0 rclone errors. Backup from 16:21 copying since 17:02 (32 min finding changes):
+  7.6%, 0.24 GB; queue 86 files, 0.72 GB; 50 uploads cancelled by newer writes and sent again. hd4455 RESULT 19, last completed
+  still 05:31. Free 21.2 GB and falling. Limit 10 GB (old build; install waits for idle). Clock not started; no edge test done.
