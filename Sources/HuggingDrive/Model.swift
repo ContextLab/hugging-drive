@@ -46,6 +46,7 @@ final class AppModel: ObservableObject {
     private var lastThinned: Date?
     private var lastSnapshotLook: Date?                   // listing snapshots runs tmutil: once a minute at most
     private var timer: Timer?
+    private var lastRefit: [String: Date] = [:]
     private let loginItem: LoginItem
 
     /// `endpoint` replaces Hugging Face's address with another S3 server (demo mode and tests).
@@ -292,7 +293,11 @@ final class AppModel: ObservableObject {
             notePreparation(drive.id, nil)
             lookForImage(drive)
             let caches = store.paths.caches
+            // Each minute the cache limit is fitted again to the space free now (see refitCache).
+            let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= 60
+            if refit { lastRefit[drive.id] = Date() }
             Task.detached {
+                if refit { engine.refitCache() }
                 let status = engine.uploadStatus()
                 let free = DiskGuard.freeBytes(at: caches)
                 let fit = engine.cacheFit

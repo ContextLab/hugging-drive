@@ -1,0 +1,150 @@
+diff --git a/vfs/rc.go b/vfs/rc.go
+index e45b0b3..b1aba64 100644
+--- a/vfs/rc.go
++++ b/vfs/rc.go
+@@ -578,3 +578,50 @@ func rcQueueSetExpiry(ctx context.Context, in rc.Params) (out rc.Params, err err
+ 	err = vfs.cache.QueueSetExpiry(writeback.Handle(id), refTime, time.Duration(float64(time.Second)*expiry))
+ 	return nil, err
+ }
++
++func init() {
++	rc.Add(rc.Call{
++		Path:  "vfs/cache-max-size",
++		Fn:    rcCacheMaxSize,
++		Title: "Get or set the vfs-cache-max-size of a running VFS.",
++		Help: `
++Without a size parameter this returns the current limit of the VFS
++cache in bytes.
++
++With size=SizeSuffix the limit is changed while the VFS runs, and
++clean cache files that are not open are removed, oldest first, until
++the cache is within it. size=off or 0 removes the limit.
++
++    rclone rc vfs/cache-max-size size=40G
++
++This returns {"size": bytes}. It fails if the VFS has no cache.
++` + getVFSHelp,
++	})
++}
++
++func rcCacheMaxSize(ctx context.Context, in rc.Params) (out rc.Params, err error) {
++	vfs, err := getVFS(in)
++	if err != nil {
++		return nil, err
++	}
++	if vfs.cache == nil {
++		return nil, errors.New("this VFS has no cache (--vfs-cache-mode off)")
++	}
++	sizeString, err := in.GetString("size")
++	sizePresent := !rc.IsErrParamNotFound(err)
++	if sizePresent && err != nil {
++		return nil, err
++	}
++	delete(in, "size")
++	for k, v := range in {
++		return nil, fmt.Errorf("invalid parameter: %s=%s", k, v)
++	}
++	if sizePresent {
++		var size fs.SizeSuffix
++		if err := size.Set(sizeString); err != nil {
++			return nil, fmt.Errorf("bad size %q: %w", sizeString, err)
++		}
++		vfs.cache.SetMaxSize(size)
++	}
++	return rc.Params{"size": int64(vfs.cache.MaxSize())}, nil
++}
+diff --git a/vfs/rc_test.go b/vfs/rc_test.go
+index 3af9de8..ab66676 100644
+--- a/vfs/rc_test.go
++++ b/vfs/rc_test.go
+@@ -288,3 +288,61 @@ func TestRcStats(t *testing.T) {
+ 	assert.Equal(t, 1, out["metadataCache"].(rc.Params)["dirs"])
+ 	assert.Equal(t, vfs.Opt, out["opt"].(vfscommon.Options))
+ }
++
++func TestRcCacheMaxSize(t *testing.T) {
++	if *fstest.RemoteName != "" {
++		t.Skip("Skipping test on non local remote")
++	}
++	call := rc.Calls.Get("vfs/cache-max-size")
++	require.NotNil(t, call)
++	ctx := context.Background()
++
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeFull
++	opt.WriteBack = fs.Duration(10 * time.Millisecond)
++	r, vfs := newTestVFSOpt(t, &opt)
++	params := func(extra rc.Params) rc.Params {
++		in := rc.Params{"fs": fs.ConfigString(r.Fremote)}
++		for k, v := range extra {
++			in[k] = v
++		}
++		return in
++	}
++
++	// Three 1 MiB files are written, uploaded and closed: clean, and in the cache.
++	data := make([]byte, 1<<20)
++	for _, name := range []string{"a", "b", "c"} {
++		require.NoError(t, vfs.WriteFile(name, data, 0600))
++		time.Sleep(20 * time.Millisecond) // distinct access times, oldest first
++	}
++	diskCache := func() rc.Params { return vfs.Stats()["diskCache"].(rc.Params) }
++	require.Eventually(t, func() bool {
++		d := diskCache()
++		return d["uploadsQueued"].(int) == 0 && d["uploadsInProgress"].(int) == 0
++	}, 10*time.Second, 20*time.Millisecond)
++
++	out, err := call.Fn(ctx, params(nil))
++	require.NoError(t, err)
++	assert.Equal(t, rc.Params{"size": int64(-1)}, out) // off
++
++	out, err = call.Fn(ctx, params(rc.Params{"size": "1500000B"}))
++	require.NoError(t, err)
++	assert.Equal(t, rc.Params{"size": int64(1500000)}, out)
++	assert.Equal(t, fs.SizeSuffix(1500000), vfs.Opt.CacheMaxSize)
++	// Over the new limit, the oldest clean files were removed at once, not at the next poll.
++	assert.LessOrEqual(t, diskCache()["bytesUsed"].(int64), int64(1500000))
++	assert.Greater(t, diskCache()["bytesUsed"].(int64), int64(0))
++	assert.False(t, vfs.cache.Exists("a"), "the oldest file stays in the cache")
++	assert.True(t, vfs.cache.Exists("c"), "the newest file was removed")
++
++	_, err = call.Fn(ctx, params(rc.Params{"size": "12X"}))
++	require.ErrorContains(t, err, "bad size")
++	_, err = call.Fn(ctx, params(rc.Params{"bogus": "1"}))
++	require.ErrorContains(t, err, "invalid parameter")
++}
++
++func TestRcCacheMaxSizeNoCache(t *testing.T) {
++	r, _, call := rcNewRun(t, "vfs/cache-max-size")
++	_, err := call.Fn(context.Background(), rc.Params{"fs": fs.ConfigString(r.Fremote)})
++	require.ErrorContains(t, err, "no cache")
++}
+diff --git a/vfs/vfscache/cache.go b/vfs/vfscache/cache.go
+index ca79f22..aa9a57a 100644
+--- a/vfs/vfscache/cache.go
++++ b/vfs/vfscache/cache.go
+@@ -762,6 +762,24 @@ func (c *Cache) haveQuotas() bool {
+ 	return c.opt.CacheMaxSize > 0 || c.opt.CacheMinFreeSpace > 0
+ }
+ 
++// SetMaxSize sets the cache's size limit while it runs and empties clean
++// files that are not open, oldest first, until the cache is within it.
++//
++// size <= 0 removes the limit.
++func (c *Cache) SetMaxSize(size fs.SizeSuffix) {
++	c.mu.Lock()
++	c.opt.CacheMaxSize = size
++	c.mu.Unlock()
++	c.purgeOverQuota()
++}
++
++// MaxSize returns the cache's size limit.
++func (c *Cache) MaxSize() fs.SizeSuffix {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.opt.CacheMaxSize
++}
++
+ // Remove clean cache files that are not open until the total space
+ // is reduced below quota starting from the oldest first
+ func (c *Cache) purgeOverQuota() {

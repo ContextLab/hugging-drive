@@ -294,6 +294,20 @@ final class CoreTests: XCTestCase {
         // A chosen limit under the floor stays as chosen.
         XCTAssertEqual(fit(1, free: 0).limitGB, 1)
         XCTAssertFalse(fit(1, free: 0).limited)
+        // rclone counts a partly read 8 MiB band as the range it read, while it takes 8 MiB on
+        // disk: 68.3 GB on disk, 50.1 GB counted, 16.9 GB free, and the backup stayed paused
+        // (2026-12-14 07:51-08:38). The limit rclone gets is in its own count, so the cache ends
+        // at the on-disk size the fit allows: 50 GB on disk -> 36 GB counted, 35 GB then free.
+        let counted = DiskGuard.fitCache(chosenGB: 50, freeBytes: 16_900_000_000, cachedBytes: 68_300_000_000,
+                                         countedBytes: 50_100_000_000)
+        XCTAssertEqual(counted.limitGB, 36)
+        XCTAssertTrue(counted.limited)
+        XCTAssertEqual(counted.countedBytes, 50_100_000_000)
+        // Counted as on disk, or nothing counted yet: no change.
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 8 * gb).limitGB, 50)
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 0).limitGB, 50)
+        // Still never under the floor.
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 0, cachedBytes: 20 * gb, countedBytes: 10 * gb).limitGB, 10)
         // What the cache holds already counts as room: 2026-12-13, 61 GB cached, ~12 GB free.
         XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 48)
         XCTAssertEqual(fit(50, free: 23 * gb, cached: 61 * gb).limitGB, 50)
@@ -347,13 +361,11 @@ final class CoreTests: XCTestCase {
         let backlog = try XCTUnwrap((vfs["WriteBacklog"] as? NSNumber)?.doubleValue)
         XCTAssertEqual(maxSize, Double(fit.limitBytes), accuracy: Double(fit.limitBytes) * 0.0001)
         XCTAssertEqual(backlog, Double(fit.limitBytes / 2), accuracy: Double(fit.limitBytes) * 0.0001)
-        // rclone also empties already-uploaded files whenever the Mac's free space is under the level
-        // a paused backup resumes at. Its size limit counts only the ranges it read, while a partly
-        // read 8 MiB band holds 8 MiB on APFS: 64.5 GB on disk against 50.1 GB counted, and backups
-        // stayed paused at 16.9 GB free with 68 GB of uploaded data cached (2026-12-14 07:51-08:38).
-        XCTAssertTrue(command.contains("--vfs-cache-min-free-space \(DiskGuard.resumeFreeBytes)B"), String(command))
-        let minFree = try XCTUnwrap((vfs["CacheMinFreeSpace"] as? NSNumber)?.doubleValue)
-        XCTAssertEqual(minFree, Double(DiskGuard.resumeFreeBytes), accuracy: Double(DiskGuard.resumeFreeBytes) * 0.0001)
+        // No free-space limit: with other use keeping this Mac near 25 GB free, rclone's
+        // --vfs-cache-min-free-space 25 GB emptied the whole cache (4 GB at 14:08, 0 at 14:44),
+        // every piece Time Machine touched came from the bucket, and two backups failed
+        // (2026-12-14 14:11 and 14:50). The app fits the size limit instead (refitCache).
+        XCTAssertFalse(command.contains("--vfs-cache-min-free-space"), String(command))
     }
 
     /// `tmutil status` during a real backup into a bucket (2026-12-09 13:44).
@@ -681,6 +693,37 @@ final class CoreTests: XCTestCase {
     /// limit needs the room. rclone's default dropped every file not read for an hour: Time
     /// Machine backs up hourly, found the pieces of its disk gone each time, and on
     /// 2026-12-12 16:09 gave up waiting while ~1 s fetches brought them back ("missing band 0").
+    /// The cache limit changes while the drive runs (rclone patch 04, vfs/cache-max-size), and
+    /// rclone empties uploaded files at once to fit it: how the app keeps 25 GB free without
+    /// emptying the whole cache or remounting under Time Machine.
+    func testCacheLimitChangesWhileMounted() throws {
+        let drive = self.drive("refit")
+        let engine = try engine("refit", drive: drive)
+        engine.extraArguments = ["--vfs-cache-poll-interval", "2s"]   // rclone counts its cache at each poll
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        for name in ["a", "b", "c"] {
+            try randomData(8).write(to: engine.mountPoint.appendingPathComponent("\(name).bin"))
+        }
+        wait("uploaded", seconds: 90) {
+            engine.uploadStatus()?.unsentBytes == 0
+                && ["a", "b", "c"].allSatisfy { FileManager.default.fileExists(atPath: self.store.appendingPathComponent("\($0).bin").path) }
+        }
+        wait("counted", seconds: 30) { (engine.uploadStatus()?.cacheBytes ?? 0) >= 3 * 8 * 1_048_576 }
+
+        XCTAssertEqual(engine.setCacheLimit(bytes: 10_000_000), 10_000_000)
+        let after = try XCTUnwrap(engine.uploadStatus()).cacheBytes
+        XCTAssertLessThanOrEqual(after, 10_000_000, "rclone did not empty the cache to the new limit")
+        // The files are still the drive's, read back from the bucket.
+        XCTAssertEqual(try Data(contentsOf: engine.mountPoint.appendingPathComponent("a.bin")).count, 8 * 1_048_576)
+
+        // refitCache applies the fit for the space free now, in rclone's count.
+        let fit = try XCTUnwrap(engine.refitCache())
+        XCTAssertEqual(engine.setCacheLimit(bytes: nil), fit.limitBytes)
+        XCTAssertEqual(engine.cacheFit, fit)
+    }
+
     func testCachedFilesStayUntilTheCacheNeedsTheRoom() throws {
         let drive = self.drive("keep")
         let piece = randomData(8)
@@ -710,10 +753,7 @@ final class CoreTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: record).write(to: meta)
 
         let second = try engine("keep", drive: drive)
-        // The cleaner runs every minute. This test is about age alone: rclone also empties uploaded
-        // files while the Mac is under 25 GB free (--vfs-cache-min-free-space), and the test Mac can
-        // be (14 GB free, 2026-12-14 08:43), so that limit is off here; the later flag wins.
-        second.extraArguments = ["--vfs-cache-poll-interval", "2s", "--vfs-cache-min-free-space", "off"]
+        second.extraArguments = ["--vfs-cache-poll-interval", "2s"]   // the cleaner runs every minute
         let log = paths("keep").log(for: drive)
         let before = DriveEngine.size(of: log)
         second.start()

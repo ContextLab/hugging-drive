@@ -61,9 +61,11 @@ public struct CacheFit: Equatable {
     public var chosenGB: Int
     public var limitGB: Int
     public var freeBytes: Int64          // free on the Mac when the drive mounted
-    public var cachedBytes: Int64        // what the drive's cache held then
-    public init(chosenGB: Int, limitGB: Int, freeBytes: Int64, cachedBytes: Int64) {
+    public var cachedBytes: Int64        // what the drive's cache held then, on disk
+    public var countedBytes: Int64?      // the same, as rclone counts it against its limit
+    public init(chosenGB: Int, limitGB: Int, freeBytes: Int64, cachedBytes: Int64, countedBytes: Int64? = nil) {
         self.chosenGB = chosenGB; self.limitGB = limitGB; self.freeBytes = freeBytes; self.cachedBytes = cachedBytes
+        self.countedBytes = countedBytes
     }
     public var limited: Bool { limitGB < chosenGB }
     public var limitBytes: Int64 { Int64(limitGB) * 1_000_000_000 }
@@ -115,11 +117,22 @@ public enum DiskGuard {
     /// free once the cache is full, whichever is smaller. What the drive's cache already holds
     /// counts as room, since it is within the limit. Never under `cacheFloorGB` unless chosen
     /// so. In whole GB, rounded down, so the card and rclone use the same number.
-    public static func fitCache(chosenGB: Int, freeBytes: Int64, cachedBytes: Int64) -> CacheFit {
+    ///
+    /// `countedBytes` is what rclone counts the cache as holding, when known. rclone counts a
+    /// partly read 8 MiB band as the range it read, while it takes 8 MiB on disk (68.3 GB on disk,
+    /// 50.1 GB counted, 2026-12-14), so the limit is scaled by counted / on disk to end at the
+    /// on-disk size wanted.
+    public static func fitCache(chosenGB: Int, freeBytes: Int64, cachedBytes: Int64,
+                                countedBytes: Int64? = nil) -> CacheFit {
         let room = max(0, freeBytes) + max(0, cachedBytes) - resumeFreeBytes
         let roomGB = room > 0 ? Int(room / 1_000_000_000) : 0
-        let limit = min(chosenGB, max(roomGB, cacheFloorGB))
-        return CacheFit(chosenGB: chosenGB, limitGB: limit, freeBytes: freeBytes, cachedBytes: cachedBytes)
+        var onDiskGB = min(chosenGB, max(roomGB, cacheFloorGB))
+        if let counted = countedBytes, counted > 0, cachedBytes > counted {
+            onDiskGB = Int(Double(onDiskGB) * Double(counted) / Double(cachedBytes))
+        }
+        let limit = min(chosenGB, max(onDiskGB, cacheFloorGB))
+        return CacheFit(chosenGB: chosenGB, limitGB: limit, freeBytes: freeBytes, cachedBytes: cachedBytes,
+                        countedBytes: countedBytes)
     }
 
     /// What the files under `folder` take on disk; 0 when it does not exist.

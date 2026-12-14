@@ -560,7 +560,8 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   dropped the share at 14:15:56 and a new backup began 14:16 (FindingBackupVol 14:16:02, open to
   PreparingSourceVolumes 14:34:32, 18 min). Last completed still 05:31. Uploads drained (1 file).
   - Not the app's pause: `backup-pace.log` shows only "keep" at 14:11:19 and 14:11:52 (free 25.0 GB). But
-    the log has a 33 s gap there (it writes every 3 s), so the app's refresh stalled too.
+    the log has a 33 s gap there. Corrected 14:5x: that is not a stall; the log is written only while
+    free space is under 25 GB, and free sat at 25.0-25.1 GB (watcher), so most refreshes wrote nothing.
   - Samba (smbd started 08:49): "ignore NBT[0x72|0x79|0x35] msg" at 13:32:12 (the same signature as the
     00:17 failure), then new connections 13:32:58/13:33:00 and 13:51:06/13:51:51, each followed by
     "scavenger_timer: Failed to cleanup open global ... NT_STATUS_CANNOT_DELETE" for about 100 files: the
@@ -570,3 +571,26 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   - Not checked yet: the macOS SMB client's side (no smbfs lines found by the simple log search); whether
     reads of bands evicted by the new 25 GB free-space level stall smbd long enough for the client to
     reset (eviction began about 11:18). Next step: raise smbd's log level to see each reconnect's reason.
+
+## 2026-12-14 afternoon: new goal and the cache fix reworked
+
+The user (15:0x): "get to 24 hours of hourly monitoring with no issues or errors, including testing restore
+from backup, disabling internet temporarily, and simulating other edge cases." Also: "fix all issues you see".
+
+- **14:50: a second backup failed (RESULT 26, 21 min in).** diskimagesiod: "Error writing file ... returned -1
+  with errno: 6" (ENXIO) on the outer image (on the NFS mount), "Encountered an irrecoverable I/O error",
+  image terminated, share gone. rclone logged no write error (go-nfs logs "Error writing" on a failed write,
+  and none were logged); the NFS mount is `hard`, no deadtimeout. Where ENXIO comes from is still unknown.
+- **Cause found for the run of failures: my 08:46 change.** rclone's cache cleaner log: total size 3.97 GiB at
+  14:08, 2.06 at 14:26, 72 MiB at 14:35, 0 at 14:44-14:47. With other use of the Mac keeping free space
+  near 25 GB, `--vfs-cache-min-free-space 25G` emptied everything not open, so every piece Time Machine
+  touched came from the bucket. Failures followed at 14:11 and 14:50. Before it (cache ~50 GB) backups
+  completed (01:47, 05:31).
+- **Fix:** removed the flag. New rclone patch 04 adds `vfs/cache-max-size` (get or set the running VFS's
+  limit; it empties uploaded files, oldest first, at once). The app calls `refitCache()` every minute: the
+  mount-time fit (leave 25 GB free, never under 10 GB) computed again with what rclone counts
+  (`bytesUsed`) and scaled by counted / on-disk (68.3 GB on disk vs 50.1 counted at 07:51 gives 36 GB).
+  Tests: Go `TestRcCacheMaxSize` (3 files, limit 1.5 MB: oldest two removed, newest kept) and
+  `TestRcCacheMaxSizeNoCache`; Swift `testCacheLimitChangesWhileMounted` (real mount, limit set to 10 MB,
+  cache empties at once, file still reads back) and the 07:51 numbers in `testCacheLimitFitsTheFreeSpaceAtMount`.
+- smbd's log level was raised to 3 at 14:59 with `smbcontrol` (no restart) to catch the next reset's reason.

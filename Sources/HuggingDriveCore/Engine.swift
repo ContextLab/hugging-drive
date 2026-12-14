@@ -203,11 +203,35 @@ public final class DriveEngine {
             unsentBytes: unsent)
     }
 
+    /// The running cache's size limit, in bytes; with `bytes`, sets it first, and rclone empties
+    /// uploaded files, oldest first, until the cache fits (rclone patch 04). nil if rclone does
+    /// not answer.
+    @discardableResult
+    public func setCacheLimit(bytes: Int64?) -> Int64? {
+        let parameters: [String: Any] = bytes.map { ["size": "\($0)B"] } ?? [:]
+        return (control("vfs/cache-max-size", parameters)?["size"] as? NSNumber)?.int64Value
+    }
+
+    /// Fit the cache limit to the space free now, as at mount but in rclone's own count of what
+    /// the cache holds, and give it to the running rclone. The app calls this every minute:
+    /// other use of the Mac took free space to 16.9 GB with 68 GB cached and a backup paused
+    /// (2026-12-14 07:51); rclone's free-space limit instead emptied the whole cache (14:44).
+    @discardableResult
+    public func refitCache() -> CacheFit? {
+        guard let counted = uploadStatus()?.cacheBytes else { return nil }
+        let folder = paths.cache(for: drive)
+        let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: folder),
+                                     cachedBytes: DiskGuard.bytesOnDisk(in: folder), countedBytes: counted)
+        guard setCacheLimit(bytes: fit.limitBytes) == fit.limitBytes else { return nil }
+        queue.sync { _cacheFit = fit }
+        return fit
+    }
+
     /// The options the running rclone uses, as it reports them.
     func runningOptions() -> [String: Any]? { control("options/get") }
 
     /// One call to rclone's control port; nil if rclone is not running or does not answer.
-    private func control(_ command: String) -> [String: Any]? {
+    private func control(_ command: String, _ parameters: [String: Any] = [:]) -> [String: Any]? {
         let port = queue.sync { controlPort }
         guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)/\(command)") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 5)
@@ -215,7 +239,7 @@ public final class DriveEngine {
         let login = Data("hd:\(controlPassword)".utf8).base64EncodedString()
         request.setValue("Basic \(login)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("{}".utf8)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: parameters)
         let semaphore = DispatchSemaphore(value: 0)
         var answer: [String: Any]?
         URLSession(configuration: .ephemeral).dataTask(with: request) { data, response, _ in
@@ -376,11 +400,6 @@ public final class DriveEngine {
             // and paces uploads by (seen 2026-12-11: "Cache: 21.5 GB of 20 GB").
             // The limit fitted to the free space at this mount, not always the one chosen.
             "--vfs-cache-max-size", Self.cacheLimitArgument(gigabytes: fit.limitGB),
-            // Also empty already-uploaded files whenever this Mac's free space is under the level
-            // a paused backup resumes at. The size limit counts only the ranges rclone read, while
-            // a partly read 8 MiB band takes 8 MiB on APFS: 64.5 GB on disk against 50.1 GB
-            // counted, and backups stayed paused at 16.9 GB free (2026-12-14 07:51-08:38).
-            "--vfs-cache-min-free-space", "\(DiskGuard.resumeFreeBytes)B",
             // Only the size limit empties the cache, least recently read first. rclone's default
             // also dropped every file not read for an hour: Time Machine backs up hourly, found the
             // pieces of its disk gone each time and, on 2026-12-12 16:09, gave up waiting while
