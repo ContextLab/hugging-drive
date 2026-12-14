@@ -416,3 +416,14 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   - Not ruled out: the user ran `sudo du -xhd1 /System/Volumes/Data` from about 00:16 (it reads every
     file on the Data volume; `-x` keeps it off the SMB and NFS mounts). Raising Samba's log level would
     show the next one in detail.
+
+- **01:0x: where this Mac's disk space went (asked by the user).** `sudo du -xhd1 /System/Volumes/Data`
+  (run by the user) adds up to about 1.47 TB outside `/private`, against 1.92 TB consumed. `/private`
+  reads 6.4 TiB only because `du` counts APFS clones in full: 4,159 copies of Chrome in
+  `/private/var/folders/tp/.../X/com.google.Chrome.code_sign_clone`, made since 2026-12-07, a new one
+  every few minutes. They come from another project's script (`scripts/play/campaign-driver.mjs`,
+  started from a shell at 00:45) that keeps launching headless Chrome (profile `T/rook-*`). Copies
+  older than 30 minutes were deleted (4,089). Free space did not rise: 57.6 GB before, 50.2 GB after,
+  because the local snapshots taken at 23:11 and 00:23 still hold the deleted copies' blocks, and the
+  running backup keeps writing to the cache. How much the cleanup frees (estimated at most ~380 GB)
+  will only show once those snapshots go.
