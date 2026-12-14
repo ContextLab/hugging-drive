@@ -25,6 +25,10 @@ public struct Drive: Codable, Equatable, Identifiable {
     public var name: String           // what the user sees
     public var namespace: String      // Hugging Face user or organization
     public var bucket: String
+    /// A folder inside the bucket ("macs/alice"), so several Macs can each keep their own drive
+    /// (and backup disk) in one bucket. Nil: the whole bucket. Lists saved before folders existed
+    /// have no such key and load as whole-bucket drives.
+    public var folder: String?
     public var cacheLimitGB: Int      // most local disk the drive may use for its cache
     /// 50 GB: with 20 GB, a backup paused for uploads every 15-20 min of copying, and each
     /// resume cost Time Machine 10-30 min (2026-12-11).
@@ -35,17 +39,36 @@ public struct Drive: Codable, Equatable, Identifiable {
     public var endpoint: String?
 
     public init(id: String = UUID().uuidString, name: String, namespace: String, bucket: String,
+                folder: String? = nil,
                 cacheLimitGB: Int = Drive.defaultCacheLimitGB, mountAtLogin: Bool = true,
                 backup: BackupImage? = nil, endpoint: String? = nil) {
         self.id = id; self.name = name; self.namespace = namespace; self.bucket = bucket
+        self.folder = folder
         self.cacheLimitGB = cacheLimitGB; self.mountAtLogin = mountAtLogin
         self.backup = backup; self.endpoint = endpoint
     }
 
+    /// The bucket, "owner/bucket". Privacy, keys, the token form and the endpoint go by this,
+    /// whatever folder the drive is.
     public var bucketID: String { "\(namespace)/\(bucket)" }
+    /// What the drive shows: "owner/bucket", or "owner/bucket/folder".
+    public var location: String { folder.map { "\(bucketID)/\($0)" } ?? bucketID }
+    /// The path rclone is given after "HD:": the bucket, or the folder inside it.
+    public var remotePath: String { folder.map { "\(bucket)/\($0)" } ?? bucket }
     public var resolvedEndpoint: String { endpoint ?? "https://\(namespace.lowercased()).s3.hf.co" }
 
-    /// Split "username/bucket" (an hf:// or https:// link to a bucket also works).
+    /// True when the two drives would show some of the same files: one is the other, or lies
+    /// inside it. Two such mounts on one Mac would each keep and upload their own copies.
+    /// Owners and buckets are compared without case, since Hugging Face names are not told apart
+    /// by it; folders are compared exactly, as the bucket stores them.
+    public func overlaps(_ other: Drive) -> Bool {
+        guard namespace.lowercased() == other.namespace.lowercased(),
+              bucket.lowercased() == other.bucket.lowercased() else { return false }
+        let mine = folder?.split(separator: "/") ?? [], theirs = other.folder?.split(separator: "/") ?? []
+        let shorter = min(mine.count, theirs.count)
+        return Array(mine.prefix(shorter)) == Array(theirs.prefix(shorter))
+    }
+
     /// Hugging Face's new-token form, filled in for one bucket: a fine-grained token that may
     /// read and write that bucket and nothing else. Opening it creates nothing; the person
     /// reviews the form and clicks Create token there.
@@ -61,17 +84,22 @@ public struct Drive: Codable, Equatable, Identifiable {
         return parts.url!
     }
 
-    public static func parseBucketID(_ text: String) throws -> (namespace: String, bucket: String) {
+    /// Split "owner/bucket" or "owner/bucket/folder[/sub...]" (an hf:// or https:// link to a
+    /// bucket also works). Every part uses letters, digits, "-", "_" and "."; none may be empty,
+    /// and a folder part may not be "." or "..".
+    public static func parseBucketID(_ text: String) throws -> (namespace: String, bucket: String, folder: String?) {
         var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         for prefix in ["hf://buckets/", "https://huggingface.co/buckets/", "huggingface.co/buckets/"] {
             if value.hasPrefix(prefix) { value.removeFirst(prefix.count) }
         }
         let parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-        guard parts.count == 2,
-              parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) })
+        guard parts.count >= 2,
+              parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains) }),
+              !parts.dropFirst(2).contains(where: { $0 == "." || $0 == ".." })
         else { throw DriveError.invalidBucket(text) }
-        return (parts[0], parts[1])
+        let folder = parts.count > 2 ? parts.dropFirst(2).joined(separator: "/") : nil
+        return (parts[0], parts[1], folder)
     }
 }
 

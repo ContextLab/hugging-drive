@@ -270,6 +270,10 @@ public final class DriveEngine {
     }
 
     /// Try to list the bucket. Returns nil when it opens, or what the storage service said.
+    /// For a folder drive this lists the bucket too, not the folder: keys are given per bucket,
+    /// and a folder nobody has written to yet does not exist in the bucket (S3 has no empty
+    /// folders), which a service may answer with "not found". Such a folder mounts as an empty
+    /// drive (rclone takes a missing folder for an empty one) and is made by the first file.
     public static func openProblem(_ drive: Drive, with credentials: Credentials,
                                    log: URL? = nil) throws -> String? {
         guard let rclone = Shell.rclone else { throw DriveError.rcloneNotInstalled }
@@ -346,7 +350,7 @@ public final class DriveEngine {
         let launch = Process()
         launch.executableURL = URL(fileURLWithPath: rclone)
         launch.arguments = [
-            "nfsmount", "HD:\(drive.bucket)", mountPoint.path,
+            "nfsmount", "HD:\(drive.remotePath)", mountPoint.path,
             "-o", "locallocks",                           // disk images need file locks
             // rclone opens the file and saves its cache record for every NFS request. At the
             // default 32 KB that is ~32,000 of each per GB (each also inspected by any
@@ -449,7 +453,7 @@ public final class DriveEngine {
     /// it (the app was force-quit), and a dead mount point that would block the next mount.
     /// Stopping that rclone loses nothing: its pending uploads are in the cache.
     private func forceUnmountIfStale() {
-        let leftovers = Self.mountProcesses(bucket: drive.bucket, mountPoint: mountPoint.path)
+        let leftovers = Self.mountProcesses(remote: drive.remotePath, mountPoint: mountPoint.path)
         if !leftovers.isEmpty { releaseBackup(); unmountDirectly() }
         for pid in leftovers { kill(pid, SIGKILL) }
         if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path], timeout: 20) }
@@ -483,10 +487,12 @@ public final class DriveEngine {
         if isMounted { Shell.run("/sbin/umount", ["-f", mountPoint.path], timeout: 20) }
     }
 
-    /// Process ids of every rclone serving this mount point, whoever started it.
-    public static func mountProcesses(bucket: String, mountPoint: String) -> [Int32] {
+    /// Process ids of every rclone serving this mount point, whoever started it. `remote` is the
+    /// drive's `remotePath`; the space after it in the match keeps "bucket" from matching a
+    /// mount of "bucket/folder" and the other way round.
+    public static func mountProcesses(remote: String, mountPoint: String) -> [Int32] {
         let listing = Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output
-        let wanted = "nfsmount HD:\(bucket) \(mountPoint) "
+        let wanted = "nfsmount HD:\(remote) \(mountPoint) "
         return listing.split(separator: "\n").compactMap { line in
             guard line.contains("rclone"), line.contains(wanted) else { return nil }
             return Int32(line.split(separator: " ").first ?? "")

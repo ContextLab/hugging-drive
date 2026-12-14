@@ -172,7 +172,7 @@ struct DriveDetail: View {
                 DriveIcon(size: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(drive.name).font(.system(size: 21, weight: .semibold))
-                    Text("\(drive.bucketID)  ·  private").font(.system(size: 12.5, design: .monospaced))
+                    Text("\(drive.location)  ·  private").font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(.secondary).textSelection(.enabled)
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
@@ -419,8 +419,8 @@ struct AddDriveSheet: View {
                 }
             }
             field("Bucket") {
-                TextField("username/bucket", text: $bucket).font(.system(.body, design: .monospaced))
-                hint("The bucket must be private. Hugging Drive will not mount a public one.")
+                TextField("username/bucket or username/bucket/folder", text: $bucket).font(.system(.body, design: .monospaced))
+                hint("The bucket must be private. Hugging Drive will not mount a public one. Add a folder after the bucket name to make the drive that folder only (it need not exist yet); several Macs can then back up to one bucket, each to its own folder.")
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Keys").font(.system(size: 12.5, weight: .semibold))
@@ -463,7 +463,7 @@ struct AddDriveSheet: View {
         .padding(.horizontal, 28).padding(.vertical, 24)
         .frame(width: 480)
         .sheet(isPresented: $fetchingKeys) {
-            KeyFetcherSheet(bucket: try? Drive.parseBucketID(bucket)) { access, secret in accessKey = access; secretKey = secret }
+            KeyFetcherSheet(bucket: (try? Drive.parseBucketID(bucket)).map { ($0.namespace, $0.bucket) }) { access, secret in accessKey = access; secretKey = secret }
         }
     }
 
