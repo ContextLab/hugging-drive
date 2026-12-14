@@ -150,7 +150,7 @@ Drives:
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - The automatic key pick-up in **Get Keys From Hugging Face…** has been tested against a stand-in page only; entering the two keys by hand is the tested path.
 - Whether a token limited to a single bucket can reach a bucket that sits in a resource group has not been tested.
-- Folder drives have been tested against rclone's own S3 server (`rclone serve s3`), not yet against Hugging Face.
+- Folder drives have been tested against rclone's own S3 server (`rclone serve s3`) and, with `scripts/hf-folder-check.sh`, against a Hugging Face bucket: a folder that did not exist yet listed as empty, mounted, took files that read back the same and landed only inside it. A Time Machine backup into a folder drive has not been run yet.
 - Keys are per bucket, not per folder. Anyone whose keys can write the bucket can also delete or overwrite the files in every folder of it, including other Macs' backup disks. Those disks are encrypted, so they cannot read them.
 
 Time Machine backups:

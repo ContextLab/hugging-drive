@@ -21,4 +21,11 @@ Goal: several lab Macs back up to one bucket, each to its own folder (`owner/buc
 
 ## Not done
 
-- Not tested against Hugging Face itself (no test bucket/keys used; real drives' keys not touched).
+- Not tested against Hugging Face by the implementing agent. Tested afterwards by the main session
+  (2026-12-13 21:29 and 21:30, `scripts/hf-folder-check.sh`, contextlab/hypernet-backup, keys from the
+  existing drive's keychain entries, never printed): `lsf` of a folder that did not exist returned
+  nothing and exit 0; `nfsmount` of it mounted with 0 entries; a 3 MB random file and `sub/a.txt`
+  written there read back the same from the mount and from the bucket (`rclone cat | cmp`); the
+  bucket top did not get them; `purge` removed the folder (its only ERROR, GetBucketVersioning 501,
+  is from purge, which the app does not use).
+- Not yet run: a Time Machine backup into a folder drive, and adding one through the app's window.
