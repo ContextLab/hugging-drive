@@ -662,3 +662,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - **Hourly check 17:44.** No new failures, 0 NBT errors, 0 rclone errors. Backup from 16:21 copying since 17:02 (32 min finding changes):
   7.6%, 0.24 GB; queue 86 files, 0.72 GB; 50 uploads cancelled by newer writes and sent again. hd4455 RESULT 19, last completed
   still 05:31. Free 21.2 GB and falling. Limit 10 GB (old build; install waits for idle). Clock not started; no edge test done.
+- **17:47 pause at 19.9 GB free (intended), then 4e3a020 installed.** Quit 187 s, new app 17:50:11, share up 17:55:27 (315 s: the backup
+  disk opens slowly from the bucket). Limit checked live: 25.4 GB free + 9.6 GB cache - 25 GB reserve = 10 GB on disk, sent to rclone as
+  8.78 GB. As designed; it can rise only with more free space. Samba now logs in `~/Library/Logs/HuggingDrive/hd4455`.
+  **CLOCK_START = 2026-12-14 17:55:27.** Open: the other project's files still fill the disk (user asked), next fix: companion files.
