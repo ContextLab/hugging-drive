@@ -542,3 +542,10 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   cancelled PutObjects (a band rewritten while uploading, sent again), as the health script counts them.
   - Watch: the backup begun 09:23 is slow: 11.6% and 2.0 GB after 100 min of copying (rclone uploads
     16 MB/s). Last completed still 05:31.
+
+- **12:38 (H 3.9): no new fault; no pause since 09:21; free held at 24.7-26 GB by eviction.** The backup begun
+  09:23 is at 27.7%, 3.07 GB copied (11.6% / 2.0 GB at 11:38). Uploads 555 files (4.66 GB), no errors.
+  - Watch (slow backup): in the last hour rclone uploaded 4075 bands (~34 GB at 8 MiB each) and evicted 3800
+    files ("RemoveNotInUse") while Time Machine's copied bytes rose ~1 GB. rclone's own cache count is only
+    ~19.8 GiB; eviction is driven by the free-space level. Unknown yet: whether this is write amplification
+    (small writes spread over many 8 MiB bands, each re-uploaded whole) or re-reads of evicted bands.
