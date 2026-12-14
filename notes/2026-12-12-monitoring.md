@@ -388,3 +388,14 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   and relaunch; the drive was mounted again 200 s later. At 23:06, 39 GB was free (about 28 GB freed
   between 22:58 and 23:06; I don't know by what), so the cache fit kept 50 GB:
   `--vfs-cache-max-size 50000000000B --vfs-write-backlog 25000000000B`. Time Machine idle; 3 local snapshots.
+
+- **23:38 (H 0.9 on the 22:45 clock): no new app issue; two failures from the manual install.**
+  - 23:01:06 BACKUP_FAILED_DISCONNECTED_DISK_IMAGE (70), underlying code 22, "Elapsed time: About 2 hours":
+    the quitting app stopped the backup (planned).
+  - 23:01:41 BACKUP_FAILED_TARGETVOL_READONLY (8), "About 5 seconds": Time Machine tried again while the
+    share was going away ("open failed, error: 13 Perm"). It happened between the old app quitting and
+    the new one starting. Not fixed: it comes from installing by hand. The in-app update's path
+    (21:10) did not show it.
+  - A backup started on the new app (snapshot 23:11) and is copying (324 MB). Last completed is still 19:59.
+    No rclone errors; 564 files (4.63 GB) uploading. Free space 22 GB (`df`, Data volume): the new 20 GB
+    pause level is close.
