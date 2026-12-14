@@ -433,3 +433,8 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   (25 GB), so writes wait for uploads. No rclone errors. Free space falling (watcher: 31.3 GB, lowest
   so far tonight on the new app); the local snapshots of 23:11 and 00:23 hold the deleted cache pieces
   and Chrome clones. The 20 GB pause has not been reached yet. Last completed still 19:59.
+
+- **02:09: backup completed at 01:47:59, RESULT 0**, the first since 19:59 and the first on the low-disk fix
+  (688eb0a). Copying ran 00:35-01:48, ThinningPostBackup to 02:00. Free space at its end 25.9 GB, 20.3 GB at
+  02:09 (still falling while uploads drain; the 23:11 and 00:23 snapshots remain). The 20 GB pause was
+  never reached during the backup, so it is still untested on a live backup.
