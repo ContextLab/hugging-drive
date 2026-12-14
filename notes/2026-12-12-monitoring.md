@@ -549,3 +549,7 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
     files ("RemoveNotInUse") while Time Machine's copied bytes rose ~1 GB. rclone's own cache count is only
     ~19.8 GiB; eviction is driven by the free-space level. Unknown yet: whether this is write amplification
     (small writes spread over many 8 MiB bands, each re-uploaded whole) or re-reads of evicted bands.
+
+- **13:38 (H 4.9): no new fault; no pause since 09:21; free 25.0-25.1 GB (eviction).** The backup begun 09:23 sped
+  up: 44.8% and 8.4 GB copied (27.7% / 3.07 GB at 12:38, so +5.4 GB this hour). Uploads 310 files (2.12 GB),
+  no errors. Last completed still 05:31.
