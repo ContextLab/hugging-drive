@@ -647,3 +647,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - **16:25: full suite passes** (63 core, 1 skipped; 13 app), run from 16:19 to 16:25 after the disk check had ended, so the two app
   failures at 15:52 did come and go with it. The app started the next backup by itself at 16:21:50. Install waits
   until Time Machine is idle.
+- **16:26: 4e3a020 committed, pushed and built.** A waiting script installs it when Time Machine next goes idle
+  (scratchpad `install-when-idle.sh`, log `install.log`); then set CLOCK_START. The 16:21 backup reused the disk the
+  crashed one had left attached, skipped the long check and got past mounting at 16:27. At 16:24:35 Time Machine's write test
+  of the disk timed out (29.4 MB written); it went on.
