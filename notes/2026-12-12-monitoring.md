@@ -363,3 +363,19 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   PreparingSourceVolumes 2 min, FindingChanges 5 min, copying from 21:27:18, 10.5 min after the start.
   App 1820d0f; no rclone errors; 821 files (6.89 GB) uploading; 3 cancelled uploads waiting to be sent
   again. Extra rclone processes at 21:36 were the test suite's own mounts.
+
+- **22:38 (H 11.9): ISSUE, clock restarted.** The resumed backup failed at 21:57 after about 39 min:
+  - 21:57:16 `deleted` (macOS cache_delete): "processLowDiskVolume: CD_NEAR_LOW_DISK_EVENT", "Purging ... to
+    Desirable (3026080563 bytes)", "CACHE_DELETE_FREESPACE_GOAL" = 14817637171. So about 11.8 GB was free.
+  - 21:57:18 backupd: "Failing in-progress backup: space-based purge is removing its Time Machine local
+    reference snapshot 'com.apple.TimeMachine.2026-12-13-181826.local'"; then
+    BACKUP_FAILED_DISCONNECTED_LOCAL_SNAPSHOT (71), recorded as RESULT 70.
+  - The purge was macOS's own, not the app's `tmutil thinlocalsnapshots` (no such call in the log).
+  - Why so little space: the disk had about 23 GB free before (1.8 TB disk). The drive's cache is 61 GB
+    (`vfs` 59 GB, `serve-nfs-handle-cache-disk` 2.0 GB), over its 50 GB limit, because 13.35 GB was
+    waiting to upload and rclone evicts only uploaded files not in use.
+  - The app's guard pauses backups below 5 GB free (`DiskGuard.minimumFreeBytes`) and thins snapshots
+    below 15 GB. macOS purged at about 14.8 GB, before the app's pause could act.
+  - Time Machine started a new backup at once; it is copying (2.58 GB). Upload queue 1592 files (13.35 GB).
+  - Fix: not made yet. Raising the pause threshold or sizing the cache to the free space is a
+    trade-off, so it was put to the user.
