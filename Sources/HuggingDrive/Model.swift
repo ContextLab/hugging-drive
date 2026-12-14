@@ -101,15 +101,15 @@ final class AppModel: ObservableObject {
     /// for the sheet when something is wrong, or nil when the drive was added.
     func addDrive(bucketText: String, accessKey: String, secretKey: String,
                   cacheLimitGB: Int, mountAtLogin: Bool) async -> String? {
-        let parsed: (namespace: String, bucket: String)
+        let parsed: (namespace: String, bucket: String, folder: String?)
         do { parsed = try Drive.parseBucketID(bucketText) }
         catch { return error.localizedDescription }
         guard rcloneInstalled else { return DriveError.rcloneNotInstalled.localizedDescription }
-        if drives.contains(where: { $0.namespace == parsed.namespace && $0.bucket == parsed.bucket }) {
-            return "That bucket is already one of your drives."
-        }
-        let drive = Drive(name: uniqueName(parsed.bucket), namespace: parsed.namespace, bucket: parsed.bucket,
+        let base = parsed.folder.map { String($0.split(separator: "/").last!) } ?? parsed.bucket
+        let drive = Drive(name: uniqueName(base), namespace: parsed.namespace, bucket: parsed.bucket,
+                          folder: parsed.folder,
                           cacheLimitGB: cacheLimitGB, mountAtLogin: mountAtLogin, endpoint: endpoint)
+        if let problem = overlapProblem(drive) { return problem }
         let onHuggingFace = endpoint == nil
         let credentials = Credentials(accessKey: accessKey.trimmingCharacters(in: .whitespacesAndNewlines),
                                       secretKey: secretKey.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -131,6 +131,20 @@ final class AppModel: ObservableObject {
         selection = drive.id
         mount(drive)
         return nil
+    }
+
+    /// Two drives on this Mac over the same files (the same place, or one inside the other) would
+    /// each keep and upload their own copies of them, so a new drive may not overlap one.
+    private func overlapProblem(_ new: Drive) -> String? {
+        guard let old = drives.first(where: { $0.overlaps(new) }) else { return nil }
+        let reason = "Two drives over the same files would each keep and upload their own copies of them. Remove that drive first, or choose a folder outside it."
+        if old.location.lowercased() == new.location.lowercased() {
+            return new.folder == nil ? "That bucket is already one of your drives." : "That folder is already one of your drives."
+        }
+        if (old.folder?.count ?? 0) > (new.folder?.count ?? 0) {
+            return "\(new.location) holds the drive \u{201C}\(old.name)\u{201D} (\(old.location)), which is already on this Mac. \(reason)"
+        }
+        return "\(new.location) is inside the drive \u{201C}\(old.name)\u{201D} (\(old.location)), which is already on this Mac. \(reason)"
     }
 
     private func uniqueName(_ base: String) -> String {

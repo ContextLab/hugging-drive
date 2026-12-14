@@ -90,7 +90,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try Drive.parseBucketID("alice/backups").namespace, "alice")
         XCTAssertEqual(try Drive.parseBucketID(" hf://buckets/alice/my-data ").bucket, "my-data")
         XCTAssertEqual(try Drive.parseBucketID("https://huggingface.co/buckets/Org/b.1").namespace, "Org")
-        for bad in ["alice", "alice/", "/b", "a/b/c", "a b/c", ""] {
+        for bad in ["alice", "alice/", "/b", "a b/c", ""] {
             XCTAssertThrowsError(try Drive.parseBucketID(bad), bad)
         }
         XCTAssertEqual(Drive(name: "x", namespace: "My-Org", bucket: "b").resolvedEndpoint,
@@ -684,20 +684,20 @@ final class CoreTests: XCTestCase {
         first.start()
         wait("mount") { first.state == .mounted }
         let mountPoint = first.mountPoint.path
-        let orphans = DriveEngine.mountProcesses(bucket: "testbucket", mountPoint: mountPoint)
+        let orphans = DriveEngine.mountProcesses(remote: "testbucket", mountPoint: mountPoint)
         XCTAssertEqual(orphans.count, 1)
         first.abandonForTesting()
 
         let second = try engine("orphan")
         second.start()
         wait("second mount") { second.state == .mounted }
-        let now = DriveEngine.mountProcesses(bucket: "testbucket", mountPoint: mountPoint)
+        let now = DriveEngine.mountProcesses(remote: "testbucket", mountPoint: mountPoint)
         XCTAssertEqual(now.count, 1)
         XCTAssertNotEqual(now, orphans)                    // the old rclone is gone, a new one serves
         try Data("after".utf8).write(to: second.mountPoint.appendingPathComponent("orphan.txt"))
         wait("upload") { FileManager.default.fileExists(atPath: self.store.appendingPathComponent("orphan.txt").path) }
         second.stop()
-        XCTAssertEqual(DriveEngine.mountProcesses(bucket: "testbucket", mountPoint: mountPoint).count, 0)
+        XCTAssertEqual(DriveEngine.mountProcesses(remote: "testbucket", mountPoint: mountPoint).count, 0)
     }
 
     // MARK: - Backup disk image
@@ -990,5 +990,213 @@ final class CoreTests: XCTestCase {
         let began = Date()
         XCTAssertTrue(TimeMachine.letGo(port: 14999, share: "hd14999", patience: 30))
         XCTAssertLessThan(Date().timeIntervalSince(began), 5)
+    }
+
+    // MARK: - Folders: one drive per folder of a bucket
+
+    func folderDrive(_ name: String, folder: String) -> Drive {
+        Drive(name: name, namespace: "tester", bucket: "testbucket", folder: folder, cacheLimitGB: 1,
+              endpoint: "http://127.0.0.1:\(Self.port)")
+    }
+
+    func testFolderLocationsAreParsed() throws {
+        let whole = try Drive.parseBucketID("alice/backups")
+        XCTAssertEqual(whole.namespace, "alice"); XCTAssertEqual(whole.bucket, "backups"); XCTAssertNil(whole.folder)
+        let one = try Drive.parseBucketID("ContextLab/lab-backups/alice-mbp")
+        XCTAssertEqual(one.namespace, "ContextLab"); XCTAssertEqual(one.bucket, "lab-backups")
+        XCTAssertEqual(one.folder, "alice-mbp")
+        XCTAssertEqual(try Drive.parseBucketID("a/b/c").folder, "c")
+        XCTAssertEqual(try Drive.parseBucketID(" hf://buckets/Org/b.1/macs/alice_2 ").folder, "macs/alice_2")
+        XCTAssertEqual(try Drive.parseBucketID("https://huggingface.co/buckets/Org/b/x/y/z").folder, "x/y/z")
+        XCTAssertEqual(try Drive.parseBucketID("huggingface.co/buckets/Org/b/x").bucket, "b")
+        for bad in ["a/b/", "a/b//c", "a//c", "a/b/c d", "a/b/c/", "a/b/.", "a/b/..", "a/b/../c", "a/b/c?d", "/a/b/c"] {
+            XCTAssertThrowsError(try Drive.parseBucketID(bad), bad)
+        }
+        let drive = folderDrive("loc", folder: "macs/alice")
+        XCTAssertEqual(drive.bucketID, "tester/testbucket")              // privacy, token and endpoint are per bucket
+        XCTAssertEqual(drive.location, "tester/testbucket/macs/alice")
+        XCTAssertEqual(drive.remotePath, "testbucket/macs/alice")
+        XCTAssertEqual(self.drive("loc").location, "tester/testbucket")
+        XCTAssertEqual(self.drive("loc").remotePath, "testbucket")
+    }
+
+    /// Which drives would mount the same files: one inside (or equal to) the other.
+    func testOverlappingLocationsAreFound() {
+        let bucket = drive("w"), alice = folderDrive("a", folder: "macs/alice")
+        let deeper = folderDrive("d", folder: "macs/alice/photos"), bob = folderDrive("b", folder: "macs/bob")
+        let lookalike = folderDrive("l", folder: "macs/alice2")
+        XCTAssertTrue(bucket.overlaps(alice)); XCTAssertTrue(alice.overlaps(bucket))
+        XCTAssertTrue(alice.overlaps(deeper)); XCTAssertTrue(deeper.overlaps(alice))
+        XCTAssertTrue(alice.overlaps(alice))
+        XCTAssertFalse(alice.overlaps(bob)); XCTAssertFalse(alice.overlaps(lookalike))
+        let otherBucket = Drive(name: "o", namespace: "tester", bucket: "testbucket2")
+        XCTAssertFalse(bucket.overlaps(otherBucket))
+        let otherOwner = Drive(name: "o", namespace: "someone", bucket: "testbucket", folder: "macs/alice")
+        XCTAssertFalse(alice.overlaps(otherOwner))
+    }
+
+    /// A list written by a version without folders (no "folder" key) still loads, as whole-bucket
+    /// drives; and a folder is saved and read back.
+    func testDriveListFromBeforeFoldersStillLoads() throws {
+        let paths = paths("oldlist")
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        let old = """
+            [
+              {
+                "backup" : {
+                  "imageName" : "TimeMachine.sparsebundle",
+                  "sharePort" : 4460,
+                  "sizeGB" : 4000,
+                  "volumeName" : "Old Backup"
+                },
+                "bucket" : "old-bucket",
+                "cacheLimitGB" : 50,
+                "id" : "11111111-2222-3333-4444-555555555555",
+                "mountAtLogin" : true,
+                "name" : "Old",
+                "namespace" : "someone"
+              }
+            ]
+            """
+        try old.write(to: paths.root.appendingPathComponent("drives.json"), atomically: true, encoding: .utf8)
+        let store = DriveStore(paths: paths, keychain: Keychain(service: "com.contextlab.hugging-drive.tests"))
+        let loaded = store.load()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.name, "Old")
+        XCTAssertEqual(loaded.first?.bucket, "old-bucket")
+        XCTAssertNil(loaded.first?.folder)
+        XCTAssertEqual(loaded.first?.remotePath, "old-bucket")
+        XCTAssertEqual(loaded.first?.backup?.sharePort, 4460)
+
+        let folder = folderDrive("newlist", folder: "macs/alice")
+        try store.save(loaded + [folder])
+        XCTAssertEqual(store.load(), loaded + [folder])
+        let text = try String(contentsOf: paths.root.appendingPathComponent("drives.json"))
+        XCTAssertTrue(text.contains("\"folder\" : \"macs\\/alice\""), text)
+    }
+
+    /// A folder drive keeps its files in its folder of the bucket, not at the bucket's top.
+    func testFolderDriveWritesIntoItsFolder() throws {
+        let drive = folderDrive("folder", folder: "macs/alice")
+        var engine = try engine("folder", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        let data = randomData(3)
+        try data.write(to: engine.mountPoint.appendingPathComponent("in-folder.bin"))
+        let stored = store.appendingPathComponent("macs/alice/in-folder.bin")
+        wait("upload") { FileManager.default.fileExists(atPath: stored.path) }
+        wait("queue empty") { engine.uploadStatus()?.pending == 0 }
+        XCTAssertEqual(try Data(contentsOf: stored), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.appendingPathComponent("in-folder.bin").path))
+        // The leftover-mount check tells the folder's rclone from one serving the whole bucket.
+        let mountPoint = engine.mountPoint.path
+        XCTAssertEqual(DriveEngine.mountProcesses(remote: "testbucket/macs/alice", mountPoint: mountPoint).count, 1)
+        XCTAssertEqual(DriveEngine.mountProcesses(remote: "testbucket", mountPoint: mountPoint).count, 0)
+        XCTAssertEqual(DriveEngine.mountProcesses(remote: "testbucket/macs", mountPoint: mountPoint).count, 0)
+        engine.stop()
+
+        // Read back from the bucket alone.
+        try FileManager.default.removeItem(at: paths("folder").cache(for: drive))
+        engine = try self.engine("folder", drive: drive)
+        engine.start()
+        wait("remount") { engine.state == .mounted }
+        XCTAssertEqual(try Data(contentsOf: engine.mountPoint.appendingPathComponent("in-folder.bin")), data)
+        engine.stop()
+        XCTAssertEqual(DriveEngine.mountProcesses(remote: "testbucket/macs/alice", mountPoint: mountPoint).count, 0)
+    }
+
+    /// Two drives for two folders of one bucket each see only their own files.
+    func testFolderDrivesOfOneBucketAreIndependent() throws {
+        let first = try engine("sibling-a", drive: folderDrive("sibling-a", folder: "lab/a"))
+        let second = try engine("sibling-b", drive: folderDrive("sibling-b", folder: "lab/b"))
+        first.start(); second.start()
+        wait("mounts") { first.state == .mounted && second.state == .mounted }
+        try "from a".write(to: first.mountPoint.appendingPathComponent("a.txt"), atomically: false, encoding: .utf8)
+        try "from b".write(to: second.mountPoint.appendingPathComponent("b.txt"), atomically: false, encoding: .utf8)
+        wait("uploads") {
+            FileManager.default.fileExists(atPath: self.store.appendingPathComponent("lab/a/a.txt").path)
+                && FileManager.default.fileExists(atPath: self.store.appendingPathComponent("lab/b/b.txt").path)
+        }
+        wait("queues empty") { first.uploadStatus()?.pending == 0 && second.uploadStatus()?.pending == 0 }
+        first.stop(); second.stop()
+        // Mounted again with empty caches, each lists only what is in its own folder.
+        for name in ["sibling-a", "sibling-b"] { try FileManager.default.removeItem(at: paths(name).caches) }
+        let again = [try engine("sibling-a", drive: folderDrive("sibling-a", folder: "lab/a")),
+                     try engine("sibling-b", drive: folderDrive("sibling-b", folder: "lab/b"))]
+        for engine in again { engine.start() }
+        wait("remounts") { again.allSatisfy { $0.state == .mounted } }
+        func visible(_ engine: DriveEngine) throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: engine.mountPoint.path)
+                .filter { !$0.hasPrefix(".") }.sorted()
+        }
+        XCTAssertEqual(try visible(again[0]), ["a.txt"])
+        XCTAssertEqual(try visible(again[1]), ["b.txt"])
+        XCTAssertEqual(try String(contentsOf: again[1].mountPoint.appendingPathComponent("b.txt")), "from b")
+        for engine in again { engine.stop() }
+    }
+
+    /// A folder nobody has written to yet does not exist in the bucket: the keys are still
+    /// accepted for it, it mounts empty, and the first file creates it. A folder that exists
+    /// passes the same check.
+    func testNewAndExistingFoldersPassTheKeyCheckAndMount() throws {
+        let name = "new-\(UUID().uuidString.prefix(8))"
+        let fresh = folderDrive("fresh", folder: "macs/\(name)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.appendingPathComponent("macs/\(name)").path))
+        XCTAssertNil(try DriveEngine.openProblem(fresh, with: Self.credentials))
+        XCTAssertFalse(try DriveEngine.canOpen(fresh, with: Credentials(accessKey: "nope", secretKey: "nope")))
+        let engine = try engine("fresh", drive: fresh)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: engine.mountPoint.path)
+                        .filter { !$0.hasPrefix(".") }, [])
+        try "first".write(to: engine.mountPoint.appendingPathComponent("first.txt"), atomically: false, encoding: .utf8)
+        let stored = store.appendingPathComponent("macs/\(name)/first.txt")
+        wait("upload") { FileManager.default.fileExists(atPath: stored.path) }
+        wait("queue empty") { engine.uploadStatus()?.pending == 0 }
+        engine.stop()
+
+        // Now the folder exists; another drive for it passes the check and sees the file.
+        let existing = folderDrive("existing", folder: "macs/\(name)")
+        XCTAssertNil(try DriveEngine.openProblem(existing, with: Self.credentials))
+        let other = try self.engine("existing", drive: existing)
+        other.start()
+        wait("mount existing") { other.state == .mounted }
+        XCTAssertEqual(try String(contentsOf: other.mountPoint.appendingPathComponent("first.txt")), "first")
+        other.stop()
+    }
+
+    /// A backup disk made in one Mac's folder is not seen by a drive for a sibling folder, so that
+    /// Mac is offered its own setup rather than a restore of the other's disk.
+    func testBackupDiskInAFolderIsNotSeenFromASiblingFolder() throws {
+        var alice = folderDrive("tm-alice", folder: "tm/alice")
+        alice.backup = BackupImage(volumeName: "HDTest-\(UUID().uuidString.prefix(6))", sizeGB: 1)
+        let password = Keychain.generateRecoveryKey()
+        let engine = try engine("tm-alice", drive: alice)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        let image = paths("tm-alice").imageURL(for: alice)!
+        try DiskImage.create(at: image, sizeGB: 1, volumeName: alice.backup!.volumeName, password: password)
+        wait("uploads", seconds: 120) { engine.uploadStatus()?.pending == 0 }
+        let bands = store.appendingPathComponent("tm/alice/TimeMachine.sparsebundle/bands")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bands.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.appendingPathComponent("TimeMachine.sparsebundle").path))
+
+        var bob = folderDrive("tm-bob", folder: "tm/bob")
+        bob.backup = alice.backup                                         // same disk name, other folder
+        let sibling = try self.engine("tm-bob", drive: bob)
+        sibling.start()
+        wait("sibling mount") { sibling.state == .mounted }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths("tm-bob").imageURL(for: bob)!.path))
+        sibling.stop()
+        engine.stop()
+
+        // A drive for alice's own folder on "another Mac" does find it, to restore from.
+        var elsewhere = alice
+        elsewhere.name = "tm-alice-2"
+        let again = try self.engine("tm-alice-2", drive: elsewhere)
+        again.start()
+        wait("same folder mount") { again.state == .mounted }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths("tm-alice-2").imageURL(for: elsewhere)!.path))
+        again.stop()
     }
 }

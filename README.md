@@ -10,7 +10,7 @@ The screenshots show the demo mode (`scripts/demo.sh`), which uses sample drives
 
 ## What it does
 
-- Mounts a bucket at `~/HuggingDrive/<name>`; it appears in Finder like any network drive.
+- Mounts a bucket, or one folder of a bucket, at `~/HuggingDrive/<name>`; it appears in Finder like any network drive.
 - Keeps working through dropped connections: it reconnects by itself after the network drops or the Mac wakes. Problems are shown as a status line on the drive; the app does not raise alert dialogs.
 - Mounts drives when you log in (optional, per drive).
 - Refuses to add a bucket that is publicly readable.
@@ -42,7 +42,7 @@ The script fetches the source into `~/.hugging-drive`, builds `Hugging Drive.app
 ## Add a drive
 
 1. On huggingface.co, create a private bucket.
-2. In Hugging Drive, click **+** at the bottom of the sidebar and enter the bucket as `owner/bucket`. The endpoint is worked out from the name (`https://<owner>.s3.hf.co`).
+2. In Hugging Drive, click **+** at the bottom of the sidebar and enter the bucket as `owner/bucket`, or `owner/bucket/folder` (for example `owner/bucket/macs/alice`) to make the drive one folder inside the bucket. The endpoint is worked out from the name (`https://<owner>.s3.hf.co`).
 3. Get a pair of S3 keys for the bucket from [your Access Tokens page](https://huggingface.co/settings/tokens):
    - Create a token that may read and write the bucket, or use one you have. In the app, **Get Keys From Hugging Face…** has a **New Token** button that opens Hugging Face's form already set to a fine-grained token for that one bucket.
    - Open the token's menu and choose **Generate S3 credentials**.
@@ -50,6 +50,8 @@ The script fetches the source into `~/.hugging-drive`, builds `Hugging Drive.app
 4. Click **Add Drive**.
 
 The app checks that the bucket is private and that the keys can list it, saves the keys in the keychain, and mounts the drive.
+
+**A folder as a drive.** A drive for `owner/bucket/folder` shows only what is in that folder, and what you save on it goes into that folder of the bucket. The folder does not have to exist: the keys are checked by listing the bucket, the new drive starts empty, and the first file saved on it creates the folder. Privacy and keys are per bucket, so the bucket must be private and the keys must be for the whole bucket. The drive is named after the last part of the folder (`alice` for `owner/bucket/macs/alice`). The app does not add a drive over files another drive on the same Mac already shows: the same location, a folder inside a drive's folder, or a bucket that holds a drive's folder. Two such drives would each keep and upload their own copies of the same files.
 
 **If the keys are refused.** The message says why. S3 keys carry the permissions of the token they were generated from, so:
 
@@ -85,7 +87,7 @@ Closing the window leaves drives mounted. Quitting the app unmounts them. **Abou
 | Drive list (no secrets) | `~/Library/Application Support/HuggingDrive/drives.json` |
 | S3 keys, recovery keys, share password | macOS keychain, service `com.contextlab.hugging-drive` |
 | Drive icon | `.VolumeIcon.icns`, `._.` and `._.VolumeIcon.icns` at the top of each drive (in the bucket) |
-| Backup disk | `TimeMachine.sparsebundle` at the top of the drive (in the bucket) |
+| Backup disk | `TimeMachine.sparsebundle` at the top of the drive (in the bucket; for a folder drive, inside its folder) |
 | Upload cache | `~/Library/Caches/HuggingDrive/` |
 | Logs | `~/Library/Logs/HuggingDrive/` |
 | Mount points | `~/HuggingDrive/` |
@@ -112,6 +114,10 @@ A drive can be a Time Machine destination. The backup is an encrypted disk image
 6. Click **Add to Time Machine** and enter an administrator password.
 
 Time Machine then backs up to the drive like any other destination. While a backup runs, the Time Machine card shows Time Machine's own progress: its phase and percentage, the bytes and files copied in this session, the size of the whole backup, and the time it estimates is left. A backup that picks up an interrupted one carries over what that one already copied without counting it in the session's figures, so the percentage is the number to go by. The first backup uploads everything and moves at the speed of your connection: writes to the drive wait for uploads, so the cache stays within its limit. Between backups the card says when the last backup to the drive finished. If the Mac also backs up to other disks, Time Machine goes through them in turn and reports on each; a disk that is not connected shows as failed there, which says nothing about the drive's backups.
+
+### Several Macs in one bucket
+
+Each Mac keeps its backup disk at the top of its drive. With a folder drive (see Add a drive), several Macs can back up to one bucket: give each Mac a drive for its own folder, such as `owner/bucket/alice-mbp` on one and `owner/bucket/bob-imac` on another. Each disk then lives in its own folder, and each Mac is offered its own setup rather than another Mac's disk. Never point two Macs at the same folder: they would both write to one backup disk. Adding the whole bucket on a Mac shows every Mac's folder, but no backup disk at its top, so it offers to set one up there rather than a restore; to restore one Mac's backup, add a drive for that Mac's folder.
 
 ### Restore
 
@@ -144,6 +150,8 @@ Drives:
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - The automatic key pick-up in **Get Keys From Hugging Face…** has been tested against a stand-in page only; entering the two keys by hand is the tested path.
 - Whether a token limited to a single bucket can reach a bucket that sits in a resource group has not been tested.
+- Folder drives have been tested against rclone's own S3 server (`rclone serve s3`), not yet against Hugging Face.
+- Keys are per bucket, not per folder. Anyone whose keys can write the bucket can also delete or overwrite the files in every folder of it, including other Macs' backup disks. Those disks are encrypted, so they cannot read them.
 
 Time Machine backups:
 
@@ -160,7 +168,7 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 58 integration tests (one needs a person and is skipped by default)
+swift test                # 66 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 ```
