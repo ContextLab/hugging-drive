@@ -535,3 +535,10 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   since 09:56, 11% (0.72 GB) so far. Free fell 74.5 -> 36.6 GB while the cache grew 10.1 -> 31.8 GB: after the
   eviction Time Machine reads pieces of its disk back from the bucket. Uploads 162 files (1.36 GB), no errors.
   Last completed still 05:31. If free reaches 25 GB, rclone should now evict before the 20 GB pause.
+
+- **11:38 (H 2.9): no new fault; the free-space eviction is holding the line.** Free fell steadily to 24.7 GB by
+  11:18 and has stayed 24.7-26.3 GB since, with the cache at 35.0 GB: rclone now empties uploaded files at
+  25 GB, so the 20 GB pause has not fired since 09:21. The 451 rclone ERROR lines since 08:46 are all
+  cancelled PutObjects (a band rewritten while uploading, sent again), as the health script counts them.
+  - Watch: the backup begun 09:23 is slow: 11.6% and 2.0 GB after 100 min of copying (rclone uploads
+    16 MB/s). Last completed still 05:31.
