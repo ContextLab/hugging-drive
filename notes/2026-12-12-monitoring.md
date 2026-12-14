@@ -379,3 +379,12 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   - Time Machine started a new backup at once; it is copying (2.58 GB). Upload queue 1592 files (13.35 GB).
   - Fix: not made yet. Raising the pause threshold or sizing the cache to the free space is a
     trade-off, so it was put to the user.
+
+- **23:06: low-disk fix installed (688eb0a).** The user chose "Pause earlier + fit cache". An agent built it
+  (pause below 20 GB free, resume at 25 GB, never thin local snapshots during a backup, cache limit
+  fitted to free space at each mount with a 25 GB reserve and a 10 GB floor; full `swift test` passed,
+  59 Core with 1 skipped + 13 App). Fast-forward merge, so main is the tested commit. At 22:58 only
+  11 GB was free while the backup copied (4.95 GB). Quit took 73 s (backup stopped cleanly), then ditto
+  and relaunch; the drive was mounted again 200 s later. At 23:06, 39 GB was free (about 28 GB freed
+  between 22:58 and 23:06; I don't know by what), so the cache fit kept 50 GB:
+  `--vfs-cache-max-size 50000000000B --vfs-write-backlog 25000000000B`. Time Machine idle; 3 local snapshots.
