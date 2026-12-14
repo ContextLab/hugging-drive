@@ -463,3 +463,8 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   at once instead of waiting for idle: quit took 57 s and stopped the backup cleanly (protecting it from
   a purge), relaunched 03:40:37, drive mounted. At 03:48 free was 29 GiB (about 31 GB), so
   `backup-pace.log` has no lines yet; it writes once free space is under 25 GB.
+
+- **03:57 (H 3.2): no new app issue.** RESULT 8 (BACKUP_FAILED_TARGETVOL_READONLY) at 03:40:31 is the same
+  pattern as 23:01:41: Time Machine retried while the share was going away during the hand install. A new
+  backup is copying on 96b8001; free 26.0 GB; uploads 390 files (3.27 GB); no rclone errors.
+  `backup-pace.log` not created yet (free has stayed at or above 25 GB since the install).
