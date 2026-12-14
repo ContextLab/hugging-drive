@@ -452,3 +452,7 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
     app marks the backup paused, then un-pauses when free space is back over 25 GB.
   - Added `backup-pace.log` (each decision under 25 GB free or not "keep", and what the stop found),
     with a real-file test. It goes in at the next idle moment.
+
+- **03:38 (H 2.9): no issues.** The backup begun 02:21 is copying (13%, 2.08 GB) since 02:40. Last completed
+  01:47:59, RESULT 0. No rclone errors; 1096 files (9.19 GB) uploading. The build with `backup-pace.log`
+  (96b8001) waits to be installed once Time Machine is idle.
