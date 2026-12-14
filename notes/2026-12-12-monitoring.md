@@ -523,3 +523,10 @@ Installed 45e1092; GitHub main 1820d0f. The user clicked Update while a backup w
   `--vfs-cache-min-free-space off`); the key-finder test read the last page before the new one loaded
   under load (now waits for a marker on the new page). Both pass alone; full suite rerun.
   Rerun: 61 core (1 skipped) and 13 app tests, 0 failures.
+
+- **09:38 (H 0.9): no new fault; RESULT 22 is the pause again.** The backup begun 08:49 copied from 09:01, was
+  paused at 09:21:40 (19.8 GB free), and a new one began 09:23 (open about 5 min, to 09:28:20) after free rose
+  to 74.5 GB (cache 10.1 GB now: rclone's free-space eviction plus a macOS purge). "BACKUP_IN_PROGRESS_REQUEST_DROPPED
+  (46)" at 09:28:54 is a second request during that run. Uploads 26 files (0.22 GB), no errors.
+  - Watch: last completed is still 05:31 (4 h): pauses at 07:05, 07:35, 07:51 and 09:21 each ended a run
+    20-45 min into copying. With 74 GB free this run should finish; if not, the 20/25 GB levels need a look.
