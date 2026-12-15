@@ -748,3 +748,10 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Share requests since 00:00: FLUSH 7,633, longest 24.5 s, median 13 ms; READ longest 26.4 s (pieces not in the cache); 13 requests over 20 s, none near 120 s. diskimagesiod "fsync failed": 0 since the install. rclone: 0 errors, no "never downloaded" / "failed to download missing"; 6 uploads cancelled by a later change (5 still queued).
 - Queue 2,599 files, 19.3 GB (write limit 25 GB, not reached). Cache limit 42.6 GB. Free 96.8 GB (115.5 at 23:42: the queue and the cache filling). 0 "ignore NBT". Share request log is 302 MB at `smb2:10`; to turn down once this backup has shown the fix.
 - Restore test of 21:19 gave up at 00:19; started again 00:20. Edge tests: none done.
+
+### 01:33 BACKUP COMPLETED, the first since 2026-12-14 05:31 (2026-12-15)
+- Backup requested 23:22:09 with patch 06 installed: copying 23:42:46-01:33 (1 h 51 min; 15.3 GB / 59,451 files at 01:22), ThinningPostBackup 01:33:14, idle 01:38:47. hd4455 RESULT 0, last completed 12-15 06:33 UTC. backup-health: "ISSUES: none".
+- diskimagesiod "fsync failed": 0 for the whole backup. Share flushes: longest 24.5 s while the request log was on (to 00:52; turned back to `log level = 1` then, the log had reached 340 MB). Slow operations logged by time_audit: 16 in all.
+- Copy rate: 6.9 GB at 00:52, 15.3 GB at 01:22 (17 GB/h in that half hour); before the fixes 1-3 GB/h and no attempt lasted past 26 min of copying.
+- rclone errors 0. Queue at the end 2,381 files, 16.9 GB, still uploading (those pieces are only in this Mac's cache until sent). Free 73.9 GB (115.5 at 23:42).
+- Restore test: saw the completed backup at 01:38:53, waits for the next one, which will include its folder. Edge tests still none done. User (20:55 on the 14th): fix slowness first and wait for a backup, then decide when to run the Wi-Fi test.
