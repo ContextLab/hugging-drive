@@ -148,11 +148,15 @@ public struct DrivePaths {
             mounts: home.appendingPathComponent("HuggingDrive"))
     }
 
-    public func mountPoint(for drive: Drive) -> URL { mounts.appendingPathComponent(drive.name) }
+    /// Built without looking at the disk (`isDirectory:` given): the plain form asks the file
+    /// system whether the path is a folder, and on a mount whose rclone has died that question
+    /// is never answered. The engine's retry, which is what clears such a mount, then waited
+    /// forever on its own queue (seen 2026-12-15 in the test that kills rclone).
+    public func mountPoint(for drive: Drive) -> URL { mounts.appendingPathComponent(drive.name, isDirectory: true) }
     public func cache(for drive: Drive) -> URL { caches.appendingPathComponent(drive.id) }
     public func log(for drive: Drive) -> URL { logs.appendingPathComponent("\(drive.id).log") }
     public func imageURL(for drive: Drive) -> URL? {
-        drive.backup.map { mountPoint(for: drive).appendingPathComponent($0.imageName) }
+        drive.backup.map { mountPoint(for: drive).appendingPathComponent($0.imageName, isDirectory: true) }
     }
 }
 

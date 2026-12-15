@@ -48,10 +48,15 @@ final class AppFlowTests: XCTestCase {
     }
 
     var models: [AppModel] = []
+    static let firstSharePort = 24455
 
     func model(_ name: String) -> AppModel {
+        // Shares on ports of the tests' own: with the installed app quit, the customary port
+        // (4455) is free, and a test share there would be the address of the real Time Machine
+        // destination, which Time Machine then connects to (seen 2026-12-15 14:23:04).
         let model = AppModel(store: store(name), endpoint: "http://127.0.0.1:\(Self.port)",
-                             loginItem: LoginItem(directory: Self.work.appendingPathComponent("agents-\(name)")))
+                             loginItem: LoginItem(directory: Self.work.appendingPathComponent("agents-\(name)")),
+                             firstSharePort: Self.firstSharePort)
         models.append(model)
         return model
     }
@@ -400,6 +405,9 @@ final class AppFlowTests: XCTestCase {
         let volume = try prepared.get()
         XCTAssertTrue(FileManager.default.fileExists(atPath: volume.path))
         let withBackup = try XCTUnwrap(model.drives.first)
+        if let port = withBackup.backup?.sharePort {
+            XCTAssertGreaterThanOrEqual(port, Self.firstSharePort, "a test share must not sit on the installed app's port")
+        }
         XCTAssertNotNil(withBackup.backup)
         XCTAssertEqual(model.recoveryKey(withBackup), key)
         XCTAssertTrue(model.imageExists(withBackup))
@@ -458,6 +466,9 @@ final class AppFlowTests: XCTestCase {
         let key = Keychain.generateRecoveryKey()
         let first = try await model.prepareBackupDisk(drive, sizeGB: 1, recoveryKey: key).get()
         let withBackup = try XCTUnwrap(model.drives.first)
+        if let port = withBackup.backup?.sharePort {
+            XCTAssertGreaterThanOrEqual(port, Self.firstSharePort, "a test share must not sit on the installed app's port")
+        }
         let image = try XCTUnwrap(model.store.paths.imageURL(for: withBackup))
         let before = Data("written before the kill".utf8)
         try before.write(to: first.appendingPathComponent("before.txt"))

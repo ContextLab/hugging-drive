@@ -15,6 +15,16 @@
 # 03: a cached copy with no fingerprint that is not being written (such as the empty one 02's bug
 #     left behind) hid the file in the bucket: reads returned zeros, even after a restart. Opening
 #     the file now discards such a copy, and a read opens the file before it checks the size.
+# 04-06: see the head of each patch (cache limit and write backlog through rc; the uploader, not
+#     the close, downloads the missing parts of a file that was partly written).
+# 07: two races that lost writes to a file written by several writers at once, as a disk image
+#     on the drive is. (a) A write went into the cache file with the item's lock dropped and was
+#     recorded as present only afterwards; a downloader fetching that part for the uploader (06)
+#     could write the remote's old bytes over it in between, and the file was then uploaded and
+#     marked clean without the write. (b) Closing a written file drops the lock while it stops
+#     the downloaders, with the handle still open; an open arriving then failed with "internal
+#     error: didn't Close file" and removed the cache file, unsent writes included (seen
+#     2026-12-15 13:23:52). Writes now keep the lock, and an open waits for the close.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.

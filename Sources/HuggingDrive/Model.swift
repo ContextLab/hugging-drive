@@ -50,9 +50,13 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var lastRefit: [String: Date] = [:]
     private let loginItem: LoginItem
+    private let firstSharePort: Int
 
     /// `endpoint` replaces Hugging Face's address with another S3 server (demo mode and tests).
-    init(store: DriveStore = DriveStore(), endpoint: String? = nil, loginItem: LoginItem = LoginItem()) {
+    /// `firstSharePort` is where the search for a free port for a backup share begins.
+    init(store: DriveStore = DriveStore(), endpoint: String? = nil, loginItem: LoginItem = LoginItem(),
+         firstSharePort: Int = ShareServer.customaryPort) {
+        self.firstSharePort = firstSharePort
         self.store = store
         self.loginItem = loginItem
         self.endpoint = endpoint
@@ -391,7 +395,7 @@ final class AppModel: ObservableObject {
                 let deadline = Date().addingTimeInterval(60)
                 while !ShareServer.accepts(port: port) && Date() < deadline { usleep(500_000) }
                 guard ShareServer.accepts(port: port) else { return false }
-                if let volume { TimeMachine.warm(backupFolder: volume.appendingPathComponent("TimeMachine")) }
+                if let volume { TimeMachine.warm(backupFolder: volume.appendingPathComponent("TimeMachine", isDirectory: true)) }
                 TimeMachine.startBackup(port: port, share: share)
                 return true
             }.value
@@ -556,7 +560,7 @@ final class AppModel: ObservableObject {
         if store.keychain.get("\(drive.id).share-password") == nil { current.backup?.sharePort = nil }
         if current.backup?.sharePort == nil {
             let taken = Set(drives.compactMap { $0.backup?.sharePort })
-            var port = ShareServer.freePort()
+            var port = ShareServer.freePort(from: firstSharePort)
             while taken.contains(port) { port = ShareServer.freePort(from: port + 1) }
             current.backup?.sharePort = port
             update(current)
@@ -565,7 +569,7 @@ final class AppModel: ObservableObject {
         let account = "\(drive.id).share-password"
         let password = store.keychain.get(account) ?? ShareServer.generatePassword()
         try? store.keychain.set(password, for: account)
-        let folder = volume.appendingPathComponent("TimeMachine")
+        let folder = volume.appendingPathComponent("TimeMachine", isDirectory: true)
         let logs = store.paths.logs.appendingPathComponent(ShareServer.shareName(port: port))
         let result: Result<ShareServer, Error> = await Task.detached {
             Result {
@@ -711,12 +715,13 @@ final class AppModel: ObservableObject {
         if known.backup == nil { known.backup = BackupImage(volumeName: "\(drive.name) Backup", sizeGB: 0) }
         let image = store.paths.imageURL(for: known)!
         Task.detached {
-            var volume = DiskImage.attachedVolume(of: image)
-            if volume == nil {
+            var found = DiskImage.attachedVolume(of: image)
+            if found == nil {
                 // An attachment left without its volume (see reopenBackupIfLost) is in the way.
                 DiskImage.detachDead(of: image)
-                volume = try? DiskImage.attach(image, password: password, readOnly: readOnly, hidden: !readOnly)
+                found = try? DiskImage.attach(image, password: password, readOnly: readOnly, hidden: !readOnly)
             }
+            let volume = found
             if let volume, !readOnly { await self.startShare(known, on: volume) }
             await MainActor.run {
                 if let volume {
@@ -738,7 +743,7 @@ final class AppModel: ObservableObject {
     func openBackups(_ drive: Drive) async -> String? {
         guard let volume = backupVolumes[drive.id] else { return "Open the backup disk first." }
         let outcome: Result<[URL], Error> = await Task.detached {
-            Result { try DiskImage.backupBundles(in: volume.appendingPathComponent("TimeMachine")).map {
+            Result { try DiskImage.backupBundles(in: volume.appendingPathComponent("TimeMachine", isDirectory: true)).map {
                 try DiskImage.attachedVolume(of: $0) ?? DiskImage.attach($0, password: "", readOnly: true)
             } }
         }.value

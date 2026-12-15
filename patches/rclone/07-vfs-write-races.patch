@@ -1,0 +1,128 @@
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index c5988b0..eb60f1f 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -70,7 +70,7 @@ type Item struct {
+ 	modified        bool                     // set if the file has been modified since the last Open
+ 	beingReset      bool                     // cache cleaner is resetting the cache file, access not allowed
+ 	graceTimer      *time.Timer              // timer for delayed close after grace period
+-	closing         chan struct{}            // non-nil while a grace-period close is tearing the handle down, closed when done
++	closing         chan struct{}            // non-nil while a close is tearing the handle down, closed when done
+ }
+ 
+ // Info is persisted to backing store
+@@ -886,8 +886,21 @@ func (item *Item) _actualClose(storeFn StoreFn, syncWriteBack bool) (err error)
+ 	}
+ 
+ 	// Close the downloaders
++	//
++	// item.mu is dropped for that with the fd still open and opens at
++	// 0. Unless a grace-period close has already done so, publish that
++	// a close is in progress, so that an open arriving now waits for
++	// the handle to be closed. Without this the open failed with
++	// "didn't Close file" and removed the cache file, dirty data
++	// included: an NFS client opens and closes the file for every
++	// write, so two writers of one file meet here.
++	ownClosing := false
+ 	if dls = item.downloaders; dls != nil {
+ 		item.downloaders = nil
++		if item.closing == nil {
++			item.closing = make(chan struct{})
++			ownClosing = true
++		}
+ 		// FIXME need to unlock to kill downloader - should we
+ 		// re-arrange locking so this isn't necessary?  maybe
+ 		// downloader should use the item mutex for locking? or put a
+@@ -907,6 +920,10 @@ func (item *Item) _actualClose(storeFn StoreFn, syncWriteBack bool) (err error)
+ 		checkErr(item.fd.Close())
+ 		item.fd = nil
+ 	}
++	if ownClosing {
++		close(item.closing)
++		item.closing = nil
++	}
+ 
+ 	// save the metadata once more since it may be dirty
+ 	// after the downloader
+@@ -932,8 +949,11 @@ func (item *Item) _actualClose(storeFn StoreFn, syncWriteBack bool) (err error)
+ 			// asynchronous writeback
+ 			item.c.writeback.SetID(&item.writeBackID)
+ 			id := item.writeBackID
++			// Read these before the lock goes: an open may now
++			// run at once and change them.
++			size, modified := item.info.Size, item.modified
+ 			item.mu.Unlock()
+-			item.c.writeback.Add(id, item.name, item.info.Size, item.modified, func(ctx context.Context) error {
++			item.c.writeback.Add(id, item.name, size, modified, func(ctx context.Context) error {
+ 				return item.store(ctx, storeFn)
+ 			})
+ 			item.mu.Lock()
+@@ -1542,13 +1562,17 @@ func (item *Item) WriteAt(b []byte, off int64) (n int, err error) {
+ 		item.mu.Unlock()
+ 		return 0, errors.New("vfs cache item WriteAt: internal error: didn't Open file")
+ 	}
+-	item.mu.Unlock()
+-	// Do the writing with Item.mu unlocked
++	// Write with Item.mu held, so that the write and the record of it
++	// (_written) are one step for a downloader. With the lock dropped
++	// for the write, a downloader fetching this part of the file for
++	// the uploader (see fill) could find the range still marked
++	// missing after the data was in the file, and write the remote's
++	// old bytes over it (WriteAtNoOverwrite): the write was lost, and
++	// uploaded as if it had never been made.
+ 	n, err = item.fd.WriteAt(b, off)
+ 	if err == nil && n != len(b) {
+ 		err = fmt.Errorf("short write: tried to write %d but only %d written", len(b), n)
+ 	}
+-	item.mu.Lock()
+ 	item._written(off, int64(n))
+ 	if n > 0 {
+ 		item._dirty()
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index 2c78e9d..49484e2 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -1014,3 +1014,43 @@ func TestItemHandleCachingStaleReopenReadsRemote(t *testing.T) {
+ 	require.NoError(t, err)
+ 	assert.Equal(t, contents, string(buf[:n]))
+ }
++
++// Two writers of one file, each opening, writing and closing as an NFS
++// client does for every write: an open that arrives while the other
++// writer's close is tearing the handle down must wait for it. It used
++// to fail with "internal error: didn't Close file" and remove the
++// cache file with everything in it that was not uploaded yet.
++func TestItemOpenWhileDirtyClose(t *testing.T) {
++	r, c := newItemTestCacheWriteBack(t)
++	contents, obj, item := newFileLength(t, r, c, "existing", 3*fillStep+100)
++
++	const rounds = 300
++	offsets := []int64{10, int64(2 * fillStep)}
++	marks := []string{"FIRST", "OTHER"}
++	errs := make(chan error, 2)
++	for w := range offsets {
++		go func() {
++			for range rounds {
++				if err := item.Open(obj); err != nil {
++					errs <- fmt.Errorf("writer %d: open: %w", w, err)
++					return
++				}
++				if _, err := item.WriteAt([]byte(marks[w]), offsets[w]); err != nil {
++					errs <- fmt.Errorf("writer %d: write: %w", w, err)
++					return
++				}
++				if err := item.Close(nil); err != nil {
++					errs <- fmt.Errorf("writer %d: close: %w", w, err)
++					return
++				}
++			}
++			errs <- nil
++		}()
++	}
++	require.NoError(t, <-errs)
++	require.NoError(t, <-errs)
++
++	require.Eventually(t, func() bool { return !item.IsDirty() }, 30*time.Second, 10*time.Millisecond)
++	want := contents[:10] + "FIRST" + contents[15:2*fillStep] + "OTHER" + contents[2*fillStep+5:]
++	checkObject(t, r, "existing", want)
++}

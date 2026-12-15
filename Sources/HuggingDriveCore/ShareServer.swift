@@ -194,7 +194,8 @@ public final class ShareServer {
     }
 
     /// A port nothing is using, starting from the customary one for this app.
-    public static func freePort(from first: Int = 4455) -> Int {
+    public static let customaryPort = 4455
+    public static func freePort(from first: Int = customaryPort) -> Int {
         (first..<(first + 200)).first { !accepts(port: $0) } ?? first
     }
 
