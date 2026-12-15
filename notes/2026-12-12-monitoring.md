@@ -878,3 +878,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 14:42 check (2026-12-15): app down on purpose, fix in test
 - App quit since 14:11 (see 14:12 entry); no backup can run to the bucket; Time Machine's attempts meanwhile fail at once with 19, expected. backup-health not run (nothing mounted).
 - rclone source with patch 07: go test -race ./vfs/vfscache/... and ./vfs clean (0 data races), the two concurrency tests 200 plain runs each, all ok. Running: scripts/build-rclone.sh then the full Swift suite. Then commit, build, install, CLOCK restart.
+
+### 15:42 check (2026-12-15): app still down; the Swift suite HUNG for 80 min in the kill test
+- rclone with patches 01-07 built 14:2x (go tests ok). `swift test`: 66 core tests done, then the app tests hung from about 14:23:40 until I looked at 15:42. xctest (pid 6346) in state "U"; the kill test's drive `…/hugging-drive-app-tests-438A229C/killed/mounts/killbucket` was a dead NFS mount; the test drive's rclone log ends "NFS Server running at 127.0.0.1:58023" at 14:23:37 (third start; each start has a new port) and no rclone nfsmount process was left; `mount`/`hdiutil info`/`ls` on that tree also hung.
+- 15:44:09 `umount -f` of that test mount (mine): xctest back to state S, suite going on. Result to read.
+- HYPOTHESIS (unproven): the test's kill loop killed rclone while a thread of the same process (the model that would restart it) was inside a file call on the dead mount or on the disk image on it; an NFS mount whose server port is gone never answers, so the restart never ran. If so the installed app can hang the same way after rclone dies. The test passed 3 times before (21 s), so it is timing-dependent; not shown to be related to patch 07.
+- Time Machine: attempts fail with 19 while the app is down (14:23, later ones not listed). Free 139 GB.
