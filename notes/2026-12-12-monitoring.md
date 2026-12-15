@@ -822,3 +822,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Commits 5c378d6 (reopenBackupIfLost every 3 s for a mounted drive, DiskImage.detachDead, retry every 15 s; README sentence) and 7c9edf3 (attachBackup clears a dead attachment before attaching, for a launch after a crash).
 - The old app never recovered by itself: outer volume still gone at 08:55 (15 min waiter), Time Machine failed with 19 at 08:36:55, 08:38:58, 08:44:03 and after.
 - Install: quit asked 09:01:25, app quit after 122 s, new app 80921 / rclone 80931 at 09:03:4x, outer volume mounted and share answering on 4455 by 09:05:45, with the dead attachment of 08:36 still listed when it launched. CLOCK_START = 2026-12-15 09:05:45. EDGE_RESTORE stays 1 (the fix does not touch the data path). EDGE_KILL_RCLONE to be repeated on this app.
+
+### 09:42 check (2026-12-15), first after the 09:05:45 install of 7c9edf3
+- Backup started by itself 09:06: disk check 09:06:52-09:08:37 clean (the first look at the disk since rclone was killed under it), finding changes 09:11-09:13, copying since 09:13:59: 0.36 GB / 492 files, 9.9%. Not completed yet; last completed 08:01. hd4455 "RESULT 19" is the last recorded result, from the failed attempts before the install (the latest 09:0x); none since.
+- rclone errors 0, `erroredFiles` 0, diskimagesiod "fsync failed"/"irrecoverable" 0 since the install, 0 "ignore NBT". Queue 421 files, 3.53 GB. rclone's limit 35.4 GB. Free 30.4 GB (52 GB at the install): falls during a backup, the app thins snapshots after it.
+- Edge tests: restore done; kill -9 rclone to repeat on the backup after this one; slow network, force-quit after that. 36 min on the new clock.
