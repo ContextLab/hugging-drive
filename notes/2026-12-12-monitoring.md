@@ -787,3 +787,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Queue 1,037 files, 8.7 GB. rclone's limit 38.2 GB, app cache limit 46 GB at 04:34. Free 27.5 GB. The other project's folder 111 GB.
 - Restore test: folder deleted 04:37:53, waiting for the next backup, then restore from 2026-12-15-043514 and compare. Other edge tests wait for it (one at a time).
 - 05:24: free space 25.6 GB (05:06:17) -> 115.1 GB (05:08:20); local snapshots 6 -> 0. This is the app's own `Supervisor.thin` (`tmutil thinlocalsnapshots`, Supervisor.swift:103): free was under 25 GB (pace log 05:06:39 "free 24.9 GB") and no backup was running, the two conditions of `shouldThin`. So ~90 GB was held by local snapshots, not the ~10.5 GB that "available for important usage" suggested, and my 03:26 note about DiskGuard missing reclaimable space is answered by this existing step (it cannot run during a backup, which is why free sat at 25-26 GB from 03:56 to 05:06). Cache folder 42 GB, the other project's folder 111 GB. Next backup started 05:24:07 (the restore test's second).
+
+### 05:42 check (2026-12-15)
+- No backup completed this hour (last 04:35). The next started 05:24:07: disk open ~45 s, check 05:24:53-05:27:40 clean, finding changes since 05:28:42 (13 min so far). hd4455 RESULT 0, "ISSUES: none", rclone errors 0, `erroredFiles` 0, "fsync failed" 0, 0 "ignore NBT", slow operations 18 (no new).
+- The 04:35 backup's uploads drained: queue 28 files, 0.23 GB (8.7 GB at 04:42). rclone's limit 40.2 GB. Free 103.1 GB after the 05:06 snapshot thinning.
+- Restore test waiting for this backup to complete. Edge tests: none done yet.
