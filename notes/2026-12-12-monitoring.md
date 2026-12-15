@@ -755,3 +755,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Copy rate: 6.9 GB at 00:52, 15.3 GB at 01:22 (17 GB/h in that half hour); before the fixes 1-3 GB/h and no attempt lasted past 26 min of copying.
 - rclone errors 0. Queue at the end 2,381 files, 16.9 GB, still uploading (those pieces are only in this Mac's cache until sent). Free 73.9 GB (115.5 at 23:42).
 - Restore test: saw the completed backup at 01:38:53, waits for the next one, which will include its folder. Edge tests still none done. User (20:55 on the 14th): fix slowness first and wait for a backup, then decide when to run the Wi-Fi test.
+
+### 01:42 check (2026-12-15)
+- A backup completed since the last check: 01:33 (12-15 06:33 UTC), hd4455 RESULT 0, "ISSUES: none". Disk open for it ~25 s (23:22). Time Machine idle since 01:38:31; the next backup has not started yet.
+- rclone errors 0; queue 2,164 files, 15.73 GB, draining (16.9 GB at 01:38). Cache limit 44.2 GB, write limit 25 GB, free 74.3 GB. "fsync failed" 0; 0 "ignore NBT"; slow operations still 16.
+- Restore test waiting for the next backup (its folder was made at 01:38:53). Edge tests: none done. Asked the user at 01:40 whether to run the Wi-Fi-off test once the queue has drained and the restore test has passed; no answer yet.
