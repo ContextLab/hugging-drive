@@ -674,3 +674,12 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   backupd was still closing the disk; it now waits for 40 s of steady idle. RESULT 46 at 18:01:34: macOS's schedule and a second start
   request 2 s apart (likely the app's), one dropped; harmless, clock kept. The other edge tests wait until this
   backup completes, so it can serve the restore test.
+- **19:06:35 BACKUP FAILED (issue; clock to restart at the fix).** Backup from 18:01 had copied 15.6 GB (195,443 items). The
+  copy stage failed with ETIMEDOUT (code 19, POSIX 60); `Backups of hypernet 12` "was unmounted or disconnected". In the log macOS keeps
+  for it, the serving smbd (pid 4108) worked steadily, slowed after 19:06:05 and was silent from 19:06:18; two new connections came at
+  19:06:36. 19:06:05 + 30 s (macOS's max_resp_timeout) = 19:06:35: one request unanswered for 30 s fits; which one is not known.
+  My debug 3 had not reached that smbd (forked from the parent I had not set). rclone was busy and uploading the whole time.
+  Then 46 (19:06:36, dropped request) and 18 (TMBackup). Next backup started 19:07:13 by itself.
+- **Diagnosis added:** Samba's `time_audit` module, threshold 5 s, names any slow file operation and its file in the share's log
+  (checked on a test share with 1 ms: 85 operations named). New test `testShareLogsSlowFileOperations` (fails before: no such setting).
+  Debug 3 now set on all five smbd processes, the parent included.
