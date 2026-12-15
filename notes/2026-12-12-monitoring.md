@@ -683,3 +683,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - **Diagnosis added:** Samba's `time_audit` module, threshold 5 s, names any slow file operation and its file in the share's log
   (checked on a test share with 1 ms: 85 operations named). New test `testShareLogsSlowFileOperations` (fails before: no such setting).
   Debug 3 now set on all five smbd processes, the parent included.
+- **Hourly check 19:42.** Backup from 19:07 (started by itself after the 19:06 failure): check 10 min, finding changes 19 min,
+  copying since 19:37 (7.7%, 0.54 GB). 0 NBT errors, no reconnects, 0 rclone errors; queue 2.05 GB, 4 re-sent pieces all queued.
+  145 GB free, limit 40.4 GB (rclone's count). hd4455 RESULT 70 (the 19:06:35 failure). Last completed still 05:31. Slow-operation
+  log waits for an idle Time Machine (test, suite, install).
