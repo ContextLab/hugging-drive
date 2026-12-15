@@ -212,12 +212,21 @@ public final class DriveEngine {
         return (control("vfs/cache-max-size", parameters)?["size"] as? NSNumber)?.int64Value
     }
 
+    /// How much may wait to upload before writes to the running drive wait, in bytes; with `bytes`,
+    /// sets it first, and writers that are waiting go on at once if it rose (rclone patch 05).
+    /// nil if rclone does not answer.
+    @discardableResult
+    public func setWriteBacklog(bytes: Int64?) -> Int64? {
+        let parameters: [String: Any] = bytes.map { ["size": "\($0)B"] } ?? [:]
+        return (control("vfs/write-backlog", parameters)?["size"] as? NSNumber)?.int64Value
+    }
+
     /// The part of a drive's cache folder rclone's size limit is about. Beside it are small records
     /// and the list of NFS handles: 551,000 files, 2.3 GB on 2026-12-14, slow to walk each minute.
     static func cachedFiles(in folder: URL) -> URL { folder.appendingPathComponent("vfs") }
 
     /// Fit the cache limit to the space free now, as at mount but in rclone's own count of what
-    /// the cache holds, and give it to the running rclone. The app calls this every minute:
+    /// the cache holds, and give it to the running rclone, with the write limit that goes with it. The app calls this every minute:
     /// other use of the Mac took free space to 16.9 GB with 68 GB cached and a backup paused
     /// (2026-12-14 07:51); rclone's free-space limit instead emptied the whole cache (14:44).
     @discardableResult
@@ -230,6 +239,11 @@ public final class DriveEngine {
         // rclone reads a byte count slightly inexactly (see cacheLimitArgument), so not compared exactly.
         guard let set = setCacheLimit(bytes: fit.rcloneLimitBytes),
               abs(Double(set - fit.rcloneLimitBytes)) <= Double(fit.rcloneLimitBytes) * 0.001 else { return nil }
+        // The write limit is half the cache limit (see writeBacklog) and follows it. Set only at
+        // launch, it stayed at 5 GB after a launch with the disk nearly full, while the cache
+        // limit rose to 43 GB: Time Machine's pieces then waited about 7 min to upload instead of
+        // 30, and were uploaded 2.2 times an hour each instead of once (2026-12-14 20:45).
+        if writeBacklogBytes == nil { setWriteBacklog(bytes: Self.writeBacklog(limitGB: fit.limitGB)) }
         queue.sync { _cacheFit = fit }
         return fit
     }

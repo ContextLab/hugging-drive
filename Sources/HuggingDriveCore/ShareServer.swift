@@ -22,6 +22,10 @@ public final class ShareServer {
     public var isRunning: Bool { process?.isRunning == true }
     /// How much the server writes to its log (1 is quiet; 3 shows each sign-in and file opened).
     public var logLevel = 1
+    /// File operations that take longer than this are written to the log, with the file they were on.
+    /// macOS drops a share that does not answer within 30 s, so 5 s shows a stall well before that.
+    public static let defaultSlowOperationMilliseconds = 5000
+    public var slowOperationMilliseconds = ShareServer.defaultSlowOperationMilliseconds
 
     private let password: String
     private let smbd: String
@@ -79,7 +83,8 @@ public final class ShareServer {
           map to guest = never
           server role = standalone server
           server min protocol = SMB3
-          vfs objects = catia fruit streams_xattr
+          vfs objects = catia fruit streams_xattr time_audit
+          time_audit:timeout = \(slowOperationMilliseconds)
           fruit:metadata = stream
           fruit:model = MacSamba
           fruit:aapl = yes

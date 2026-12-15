@@ -1,0 +1,242 @@
+diff --git a/vfs/rc.go b/vfs/rc.go
+index b1aba64..5580880 100644
+--- a/vfs/rc.go
++++ b/vfs/rc.go
+@@ -599,6 +599,53 @@ This returns {"size": bytes}. It fails if the VFS has no cache.
+ 	})
+ }
+ 
++func init() {
++	rc.Add(rc.Call{
++		Path:  "vfs/write-backlog",
++		Fn:    rcWriteBacklog,
++		Title: "Get or set the vfs-write-backlog of a running VFS.",
++		Help: `
++Without a size parameter this returns, in bytes, how much may wait to
++upload before writes wait (-1: writes never wait).
++
++With size=SizeSuffix the limit is changed while the VFS runs. Writers
++that are waiting look again at once, so raising it lets them go on.
++size=off turns the wait off.
++
++    rclone rc vfs/write-backlog size=20G
++
++This returns {"size": bytes}. It fails if the VFS has no cache.
++` + getVFSHelp,
++	})
++}
++
++func rcWriteBacklog(ctx context.Context, in rc.Params) (out rc.Params, err error) {
++	vfs, err := getVFS(in)
++	if err != nil {
++		return nil, err
++	}
++	if vfs.cache == nil {
++		return nil, errors.New("this VFS has no cache (--vfs-cache-mode off)")
++	}
++	sizeString, err := in.GetString("size")
++	sizePresent := !rc.IsErrParamNotFound(err)
++	if sizePresent && err != nil {
++		return nil, err
++	}
++	delete(in, "size")
++	for k, v := range in {
++		return nil, fmt.Errorf("invalid parameter: %s=%s", k, v)
++	}
++	if sizePresent {
++		var size fs.SizeSuffix
++		if err := size.Set(sizeString); err != nil {
++			return nil, fmt.Errorf("bad size %q: %w", sizeString, err)
++		}
++		vfs.cache.SetWriteBacklog(size)
++	}
++	return rc.Params{"size": int64(vfs.cache.WriteBacklog())}, nil
++}
++
+ func rcCacheMaxSize(ctx context.Context, in rc.Params) (out rc.Params, err error) {
+ 	vfs, err := getVFS(in)
+ 	if err != nil {
+diff --git a/vfs/rc_test.go b/vfs/rc_test.go
+index ab66676..9a063bf 100644
+--- a/vfs/rc_test.go
++++ b/vfs/rc_test.go
+@@ -341,6 +341,68 @@ func TestRcCacheMaxSize(t *testing.T) {
+ 	require.ErrorContains(t, err, "invalid parameter")
+ }
+ 
++func TestRcWriteBacklog(t *testing.T) {
++	if *fstest.RemoteName != "" {
++		t.Skip("Skipping test on non local remote")
++	}
++	call := rc.Calls.Get("vfs/write-backlog")
++	require.NotNil(t, call)
++	ctx := context.Background()
++
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeFull
++	opt.WriteBack = fs.Duration(time.Hour) // nothing uploads: what is written stays in the backlog
++	opt.WriteBacklog = fs.SizeSuffix(1000)
++	r, vfs := newTestVFSOpt(t, &opt)
++	params := func(extra rc.Params) rc.Params {
++		in := rc.Params{"fs": fs.ConfigString(r.Fremote)}
++		for k, v := range extra {
++			in[k] = v
++		}
++		return in
++	}
++
++	out, err := call.Fn(ctx, params(nil))
++	require.NoError(t, err)
++	assert.Equal(t, rc.Params{"size": int64(1000)}, out) // as the VFS was started
++
++	// 2000 bytes wait to upload, over the limit of 1000: a write to another file waits.
++	require.NoError(t, vfs.WriteFile("a", make([]byte, 2000), 0600))
++	written := make(chan error, 1)
++	go func() { written <- vfs.WriteFile("b", make([]byte, 10), 0600) }()
++	select {
++	case err := <-written:
++		t.Fatalf("the write did not wait (err=%v)", err)
++	case <-time.After(300 * time.Millisecond):
++	}
++
++	// Raising the limit lets the waiting write go on, without any upload finishing.
++	out, err = call.Fn(ctx, params(rc.Params{"size": "1M"}))
++	require.NoError(t, err)
++	assert.Equal(t, rc.Params{"size": int64(1 << 20)}, out)
++	select {
++	case err := <-written:
++		require.NoError(t, err)
++	case <-time.After(5 * time.Second):
++		t.Fatal("the write still waits after the limit was raised")
++	}
++
++	out, err = call.Fn(ctx, params(rc.Params{"size": "off"}))
++	require.NoError(t, err)
++	assert.Equal(t, rc.Params{"size": int64(-1)}, out)
++
++	_, err = call.Fn(ctx, params(rc.Params{"size": "12X"}))
++	require.ErrorContains(t, err, "bad size")
++	_, err = call.Fn(ctx, params(rc.Params{"bogus": "1"}))
++	require.ErrorContains(t, err, "invalid parameter")
++}
++
++func TestRcWriteBacklogNoCache(t *testing.T) {
++	r, _, call := rcNewRun(t, "vfs/write-backlog")
++	_, err := call.Fn(context.Background(), rc.Params{"fs": fs.ConfigString(r.Fremote)})
++	require.ErrorContains(t, err, "no cache")
++}
++
+ func TestRcCacheMaxSizeNoCache(t *testing.T) {
+ 	r, _, call := rcNewRun(t, "vfs/cache-max-size")
+ 	_, err := call.Fn(context.Background(), rc.Params{"fs": fs.ConfigString(r.Fremote)})
+diff --git a/vfs/vfscache/cache.go b/vfs/vfscache/cache.go
+index aa9a57a..1f1d1a1 100644
+--- a/vfs/vfscache/cache.go
++++ b/vfs/vfscache/cache.go
+@@ -773,6 +773,18 @@ func (c *Cache) SetMaxSize(size fs.SizeSuffix) {
+ 	c.purgeOverQuota()
+ }
+ 
++// SetWriteBacklog changes, while the cache runs, how many bytes may
++// wait to upload before writes wait (--vfs-write-backlog). A negative
++// size turns the wait off. Writers waiting now look again at once.
++func (c *Cache) SetWriteBacklog(size fs.SizeSuffix) {
++	c.writeback.SetBacklogLimit(int64(size))
++}
++
++// WriteBacklog returns the limit SetWriteBacklog sets.
++func (c *Cache) WriteBacklog() fs.SizeSuffix {
++	return fs.SizeSuffix(c.writeback.BacklogLimit())
++}
++
+ // MaxSize returns the cache's size limit.
+ func (c *Cache) MaxSize() fs.SizeSuffix {
+ 	c.mu.Lock()
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index a644915..0b5205d 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -1447,7 +1447,7 @@ func (item *Item) WriteAt(b []byte, off int64) (n int, err error) {
+ 	item.mu.Lock()
+ 	own := item.writeBackID
+ 	item.mu.Unlock()
+-	item.c.writeback.WaitBacklog(item.c.ctx, int64(item.c.opt.WriteBacklog), own)
++	item.c.writeback.WaitBacklogLimit(item.c.ctx, own)
+ 	item.preAccess()
+ 	defer item.postAccess()
+ 	item.mu.Lock()
+diff --git a/vfs/vfscache/writeback/writeback.go b/vfs/vfscache/writeback/writeback.go
+index 15b5b61..d260c0e 100644
+--- a/vfs/vfscache/writeback/writeback.go
++++ b/vfs/vfscache/writeback/writeback.go
+@@ -39,7 +39,8 @@ type WriteBack struct {
+ 	expiry  time.Time                 // time the next item expires or IsZero
+ 	uploads int                       // number of uploads in progress
+ 	backlog int64                     // bytes of the items in lookup: waiting to upload or uploading
+-	drained *sync.Cond                // signalled (on mu) when backlog falls or ctx ends
++	drained *sync.Cond                // signalled (on mu) when backlog falls, limit changes or ctx ends
++	limit   int64                     // writers wait while backlog is over this (--vfs-write-backlog); negative: off
+ }
+ 
+ // New make a new WriteBack
+@@ -53,6 +54,7 @@ func New(ctx context.Context, opt *vfscommon.Options) *WriteBack {
+ 		opt:    opt,
+ 	}
+ 	wb.drained = sync.NewCond(&wb.mu)
++	wb.limit = int64(opt.WriteBacklog)
+ 	heap.Init(&wb.items)
+ 	context.AfterFunc(ctx, func() {
+ 		wb.mu.Lock()
+@@ -105,6 +107,52 @@ func (wb *WriteBack) WaitBacklog(ctx context.Context, limit int64, own Handle) {
+ 	}
+ }
+ 
++// BacklogLimit returns the bytes that may wait to upload before
++// writers wait (--vfs-write-backlog); negative means off.
++func (wb *WriteBack) BacklogLimit() int64 {
++	wb.mu.Lock()
++	defer wb.mu.Unlock()
++	return wb.limit
++}
++
++// SetBacklogLimit changes the limit while the VFS runs. Writers that
++// are waiting look again at once, so raising it lets them go on.
++func (wb *WriteBack) SetBacklogLimit(limit int64) {
++	wb.mu.Lock()
++	defer wb.mu.Unlock()
++	wb.limit = limit
++	wb.drained.Broadcast()
++}
++
++// WaitBacklogLimit is WaitBacklog with the limit of this WriteBack,
++// read again each time it wakes, so a change reaches a waiting writer.
++func (wb *WriteBack) WaitBacklogLimit(ctx context.Context, own Handle) {
++	wb.mu.Lock()
++	defer wb.mu.Unlock()
++	over := func() bool {
++		if wb.limit < 0 {
++			return false
++		}
++		others := wb.backlog
++		if wbItem, ok := wb.lookup[own]; ok && own != 0 {
++			others -= wbItem.size
++		}
++		return others > wb.limit
++	}
++	if !over() {
++		return
++	}
++	stop := context.AfterFunc(ctx, func() {
++		wb.mu.Lock()
++		wb.drained.Broadcast()
++		wb.mu.Unlock()
++	})
++	defer stop()
++	for over() && ctx.Err() == nil && wb.ctx.Err() == nil {
++		wb.drained.Wait()
++	}
++}
++
+ // change the backlog by delta, waking waiters when it falls
+ //
+ // call with the lock held

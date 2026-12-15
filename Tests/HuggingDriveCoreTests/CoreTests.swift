@@ -342,6 +342,30 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try starts(), 2, "the log of the first run is gone")
     }
 
+    /// The share names each file operation that takes long, so a connection Time Machine drops after
+    /// 30 s without an answer (2026-12-14 19:06:35) leaves the operation and file it waited for. The
+    /// app's threshold is 5 s; here it is 1 ms, so ordinary writes through a real mount are reported.
+    func testShareLogsSlowFileOperations() throws {
+        XCTAssertEqual(ShareServer.defaultSlowOperationMilliseconds, 5000)
+        let port = ShareServer.freePort(from: 14675)
+        let logs = Self.work.appendingPathComponent("slow-logs")
+        let password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("slow-folder"), port: port,
+                                     password: password, logs: logs)
+        server.slowOperationMilliseconds = 1
+        try server.start()
+        defer { server.stop(); try? FileManager.default.removeItem(at: server.directory) }
+        let mount = Self.work.appendingPathComponent("slow-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        try Data(count: 1 << 20).write(to: mount.appendingPathComponent("written.bin"))
+        XCTAssertEqual(Shell.run("/sbin/umount", [mount.path]).succeeded, true)
+        let log = try String(contentsOf: logs.appendingPathComponent("log.samba-dot-org-smbd"), encoding: .utf8)
+        XCTAssertTrue(log.contains("took unexpectedly long"), "no slow operation reported:\n\(log.suffix(1500))")
+    }
+
     /// Bytes the drive's cache folder takes on disk, as the fit counts them, files in subfolders too.
     func testCacheBytesOnDiskAreCounted() throws {
         let folder = Self.work.appendingPathComponent("counted/vfs/bucket")
@@ -757,6 +781,38 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Double(try XCTUnwrap(engine.setCacheLimit(bytes: nil))), Double(fit.rcloneLimitBytes),
                        accuracy: Double(fit.rcloneLimitBytes) * 0.001)
         XCTAssertEqual(engine.cacheFit, fit)
+    }
+
+    /// Writes wait while more than half the cache limit is waiting to upload. The cache limit is
+    /// fitted again every minute; the write limit was set only at launch. A launch with the disk
+    /// nearly full left it at 5 GB for hours after the cache limit rose to 43 GB (2026-12-14):
+    /// the upload queue stayed full at 5 GB and a backup copied 3 GB an hour. The write limit
+    /// changes while the drive runs (rclone patch 05, vfs/write-backlog) and follows the fit.
+    func testWriteLimitFollowsTheCacheLimit() throws {
+        let drive = self.drive("backlog")
+        let engine = try engine("backlog", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+
+        // At launch: half the cache limit fitted then.
+        let atLaunch = try XCTUnwrap(engine.cacheFit)
+        // rclone reads a byte count slightly inexactly (see cacheLimitArgument), so not compared exactly.
+        func half(of fit: CacheFit) -> Double { Double(DriveEngine.writeBacklog(limitGB: fit.limitGB)) }
+        XCTAssertEqual(Double(try XCTUnwrap(engine.setWriteBacklog(bytes: nil))), half(of: atLaunch),
+                       accuracy: half(of: atLaunch) * 0.001)
+
+        // As after a launch with little space free: a small write limit. The next fit corrects it.
+        XCTAssertEqual(engine.setWriteBacklog(bytes: 1_000_000), 1_000_000)
+        let fit = try XCTUnwrap(engine.refitCache())
+        XCTAssertEqual(Double(try XCTUnwrap(engine.setWriteBacklog(bytes: nil))), half(of: fit), accuracy: half(of: fit) * 0.001)
+        XCTAssertGreaterThan(DriveEngine.writeBacklog(limitGB: fit.limitGB), 1_000_000)
+
+        // A limit given by hand (tests of the wait itself) is left alone.
+        engine.writeBacklogBytes = 2_000_000
+        XCTAssertEqual(engine.setWriteBacklog(bytes: 2_000_000), 2_000_000)
+        XCTAssertNotNil(engine.refitCache())
+        XCTAssertEqual(engine.setWriteBacklog(bytes: nil), 2_000_000)
     }
 
     func testCachedFilesStayUntilTheCacheNeedsTheRoom() throws {

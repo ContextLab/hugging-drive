@@ -192,6 +192,10 @@ finally:
     say(f"wrote {sum(done) / 1e9:.1f} GB, slowest round {slowest[0]:.1f} s, errors {len(errors)}",
         sorted({e[2] for e in errors}))
     say("ignore NBT:", re.findall(r"ignore NBT\[\w+\] msg", log), "scavenger:", log.count("scavenger_timer"))
+    slow = re.findall(r'VFS call "(\w+)" took unexpectedly long \(([\d.]+) seconds\)', log)     # vfs time_audit, when it is loaded
+    if slow:
+        worst = sorted(slow, key=lambda x: -float(x[1]))[:5]
+        say(f"slow file operations (time_audit): {len(slow)}, slowest:", ", ".join(f"{c} {t} s" for c, t in worst))
     if smbd:
         wake(children())
         for flags in ([], ["-f"]):
