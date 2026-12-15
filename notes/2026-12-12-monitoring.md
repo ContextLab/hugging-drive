@@ -897,3 +897,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - App was down 14:11-16:01 (1 h 50 min). No backup has completed since 08:01. CLOCK_START = 2026-12-15 16:05:07.
 - OPEN, most important: integrity of what was written between the patch-06 install (2026-12-14 evening) and 14:11 today (bug 2), and band 2577d (bug 1). To put to the user with options.
 - OPEN: `TimeMachine.letGo`/quit ending a backup with code 70; 4 min from mount to share at launch; edge tests (kill -9 repeat, slow network, force-quit; internet off and sleep need the user).
+
+### 16:20 USER DECISION on integrity (2026-12-15)
+- User, ~16:18: "Follow your recommendation" = option 1, VERIFY AND KEEP: full file-system checks of the outer and inner backup volumes, and a content check (`tmutil verifychecksums`) of the backups made between the patch-06 install (2026-12-14 evening) and 14:11 today; nothing deleted; report. Run only between backups (no load during a backup).
+- Facts for doing it: completed backups are APFS snapshots of the inner volume (only `.previous`, `.interrupted`, `.inprogress` folders are visible on `/Volumes/Backups of hypernet 12`; nine `.interrupted` folders from today). `tmutil latestbackup` printed `/Volumes/.timemachine/B1FD752E-…/2026-12-15-080135.backup/…`. Unknown yet: whether verifychecksums has checksums to compare on an APFS destination, whether it needs root, how long a full fsck of the inner volume takes (it competes with the hourly backup for the image).
+- Order planned: (1) let the 16:06 backup complete; (2) outer volume: `diskutil verifyVolume` (read-only, live); (3) inner: try verifychecksums on one small folder of the 08:01 backup to see whether it works at all; (4) then the full runs, watching for the next backup.
