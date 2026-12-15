@@ -220,7 +220,8 @@ after_backup() {   # after_backup NAME DIR MANIFEST RESTORED: NAME has DIR; dele
     with=$(date -j -f '%Y-%m-%d-%H%M%S' "${name%.backup}" +%s)
     if [ -e "$d" ]; then
         # The folder's own ACL denies deletion (2026-12-13 17:52): take the ACLs off first.
-        chmod -RN "$d"
+        # Not `chmod -RN`: it fails on a link whose target is missing (2026-12-15 04:37).
+        find "$d" ! -type l -exec chmod -N {} +
         rm -rf "$d"
     fi
     echo "$(date '+%F %T') deleted $d; waiting for the next backup"
