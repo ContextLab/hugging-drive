@@ -706,3 +706,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Tests with the app quit and Time Machine idle: first run 1 failure, my new test comparing rclone's byte count exactly (499,999,834 for 500,000,000; the cache-limit test already allows 0.1%). Second run: 65 core (1 skipped), 13 app, 0 failures. `testShareLogsSlowFileOperations` passed for the first time.
 - Installed 21:18:20 (app 58218, rclone 58226). Verified live: `vfs/write-backlog` 25 GB (was 5), cache limit 43.6 GB, smb.conf has `time_audit:timeout = 5000`, share up, 296 files / 2.48 GB still queued from before. CLOCK_START = 21:18:20.
 - Restore test of 17:56 gave up at 20:56 ("no backup completed within 3 h"); started again 21:19. User (20:55): fix slowness first, wait for a backup, then decide when to run the Wi-Fi test.
+
+### 21:42 check (2026-12-14), first after the 21:18:20 install
+- Backup started 21:19:38: disk open 20 s, check 21:20:21-21:22:00, finding changes to 21:35:29, copying since: 106 MB, 121 files in 6.5 min. No backup completed; last completed 05:31. hd4455 RESULT 26 and the 18 are the 21:05:45 attempt my install interrupted; 46 at 21:20:19 is a dropped duplicate request (my `tmutil startbackup` while one was starting). TMBackup, array: not ours.
+- Queue 180 files, 1.41 GB, falling (2.48 GB at 21:18): not at the write limit (25 GB). rclone errors 0. Since 21:35:30: 1,341 queuings, 172 uploads of 146 pieces. Cache limit 43.7 GB, free 130 GB, 0 "ignore NBT".
+- Slow share operations (over 5 s) so far: create of `.com.apple.timemachine.supported-…` 7.19 s at 21:19:51, a readdir 5.13 s while the disk was opened. None since copying began.
+- Open: the copy is not fast although the queue is not full (16 MB/min so far). Too early to judge; measure over the hour. backup-health.sh reads offline-test.log as an rclone log (harmless, to tidy).
