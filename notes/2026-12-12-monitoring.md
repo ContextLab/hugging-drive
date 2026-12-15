@@ -907,3 +907,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Backup started by itself 16:06; fsck status 0; inner volume mounted in about 95 s; finding changes 16:08:57-16:14:59; copying 1.11 GB (15%) at 16:42. hd4455 "RESULT 19" is from the attempts made while the app was down; it stays until a backup completes.
 - rclone errors 0, `erroredFiles` 0, no "didn't Close file", fsync/irrecoverable 0 since the install, 0 "ignore NBT". Queue 985 files 8.26 GB; rclone limit 41.0 GB counted; free 117 GB; local snapshots: 15:44 (taken by another destination's attempt while the app was down, presumably) and 16:08 (this backup).
 - Verification (user's choice) waits for this backup to complete.
+
+### 17:42 check (2026-12-15): backup copying on the fixed app, no issues (clock 1 h 37 min)
+- Backup since 16:06: 2.50 GB, 36% at 17:42. rclone errors 0, `erroredFiles` 0, no "didn't Close file", fsync/irrecoverable 0, 0 "ignore NBT". hd4455 "RESULT 19" still the one from the app-down period.
+- Queue 1613 files 13.53 GB (highest today); rclone limit 42.6 GB counted; free 99.2 GB (fell from 125 GB since 16:05; the rule thins only between backups). Slow share calls in Samba's log since the 16:05 start: 110 (48 an hour ago); watch.
