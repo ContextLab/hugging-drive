@@ -693,3 +693,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - One rclone error: 19:50:12 download of bands/1a7 cancelled by the server (HTTP/2 stream CANCEL). The piece was written and queued for upload afterwards, so it was read again; no backup failure followed. The 5 "cancelled, no later upload" pieces are all in the upload queue (647 files, 4.99 GB).
 - Evidence for the upload amplification: since 19:42 rclone queued 2,151 different pieces 29,651 times; 537 pieces were queued 10 or more times, bands/1267 882 times. So the same pieces are sent again and again while Time Machine keeps changing them. Not yet measured: how many of those queuings became a finished upload (a later change cancels a pending one).
 - Review of the week given to the user at 20:36. Slow-operation logging still uninstalled (needs Time Machine idle). Edge tests: none done; restore test waiting for a completed backup.
+
+### 20:50 slowness diagnosed (2026-12-14)
+- Queue 4.99 GB (20:42) and 5.01 GB (20:46) against `--vfs-write-backlog 5000000000B`: writers are held at the backlog limit, so Time Machine runs at upload speed. The limit is fixed at launch (half of the 10 GB cache limit then) and was not raised when the cache limit was refitted to 43 GB.
+- 19:47-20:47: 30,265 queuings, 4,713 finished uploads of 2,103 pieces (3,785 replaced an existing object, 928 new, 464 of the pieces `._` companions), 41 cancelled. rclone core/stats: 72.5 GB in 10,603 s. Time Machine: 4.9 GB copied since 19:37.
+- Plan and handoff: notes/2026-12-14-handoff.md. `scripts/offline-test.sh` added (dry run only so far).
