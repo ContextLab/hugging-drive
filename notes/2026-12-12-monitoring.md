@@ -853,3 +853,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Free space: 25.2 GB (11:44:39) -> 125.0 GB (11:49:57, app not running; who freed it is unknown) -> 194.9 GB (11:51:03) with no local snapshots left. So the snapshots and the cache together had been holding about 170 GB. Cache folder 10 GB; rclone's limit back at 50 GB. The other project's folder 123 GB.
 - CLOCK_START = 2026-12-15 11:55:38. Edge tests: restore done (1); kill -9 to repeat; slow network; force-quit; internet off and sleep need the user.
 - Open: the 11:43 stop ended as code 70 (see above); "finding changes" time after thinning, to measure on the next backups; the 4 min from mount to backup disk at launch.
+
+### 12:42 check (2026-12-15): first backup on the 100 GB rule is copying, no issues (clock 0 h 46 min)
+- Backup started by itself 12:00:36. Disk attach 12:00:46, "fsck succeeded with termination status: 0" (quick check; the 11:43 code-70 stop left the image sound), volume mounted 12:05:44 (5 min, cache just emptied by the install; cause not measured). Reuses `2026-12-15-091540.inprogress`. Finding changes 12:09:23-12:15:17 (6 min, normal, with no earlier local snapshot). Copying: 451 MB / 601 files (8%) at 12:42.
+- Free 170 GB; one local snapshot (the running backup's, 12:07:25); rclone's limit 38.3 GB counted (app limit 50 GB); queue 197 files 1.65 GB; rclone errors 0, `erroredFiles` 0, fsync/irrecoverable 0 since the install, 0 "ignore NBT", 1 new slow call. hd4455 "RESULT 19" is the 11:44 attempt made while the app was down for the install (after the 70 of my quit); it stays until this backup completes.
+- Time Machine's IOCheck "Failed destination write test ... Operation timed out" (12:06:49, 16.8 MB written) is not new: same line at 01:56, 08:25 and 09:08, and the 01:56 and 08:25 backups completed with RESULT 0. Informational.
+- Next: let this backup complete, then repeat the kill -9 test on the following one.
