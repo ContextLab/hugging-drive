@@ -792,3 +792,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - No backup completed this hour (last 04:35). The next started 05:24:07: disk open ~45 s, check 05:24:53-05:27:40 clean, finding changes since 05:28:42 (13 min so far). hd4455 RESULT 0, "ISSUES: none", rclone errors 0, `erroredFiles` 0, "fsync failed" 0, 0 "ignore NBT", slow operations 18 (no new).
 - The 04:35 backup's uploads drained: queue 28 files, 0.23 GB (8.7 GB at 04:42). rclone's limit 40.2 GB. Free 103.1 GB after the 05:06 snapshot thinning.
 - Restore test waiting for this backup to complete. Edge tests: none done yet.
+
+### 06:42 check (2026-12-15)
+- No backup completed this hour (last 04:35). The 05:24 backup: finding changes 05:28-05:52 (24 min), copying since 05:52:33: 0.29 GB at 06:27 (a 40 s sample then: +0 bytes, share ~1 write/s, the same idle-share stall as 02:48), 2.4 GB / 1,148 files at 06:42, 23.6% by Time Machine's count. hd4455 RESULT 0, "ISSUES: none", rclone errors 0, `erroredFiles` 0, "fsync failed" 0, 0 "ignore NBT", slow operations 18.
+- Queue 210 files, 1.76 GB. rclone's limit 37.1 GB. Free 73.6 GB (103.1 at 05:42; snapshots pin replaced cache blocks during a backup, the app thins between backups).
+- Restore test waiting for this backup. Edge tests: none done yet. 7 h 20 min on the clock.
