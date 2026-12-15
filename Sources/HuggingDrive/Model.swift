@@ -709,8 +709,12 @@ final class AppModel: ObservableObject {
         if known.backup == nil { known.backup = BackupImage(volumeName: "\(drive.name) Backup", sizeGB: 0) }
         let image = store.paths.imageURL(for: known)!
         Task.detached {
-            let volume = DiskImage.attachedVolume(of: image)
-                ?? (try? DiskImage.attach(image, password: password, readOnly: readOnly, hidden: !readOnly))
+            var volume = DiskImage.attachedVolume(of: image)
+            if volume == nil {
+                // An attachment left without its volume (see reopenBackupIfLost) is in the way.
+                DiskImage.detachDead(of: image)
+                volume = try? DiskImage.attach(image, password: password, readOnly: readOnly, hidden: !readOnly)
+            }
             if let volume, !readOnly { await self.startShare(known, on: volume) }
             await MainActor.run {
                 if let volume {
