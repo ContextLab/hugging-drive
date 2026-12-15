@@ -911,3 +911,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 17:42 check (2026-12-15): backup copying on the fixed app, no issues (clock 1 h 37 min)
 - Backup since 16:06: 2.50 GB, 36% at 17:42. rclone errors 0, `erroredFiles` 0, no "didn't Close file", fsync/irrecoverable 0, 0 "ignore NBT". hd4455 "RESULT 19" still the one from the app-down period.
 - Queue 1613 files 13.53 GB (highest today); rclone limit 42.6 GB counted; free 99.2 GB (fell from 125 GB since 16:05; the rule thins only between backups). Slow share calls in Samba's log since the 16:05 start: 110 (48 an hour ago); watch.
+
+### 18:42 check (2026-12-15): backup copying on the fixed app, no issues (clock 2 h 37 min)
+- Backup since 16:06: 16.07 GB, 56% at 18:42 (2.5 GB an hour ago). rclone errors 0, `erroredFiles` 0, no "didn't Close file", fsync/irrecoverable 0, 0 "ignore NBT", slow share calls 122 (110 an hour ago). hd4455 "RESULT 19" still the one from the app-down period.
+- Queue 1767 files 14.82 GB; rclone limit 47.1 GB counted (app limit 50 GB, not cut); free 72.4 GB (99 an hour ago). The other project's folder is 147 GB (123 GB at 11:50), so part of the fall is not ours.
