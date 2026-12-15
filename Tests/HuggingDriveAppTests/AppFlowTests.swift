@@ -16,7 +16,7 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        for bucket in ["appbucket", "labbucket", "removebucket1", "removebucket2", "removebucket3"] {
+        for bucket in ["appbucket", "labbucket", "killbucket", "removebucket1", "removebucket2", "removebucket3"] {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
@@ -442,6 +442,74 @@ final class AppFlowTests: XCTestCase {
         other.backupVolumes[restored.id] = nil
         other.remove(other.drives[0])
         await wait("unmounted") { !DriveEngine.isMountPoint(other.mountPoint(restored).path) }
+    }
+
+    /// rclone dies under a backup (killed 2026-12-15 08:36 during Time Machine's copy): the app
+    /// starts it again and the drive comes back, but the backup disk on it is gone, its storage
+    /// having vanished under it. The app must open the disk again and serve it again, or every
+    /// later backup fails with "target volume not mounted" until the app is restarted.
+    func testBackupDiskReopensAfterTheMountIsKilled() async throws {
+        let model = model("killed")
+        let problem = await model.addDrive(bucketText: "tester/killbucket", accessKey: "appkey",
+                                           secretKey: "appsecret12345", cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(problem)
+        let drive = try XCTUnwrap(model.drives.first)
+        await wait("mount") { model.state(drive) == .mounted }
+        let key = Keychain.generateRecoveryKey()
+        let first = try await model.prepareBackupDisk(drive, sizeGB: 1, recoveryKey: key).get()
+        let withBackup = try XCTUnwrap(model.drives.first)
+        let image = try XCTUnwrap(model.store.paths.imageURL(for: withBackup))
+        let before = Data("written before the kill".utf8)
+        try before.write(to: first.appendingPathComponent("before.txt"))
+        sync()
+
+        // A backup keeps writing, which is how the disk finds out its storage is gone. On the
+        // 15th rclone took 20 s to come back with 11,000 files in its cache and the disk gave up
+        // after 18 s; here it is back in 2 s, so it is killed again until the disk has given up.
+        let pattern = "nfsmount HD:killbucket \(model.mountPoint(drive).path)"
+        let writer = Task.detached {
+            let block = Data(count: 1_048_576)
+            while !Task.isCancelled, DriveEngine.isMountPoint(first.path) {
+                let fd = open(first.appendingPathComponent("gap.bin").path, O_WRONLY | O_CREAT, 0o644)
+                if fd >= 0 {
+                    _ = block.withUnsafeBytes { pwrite(fd, $0.baseAddress, block.count, 0) }
+                    _ = fsync(fd)
+                    close(fd)
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        var kills = 0
+        let patience = Date().addingTimeInterval(180)
+        while DriveEngine.isMountPoint(first.path) && Date() < patience {
+            for line in Shell.run("/usr/bin/pgrep", ["-f", pattern]).output.split(separator: "\n") {
+                if let pid = Int32(line), pid > 0, kill(pid, SIGKILL) == 0 { kills += 1 }
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        writer.cancel()
+        XCTAssertGreaterThan(kills, 0)
+        XCTAssertFalse(DriveEngine.isMountPoint(first.path), "the backup disk outlived its storage for 180 s")
+        await wait("remount", seconds: 120) { model.state(drive) == .mounted }
+
+        // The disk is open again, takes writes, and still holds what it held.
+        var reopened: URL?
+        await wait("the backup disk opens again", seconds: 180) {
+            guard let volume = model.backupVolumes[drive.id], DiskImage.attachedVolume(of: image) == volume,
+                  (try? Data("after".utf8).write(to: volume.appendingPathComponent("after.txt"))) != nil
+            else { return false }
+            reopened = volume
+            return true
+        }
+        let volume = try XCTUnwrap(reopened)
+        XCTAssertEqual(try Data(contentsOf: volume.appendingPathComponent("before.txt")), before)
+        if ShareServer.isInstalled {
+            let share = try XCTUnwrap(model.shares[drive.id])
+            XCTAssertTrue(share.isRunning)
+            XCTAssertEqual(share.folder.path, volume.appendingPathComponent("TimeMachine").path)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: share.folder.path))
+            XCTAssertTrue(ShareServer.accepts(port: share.port))
+        }
     }
 
     /// Several Macs back up to one bucket, each to its own folder. A drive that would overlap one

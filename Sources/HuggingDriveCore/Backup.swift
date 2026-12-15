@@ -49,6 +49,29 @@ public enum DiskImage {
         }
     }
 
+    /// Detach what is left of the image at `url` when its volume is gone: an image whose
+    /// storage vanished under it (rclone killed, 2026-12-15 08:36) loses its volume but stays
+    /// listed as attached. Returns how many were detached.
+    @discardableResult
+    public static func detachDead(of url: URL) -> Int {
+        let result = Shell.run(hdiutil, ["info", "-plist"])
+        guard let plist = try? PropertyListSerialization.propertyList(
+                from: Data(result.output.utf8), format: nil) as? [String: Any],
+              let images = plist["images"] as? [[String: Any]] else { return 0 }
+        let target = url.resolvingSymlinksInPath().path
+        var detached = 0
+        for image in images {
+            guard let path = image["image-path"] as? String,
+                  URL(fileURLWithPath: path).resolvingSymlinksInPath().path == target,
+                  let entities = image["system-entities"] as? [[String: Any]],
+                  !entities.contains(where: { $0["mount-point"] is String }),
+                  let device = entities.compactMap({ $0["dev-entry"] as? String }).min(by: { $0.count < $1.count })
+            else { continue }
+            if Shell.run(hdiutil, ["detach", device, "-force"], timeout: 60).succeeded { detached += 1 }
+        }
+        return detached
+    }
+
     /// The disk images Time Machine keeps in a share's folder, one per Mac backed up.
     public static func backupBundles(in folder: URL) throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)

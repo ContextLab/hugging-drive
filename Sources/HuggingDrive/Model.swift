@@ -21,6 +21,8 @@ final class AppModel: ObservableObject {
     @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
     @Published var images: [String: Bool] = [:]           // drives that hold a backup image
     private var looking: Set<String> = []
+    private var reopening: Set<String> = []               // drives whose backup disk is being opened again
+    private var lastReopen: [String: Date] = [:]
     private var changes: [String: Int] = [:]              // counts state changes per drive
     @Published var busy: Set<String> = []                 // drives with a long action running
     @Published var selection: String?
@@ -29,7 +31,7 @@ final class AppModel: ObservableObject {
     let store: DriveStore
     private let endpoint: String?
     private var engines: [String: DriveEngine] = [:]
-    private var shares: [String: ShareServer] = [:]       // the share Time Machine connects to, per drive
+    private(set) var shares: [String: ShareServer] = [:]       // the share Time Machine connects to, per drive
     @Published var updateState: UpdateState = .none
     private var lastUpdateCheck: Date? {
         get { UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date }
@@ -292,6 +294,7 @@ final class AppModel: ObservableObject {
             }
             notePreparation(drive.id, nil)
             lookForImage(drive)
+            reopenBackupIfLost(drive)
             let caches = store.paths.caches
             // Each minute the cache limit is fitted again to the space free now (see refitCache).
             let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= 60
@@ -666,6 +669,39 @@ final class AppModel: ObservableObject {
             ? nil : "The backup was not added. Try again and enter your password when macOS asks."
     }
 
+    /// How long to wait before trying again to open a backup disk that did not open.
+    static let reopenInterval: TimeInterval = 15
+
+    /// The backup disk dies when the drive under it does (rclone crashed or was killed): its
+    /// volume goes, and the share serves a folder that is not there. Time Machine then fails
+    /// every backup with "target volume not mounted" (2026-12-15 08:36). Once the drive is back,
+    /// open the disk again and serve it again. Called every few seconds for a mounted drive.
+    private func reopenBackupIfLost(_ drive: Drive) {
+        let id = drive.id
+        guard drive.backup != nil, !reopening.contains(id), let image = store.paths.imageURL(for: drive) else { return }
+        let recorded = backupVolumes[id]
+        // Nothing recorded: only ours to retry if an earlier reopen did not get the disk open.
+        guard recorded != nil || lastReopen[id] != nil else { return }
+        if recorded == nil, Date().timeIntervalSince(lastReopen[id] ?? .distantPast) < Self.reopenInterval { return }
+        reopening.insert(id)
+        let share = shares[id]
+        Task.detached {
+            if let recorded, DriveEngine.isMountPoint(recorded.path) {
+                await MainActor.run { _ = self.reopening.remove(id) }
+                return
+            }
+            share?.stop()
+            DiskImage.detachDead(of: image)
+            await MainActor.run {
+                if self.shares[id] === share { self.shares[id] = nil }
+                self.backupVolumes[id] = nil
+                self.lastReopen[id] = Date()
+                self.reopening.remove(id)
+                self.attachBackup(drive, readOnly: false)
+            }
+        }
+    }
+
     /// Attach the backup disk: read-write for backing up, read-only for restoring.
     func attachBackup(_ drive: Drive, readOnly: Bool, key: String? = nil) {
         guard backupVolumes[drive.id] == nil, let password = key ?? store.recoveryKey(for: drive) else { return }
@@ -679,6 +715,7 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 if let volume {
                     self.backupVolumes[drive.id] = volume
+                    self.lastReopen[drive.id] = nil
                     if key != nil {                       // restoring on a Mac that did not have the key
                         try? self.store.saveRecoveryKey(password, for: known)
                         self.update(known)
