@@ -815,6 +815,73 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(engine.setWriteBacklog(bytes: nil), 2_000_000)
     }
 
+    /// Time Machine's disk changes a few blocks of a piece at a time. For a piece that is in the
+    /// bucket but not in the cache, stock rclone downloads the rest of the piece before the write's
+    /// close returns; from Hugging Face that is 5-10 s a piece, one after another, and a flush
+    /// that reached a couple of dozen such pieces passed the 120 s macOS gives it: the backup
+    /// disk gave up and the backup failed (2026-12-14 19:06, 22:01, 22:42). With rclone patch 06
+    /// the close returns at once and the uploader fetches the rest before it uploads.
+    func testChangingPartOfAFileNotInTheCacheDoesNotWaitForTheRest() throws {
+        let drive = self.drive("part")
+        // A piece uploaded earlier and no longer in the cache: it is only in the bucket.
+        let piece = randomData(8)
+        let first = try engine("part", drive: drive)
+        first.start()
+        wait("mount") { first.state == .mounted }
+        try piece.write(to: first.mountPoint.appendingPathComponent("part.bin"))
+        wait("uploaded", seconds: 90) {
+            first.uploadStatus()?.unsentBytes == 0
+                && (try? Data(contentsOf: self.store.appendingPathComponent("part.bin"))) == piece
+        }
+        first.stop()
+        try FileManager.default.removeItem(at: paths("part").cache(for: drive))
+
+        let engine = try engine("part", drive: drive)
+        engine.writeBackSeconds = 10       // time to read rclone's record before the uploader starts
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let file = engine.mountPoint.appendingPathComponent("part.bin")
+        wait("listed") { FileManager.default.fileExists(atPath: file.path) }
+
+        // Change 4 KiB in the middle, as the disk image does, and flush it.
+        let change = randomData(1).prefix(4096)
+        let offset = UInt64(3 * 1_048_576)
+        let handle = try FileHandle(forUpdating: file)
+        try handle.seek(toOffset: offset)
+        try handle.write(contentsOf: change)
+        try handle.synchronize()
+        try handle.close()
+
+        // rclone's record of the cache file, right after the close: not all of the piece is there.
+        // (Stock rclone has the whole 8 MiB by now. More than the 4 KiB written may be there:
+        // 5 MiB was, on 2026-12-14, read ahead for the Mac's own read of the file.)
+        let cache = paths("part").cache(for: drive)
+        var present: Int64?
+        wait("record", seconds: 10) {
+            let records = (FileManager.default.enumerator(at: cache, includingPropertiesForKeys: nil)?
+                .compactMap { $0 as? URL } ?? []).filter { $0.lastPathComponent == "part.bin" && $0.path.contains("/vfsMeta/") }
+            guard let meta = records.first, let data = try? Data(contentsOf: meta),
+                  let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let ranges = record["Rs"] as? [[String: Any]], !ranges.isEmpty else { return false }
+            present = ranges.reduce(Int64(0)) { $0 + (($1["Size"] as? NSNumber)?.int64Value ?? 0) }
+            return true
+        }
+        XCTAssertLessThan(try XCTUnwrap(present), Int64(piece.count),
+                          "the close waited for rclone to download the rest of the file")
+
+        // The uploader fetches the rest and uploads: the bucket has the old piece with the change in it.
+        var expected = piece
+        expected.replaceSubrange(Int(offset)..<Int(offset) + change.count, with: change)
+        wait("uploaded", seconds: 90) {
+            engine.uploadStatus()?.unsentBytes == 0
+                && (try? Data(contentsOf: self.store.appendingPathComponent("part.bin"))) == expected
+        }
+        XCTAssertEqual(try Data(contentsOf: store.appendingPathComponent("part.bin")), expected,
+                       "the bucket does not hold the old piece with the change in it")
+        XCTAssertEqual(try Data(contentsOf: file), expected)
+    }
+
     func testCachedFilesStayUntilTheCacheNeedsTheRoom() throws {
         let drive = self.drive("keep")
         let piece = randomData(8)

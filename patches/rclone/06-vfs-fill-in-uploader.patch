@@ -1,0 +1,233 @@
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index 0b5205d..c5988b0 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -643,6 +643,81 @@ func unlockMutexForCall(mu *sync.Mutex, f func()) {
+ 	f()
+ }
+ 
++// _missing returns the first part of the file that the remote object
++// holds and the cache file does not: neither written nor downloaded.
++// It is empty if there is none, or no remote object to hold it.
++//
++// Call with lock held
++func (item *Item) _missing() ranges.Range {
++	if item.o == nil {
++		return ranges.Range{}
++	}
++	size := item.info.Size
++	if remoteSize := item.o.Size(); remoteSize >= 0 && remoteSize < size {
++		size = remoteSize
++	}
++	if size <= 0 {
++		return ranges.Range{}
++	}
++	return item.info.Rs.FindMissing(ranges.Range{Pos: 0, Size: size})
++}
++
++// fillStep is how much of a file fill downloads between looks at
++// whether its upload was cancelled.
++const fillStep = 1 << 20
++
++// fill downloads the parts of a changed file that were neither
++// written nor read, so that it can be uploaded whole. The uploader
++// calls it before storing the file, because Close no longer does
++// when writeback is in the background.
++//
++// It opens the item as a reader would, for the file handle and the
++// downloaders, and closes it again. That close queues the file for
++// upload only if a writer changed it meanwhile; such a writer has
++// cancelled ctx, and fill stops at the next step.
++func (item *Item) fill(ctx context.Context, storeFn StoreFn) (err error) {
++	item.mu.Lock()
++	o := item.o
++	missing := !item._missing().IsEmpty()
++	item.mu.Unlock()
++	if !missing {
++		return nil
++	}
++	err = item.Open(o)
++	if err != nil {
++		return fmt.Errorf("vfs cache: failed to open cache file to download its missing parts: %w", err)
++	}
++	defer func() {
++		closeErr := item.Close(storeFn)
++		if err == nil && closeErr != nil {
++			err = fmt.Errorf("vfs cache: failed to close cache file after downloading its missing parts: %w", closeErr)
++		}
++	}()
++	for {
++		if err = ctx.Err(); err != nil {
++			return err
++		}
++		item.mu.Lock()
++		r := item._missing()
++		if r.IsEmpty() {
++			item.mu.Unlock()
++			return nil
++		}
++		if r.Size > fillStep {
++			r.Size = fillStep
++		}
++		err = item._ensure(r.Pos, r.Size)
++		stuck := err == nil && !item.info.Rs.Present(r)
++		item.mu.Unlock()
++		if err != nil {
++			return fmt.Errorf("vfs cache: failed to download missing parts of cache file: %w", err)
++		}
++		if stuck {
++			return fmt.Errorf("vfs cache: bytes %d-%d of the cache file are still missing after downloading them", r.Pos, r.End())
++		}
++	}
++}
++
+ // Store stores the local cache file to the remote object, returning
+ // the new remote object. objOld is the old object if known.
+ //
+@@ -650,6 +725,12 @@ func unlockMutexForCall(mu *sync.Mutex, f func()) {
+ func (item *Item) _store(ctx context.Context, storeFn StoreFn) (err error) {
+ 	// defer log.Trace(item.name, "item=%p", item)("err=%v", &err)
+ 
++	// Never upload a file with parts missing: they would be sent as
++	// zeros over the data the remote object holds.
++	if r := item._missing(); !r.IsEmpty() {
++		return fmt.Errorf("vfs cache: not uploading: bytes %d-%d of the cache file were never downloaded", r.Pos, r.End())
++	}
++
+ 	// Transfer the temp file to the remote
+ 	cacheObj, err := item.c.fcache.NewObject(ctx, item.name)
+ 	if err != nil && err != fs.ErrorObjectNotFound {
+@@ -698,6 +779,10 @@ func (item *Item) _store(ctx context.Context, storeFn StoreFn) (err error) {
+ // Store stores the local cache file to the remote object, returning
+ // the new remote object. objOld is the old object if known.
+ func (item *Item) store(ctx context.Context, storeFn StoreFn) (err error) {
++	err = item.fill(ctx, storeFn)
++	if err != nil {
++		return err
++	}
+ 	item.mu.Lock()
+ 	defer item.mu.Unlock()
+ 	return item._store(ctx, storeFn)
+@@ -776,12 +861,14 @@ func (item *Item) _actualClose(storeFn StoreFn, syncWriteBack bool) (err error)
+ 	_, _ = item._getSize()
+ 
+ 	// If the file is dirty ensure any segments not transferred
+-	// are brought in first.
++	// are brought in first, when it is uploaded here and now.
+ 	//
+-	// FIXME It would be nice to do this asynchronously however it
+-	// would require keeping the downloaders alive after the item
+-	// has been closed
+-	if item.info.Dirty && item.o != nil {
++	// With writeback in the background the uploader does it instead
++	// (see fill): a close must not wait for a download. Over NFS
++	// every write closes the file, so a client that changed a few
++	// blocks of many files that were not in the cache waited for
++	// each whole file in turn, and its flush timed out.
++	if item.info.Dirty && item.o != nil && syncWriteBack {
+ 		err = item._ensure(0, item.info.Size)
+ 		if err != nil {
+ 			return fmt.Errorf("vfs cache: failed to download missing parts of cache file: %w", err)
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index 143efd2..2c78e9d 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -356,6 +356,98 @@ func TestItemReload(t *testing.T) {
+ 	}, avInfos)
+ }
+ 
++// A cache with writeback in the background, as a mount has.
++func newItemTestCacheWriteBack(t *testing.T) (r *fstest.Run, c *Cache) {
++	opt := vfscommon.Opt
++	opt.CachePollInterval = 0
++	opt.WriteBack = fs.Duration(100 * time.Millisecond)
++	opt.HandleCaching = 0
++	return newTestCacheOpt(t, opt)
++}
++
++// Closing a file of which only a part was written does not download
++// the rest: the uploader does, and what it uploads is the remote's
++// data with the written part over it, not zeros.
++func TestItemCloseDoesNotDownload(t *testing.T) {
++	r, c := newItemTestCacheWriteBack(t)
++	contents, obj, item := newFileLength(t, r, c, "existing", 3*fillStep+100)
++
++	require.NoError(t, item.Open(obj))
++	n, err := item.WriteAt([]byte("THEENDMYFRIEND"), 95)
++	require.NoError(t, err)
++	assert.Equal(t, 14, n)
++	require.NoError(t, item.Close(nil))
++
++	// Nothing was downloaded by the close: only the written part is there.
++	item.mu.Lock()
++	assert.Equal(t, int64(14), item.info.Rs.Size(), "close downloaded the rest of the file")
++	assert.True(t, item.info.Dirty)
++	item.mu.Unlock()
++
++	// The uploader downloads the rest, then uploads.
++	require.Eventually(t, func() bool { return !item.IsDirty() }, 10*time.Second, 10*time.Millisecond)
++	checkObject(t, r, "existing", contents[:95]+"THEENDMYFRIEND"+contents[109:])
++	item.mu.Lock()
++	assert.True(t, item._present())
++	assert.Equal(t, 0, item.opens)
++	assert.Nil(t, item.fd)
++	item.mu.Unlock()
++}
++
++// A file with parts missing is never uploaded: the missing parts
++// would replace the remote's data with zeros.
++func TestItemStoreRefusesMissingParts(t *testing.T) {
++	r, c := newItemTestCacheWriteBack(t)
++	contents, obj, item := newFile(t, r, c, "existing")
++
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("THEENDMYFRIEND"), 50)
++	require.NoError(t, err)
++
++	item.mu.Lock()
++	err = item._store(context.Background(), nil)
++	item.mu.Unlock()
++	require.ErrorContains(t, err, "were never downloaded")
++	checkObject(t, r, "existing", contents)
++	assert.True(t, item.IsDirty())
++
++	// Closed, it is completed and uploaded as usual.
++	require.NoError(t, item.Close(nil))
++	require.Eventually(t, func() bool { return !item.IsDirty() }, 10*time.Second, 10*time.Millisecond)
++	checkObject(t, r, "existing", contents[:50]+"THEENDMYFRIEND"+contents[64:])
++}
++
++// A writer that changes the file again while the uploader downloads
++// its missing parts stops that upload; the file is uploaded after the
++// writer closes it, with both changes.
++func TestItemWriteWhileFilling(t *testing.T) {
++	r, c := newItemTestCacheWriteBack(t)
++	contents, obj, item := newFileLength(t, r, c, "existing", 3*fillStep+100)
++
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("FIRST"), 10)
++	require.NoError(t, err)
++	require.NoError(t, item.Close(nil))
++
++	// Write again as soon as the uploader has the file open.
++	require.Eventually(t, func() bool {
++		item.mu.Lock()
++		defer item.mu.Unlock()
++		return item.opens > 0 || !item.info.Dirty
++	}, 10*time.Second, time.Millisecond)
++	require.NoError(t, item.Open(obj))
++	_, err = item.WriteAt([]byte("SECOND"), int64(2*fillStep))
++	require.NoError(t, err)
++	require.NoError(t, item.Close(nil))
++
++	require.Eventually(t, func() bool { return !item.IsDirty() }, 10*time.Second, 10*time.Millisecond)
++	want := contents[:10] + "FIRST" + contents[15:2*fillStep] + "SECOND" + contents[2*fillStep+6:]
++	checkObject(t, r, "existing", want)
++	item.mu.Lock()
++	assert.Equal(t, 0, item.opens)
++	item.mu.Unlock()
++}
++
+ // After a reload has uploaded a dirty item, the item has the object,
+ // although the virtual directory entry reload added does not.
+ func TestItemReloadThenObject(t *testing.T) {
