@@ -742,3 +742,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Backup requested 23:22:09: disk open ~25 s, check 23:22:51-23:24:12, finding changes since 23:25:18 (17 min so far). No backup completed; last completed 05:31. hd4455 RESULT 19 is the 23:08:27 attempt my quit interrupted; 46 at 23:22:27 is a dropped duplicate start (the app's and mine). TMBackup 18, array 22: not ours.
 - Share requests since 23:22: FLUSH 131, longest 1.23 s (before the fix 14-139 s); READ longest 0.81 s, WRITE 0.38 s; one QUERY_DIRECTORY 9.52 s; none never answered. diskimagesiod "fsync failed": 0. rclone: 0 errors other than 5 uploads cancelled because the piece changed (sent again), no "never downloaded". Queue 0 files. Cache limit 43.7 GB, write limit 25 GB, free 115.5 GB, 0 "ignore NBT".
 - The copy stage, where the failures were, has not started yet. Edge tests: none done; restore test waiting for a completed backup.
+
+### 00:42 check (2026-12-15)
+- Backup of 23:22 still copying, 59 min into the copy (since 23:42:46): 6.08 GB, 30,779 files. Every attempt before patch 06 failed 7-26 min into the copy. No backup completed yet; last completed 2026-12-14 05:31. hd4455 RESULT 19 is still the 23:08:27 attempt my quit interrupted.
+- Share requests since 00:00: FLUSH 7,633, longest 24.5 s, median 13 ms; READ longest 26.4 s (pieces not in the cache); 13 requests over 20 s, none near 120 s. diskimagesiod "fsync failed": 0 since the install. rclone: 0 errors, no "never downloaded" / "failed to download missing"; 6 uploads cancelled by a later change (5 still queued).
+- Queue 2,599 files, 19.3 GB (write limit 25 GB, not reached). Cache limit 42.6 GB. Free 96.8 GB (115.5 at 23:42: the queue and the cache filling). 0 "ignore NBT". Share request log is 302 MB at `smb2:10`; to turn down once this backup has shown the fix.
+- Restore test of 21:19 gave up at 00:19; started again 00:20. Edge tests: none done.
