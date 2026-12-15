@@ -829,3 +829,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Edge tests: restore done; kill -9 rclone to repeat on the backup after this one; slow network, force-quit after that. 36 min on the new clock.
 - 09:58: free 24.6 GB (52 GB at 09:05), backup at 0.44 GB / 1,510 files. The app has lowered its cache limit 50 -> 34 GB (pace log 09:58:04 "free 24.6 GB, unsent 4.60 GB, cache limit 34 GB") and the cache folder is down to 30 GB on disk (47 GB at 03:26), yet free space did not rise. Evidence that giving up cache during a backup frees nothing while local snapshots exist (3 now: 05:27, 08:25, 09:08): the blocks of evicted files stay held by the snapshots until they are thinned, which the app only does between backups. Also the other project's folder is 119 GB (111 at 04:42). Strict free 26.0 GB, "important usage" 36.5 GB.
 - IDEA, not done (a change restarts the clock): during a backup, delete local snapshots OLDER than the one the running backup started from (its reference is the newest), instead of shrinking the cache, which costs speed and frees nothing. To weigh after this run.
+
+### 10:42 check (2026-12-15)
+- No backup completed this hour (last 08:01). The 09:06 backup is copying (since 09:13): 1.61 GB / 23,860 files, 39.7%. hd4455 "RESULT 19" is still the pre-install result; no failure since. rclone errors 0, `erroredFiles` 0, "fsync failed"/"irrecoverable" 0, 0 "ignore NBT", 19 slow operations in the share log since the install.
+- Free 25.4 GB, held near 25 since 09:58 by the app lowering its cache limit: 25 GB now (50 at the install), rclone's own limit 19.1 GB. Queue 501 files, 4.2 GB. No pause.
+- Asked the user 10:29 whether to clear local snapshots after every completed backup (frees the room the cache needs; costs the local hourly restore points; restarts the clock). No answer yet; nothing changed.
+- Edge tests: restore done; kill -9 to repeat on the next backup. 1 h 36 min on the clock.
