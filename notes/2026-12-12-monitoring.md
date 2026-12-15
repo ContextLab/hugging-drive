@@ -835,3 +835,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Free 25.4 GB, held near 25 since 09:58 by the app lowering its cache limit: 25 GB now (50 at the install), rclone's own limit 19.1 GB. Queue 501 files, 4.2 GB. No pause.
 - Asked the user 10:29 whether to clear local snapshots after every completed backup (frees the room the cache needs; costs the local hourly restore points; restarts the clock). No answer yet; nothing changed.
 - Edge tests: restore done; kill -9 to repeat on the next backup. 1 h 36 min on the clock.
+
+### 10:55 USER DECISION on local snapshots (2026-12-15)
+- User, 10:5x, after asking for the tradeoffs: "let's pick the middle option, but set it to 100 GB as the threshold". The middle option: thin local snapshots between backups whenever free space is under the level (not only under 25 GB), never during a backup.
+- Done in the working tree (NOT committed yet): `LocalSnapshots.thinBelowBytes` = 100 GB; `LocalSnapshots.thinAmount(freeBytes:cacheLimitBytes:)` = max(cache limit + 25 GB, 100 GB - free); Model uses it; README "Low disk space" paragraph; tests in SupervisorTests changed first and seen failing (4 assertions), passing after.
+- To do: full suite once Time Machine is idle (the 09:06 backup is still running), commit, push, build, install, CLOCK_START restarts. A background job waits for idle and runs the suite.
+- To tell the user: one sample suggests a cost: after the 05:06 thinning "finding changes" took 24 min (05:28-05:52) against 2-6 min for the other backups (01:58-02:04, 08:29-08:33, 09:11-09:13). Unproven that thinning was the cause.
