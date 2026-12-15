@@ -180,10 +180,10 @@ final class SupervisorTests: XCTestCase {
 
     /// Thinning removes the oldest local snapshots, which can be a running backup's reference
     /// snapshot: macOS's own purge did exactly that on 2026-12-13 21:57 and the backup failed.
-    /// So never while any backup runs; below 25 GB free, the level a paused backup waits for.
+    /// So never while any backup runs. Between backups they are thinned below 100 GB free.
     func testLocalSnapshotsAreNeverThinnedWhileABackupRuns() {
         let now = Date()
-        XCTAssertEqual(LocalSnapshots.thinBelowBytes, DiskGuard.resumeFreeBytes)
+        XCTAssertEqual(LocalSnapshots.thinBelowBytes, 100_000_000_000)
         XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 11_800_000_000, snapshots: 2, lastThinned: nil, now: now,
                                                  backupRunning: true))
         XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 11_800_000_000, snapshots: 2, lastThinned: nil, now: now,
@@ -191,8 +191,23 @@ final class SupervisorTests: XCTestCase {
         // A backup paused for space (under 20 GB) waits for 25 GB: thinning gets it there.
         XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 22_000_000_000, snapshots: 2, lastThinned: nil, now: now,
                                                 backupRunning: false))
-        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 25_000_000_000, snapshots: 2, lastThinned: nil, now: now,
+        // Each backup's snapshot goes on to hold tens of GB of cache files replaced after it
+        // was taken: on 2026-12-15 a backup that started with 52 GB free was down to 25 GB in
+        // 50 min and the cache limit was cut from 50 to 25 GB to hold it there, while giving up
+        // cache freed nothing. So between backups the snapshots go while under 100 GB is free
+        // (the owner's choice of level), and stay on a Mac with more room than that.
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 25_000_000_000, snapshots: 2, lastThinned: nil, now: now,
+                                                backupRunning: false))
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 99_000_000_000, snapshots: 1, lastThinned: nil, now: now,
+                                                backupRunning: false))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 100_000_000_000, snapshots: 2, lastThinned: nil, now: now,
                                                  backupRunning: false))
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 99_000_000_000, snapshots: 2, lastThinned: nil, now: now,
+                                                 backupRunning: true))
+        // How much to ask for: room for the cache and the reserve, and at least up to the level.
+        XCTAssertEqual(LocalSnapshots.thinAmount(freeBytes: 25_000_000_000, cacheLimitBytes: 50_000_000_000), 75_000_000_000)
+        XCTAssertEqual(LocalSnapshots.thinAmount(freeBytes: 10_000_000_000, cacheLimitBytes: 50_000_000_000), 90_000_000_000)
+        XCTAssertEqual(LocalSnapshots.thinAmount(freeBytes: 99_000_000_000, cacheLimitBytes: 10_000_000_000), 35_000_000_000)
         XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 22_000_000_000, snapshots: 2,
                                                  lastThinned: now.addingTimeInterval(-60), now: now, backupRunning: false))
     }

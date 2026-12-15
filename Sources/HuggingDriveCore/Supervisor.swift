@@ -80,11 +80,18 @@ public enum LocalSnapshots {
         names(in: Shell.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"], timeout: 30).output)
     }
 
-    /// Below this much free space, the app asks macOS to thin local snapshots: the level a
-    /// backup paused for space waits for (`DiskGuard.resumeFreeBytes`). Under 20 GB the backup
-    /// is paused, and thinning, which may only run while no backup does, is what brings the
-    /// space back to 25 GB, well before macOS's own purge at about 15 GB.
-    public static let thinBelowBytes: Int64 = DiskGuard.resumeFreeBytes
+    /// Below this much free space, the app asks macOS to thin local snapshots, between backups
+    /// only. A snapshot goes on holding every cache file replaced after it was taken, tens of GB
+    /// in one backup, and giving up cache during a backup frees none of it: on 2026-12-15 a
+    /// backup that began with 52 GB free was at 25 GB in 50 min and the cache limit went from
+    /// 50 to 25 GB to hold it there. So each backup should begin with the room back. The level
+    /// (100 GB) is the owner's choice: a Mac with more free than that keeps its snapshots.
+    public static let thinBelowBytes: Int64 = 100_000_000_000
+    /// How much space to ask macOS to free by thinning: room for the cache and the reserve a
+    /// paused backup waits for (`DiskGuard.resumeFreeBytes`), and at least up to the level.
+    public static func thinAmount(freeBytes: Int64, cacheLimitBytes: Int64) -> Int64 {
+        max(cacheLimitBytes + DiskGuard.resumeFreeBytes, thinBelowBytes - freeBytes)
+    }
     /// At most one request in this time: thinning takes a while to show in the free space.
     public static let thinInterval: TimeInterval = 600
 

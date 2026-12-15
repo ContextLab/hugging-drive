@@ -435,7 +435,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Local snapshots hold on to every piece the cache has uploaded and deleted since they were
-    /// taken; when space runs low, ask macOS to thin them, as it would itself only much later.
+    /// taken; under 100 GB free, ask macOS to thin them, as it would itself only much later.
     /// Never while a Time Machine backup runs (any destination): thinning removes the oldest
     /// snapshots, and one of them can be that backup's reference snapshot (`LocalSnapshots`).
     private func thinSnapshotsIfLow(freeBytes: Int64) {
@@ -445,7 +445,9 @@ final class AppModel: ObservableObject {
         thinning = true
         lastSnapshotLook = Date()
         let last = lastThinned
-        let wanted = Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000 + DiskGuard.resumeFreeBytes
+        let wanted = LocalSnapshots.thinAmount(
+            freeBytes: freeBytes,
+            cacheLimitBytes: Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000)
         Task.detached {
             let now = Date()
             // Asked right before thinning, not from the last refresh: a backup may have just started.
