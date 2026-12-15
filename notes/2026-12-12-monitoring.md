@@ -803,3 +803,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - No backup completed this hour (last 04:35). The 05:24 backup is still copying (since 05:52): 4.18 GB / 1,949 files, 52% by Time Machine's count; its log: "Propagated: 5110565" of 17,352,091 items, "ByEventPath:87%". hd4455 RESULT 0, "ISSUES: none", rclone errors 0, `erroredFiles` 0, "fsync failed" 0, 0 "ignore NBT", slow operations 18.
 - Queue 137 files, 1.15 GB. rclone's limit 34.8 GB. Free 67.0 GB.
 - Restore test: its 3 h wait ran out at 07:37 (the backup is longer than that); wait restarted 07:38 with `after-backup 2026-12-15-043514.backup`. Edge tests: none done. 8 h 20 min on the clock.
+
+### 08:01 backup completed; 08:06 RESTORE TEST PASSED (2026-12-15) — edge test 1 of 6
+- Third backup with patch 06: 05:24 start, copying 05:52-08:01 (2 h 9 min), completed 08:01:35 (12-15 13:01 UTC), hd4455 RESULT 0, "ISSUES: none".
+- Restore test (`scripts/restore-test.sh`): folder made 2026-12-14 17:55, in backup 2026-12-15-043514, deleted 04:37:53, next backup 08:01, restored 08:05:25-08:06:47 from 2026-12-15-043514.backup: "Total copied: 231.14 MB (242371152 bytes), Items copied: 41", "40 entries, 242371123 bytes in files", "MATCH except Unicode normalization of names" (the one name `text/résumé 日本 (unicode name).txt`, as in both earlier restore tests). Every piece of that backup was written under patch 06. Restored copy removed. EDGE_RESTORE=1.
+- Next edge test: kill -9 rclone during the next backup's copy.
