@@ -687,3 +687,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
   copying since 19:37 (7.7%, 0.54 GB). 0 NBT errors, no reconnects, 0 rclone errors; queue 2.05 GB, 4 re-sent pieces all queued.
   145 GB free, limit 40.4 GB (rclone's count). hd4455 RESULT 70 (the 19:06:35 failure). Last completed still 05:31. Slow-operation
   log waits for an idle Time Machine (test, suite, install).
+
+### 20:42 check (2026-12-14)
+- Backup started 19:07 still copying: 4.5 GB, 6,573 files. No backup completed; last completed still 05:31 (10:31 UTC). hd4455 RESULT 70 is the 17:47 one; TMBackup 18 and array 22 are not ours. Free 135 GB, cache limit 43.2 GB, share connected, 0 "ignore NBT". App 95250 and rclone 95262 unchanged.
+- One rclone error: 19:50:12 download of bands/1a7 cancelled by the server (HTTP/2 stream CANCEL). The piece was written and queued for upload afterwards, so it was read again; no backup failure followed. The 5 "cancelled, no later upload" pieces are all in the upload queue (647 files, 4.99 GB).
+- Evidence for the upload amplification: since 19:42 rclone queued 2,151 different pieces 29,651 times; 537 pieces were queued 10 or more times, bands/1267 882 times. So the same pieces are sent again and again while Time Machine keeps changing them. Not yet measured: how many of those queuings became a finished upload (a later change cancels a pending one).
+- Review of the week given to the user at 20:36. Slow-operation logging still uninstalled (needs Time Machine idle). Edge tests: none done; restore test waiting for a completed backup.
