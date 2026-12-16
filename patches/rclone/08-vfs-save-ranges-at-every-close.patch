@@ -1,0 +1,331 @@
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index eb60f1f..0bb69ca 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -212,17 +212,29 @@ func (item *Item) load() (exists bool, err error) {
+ // call with the lock held
+ func (item *Item) _save() (err error) {
+ 	osPathMeta := item.c.toOSPathMeta(item.name) // No locking in Cache
+-	out, err := os.Create(osPathMeta)
++	// Written beside the metadata and renamed over it, so a process killed in the middle
++	// leaves the old metadata whole: a half-written one fails to load at the next start,
++	// and newItem then removes the item, unsent data included. A leftover ".saving" file
++	// has no cache file of its name, so the next start removes it.
++	osPathTemp := osPathMeta + ".saving"
++	out, err := os.Create(osPathTemp)
+ 	if err != nil {
+ 		return fmt.Errorf("vfs cache item: failed to write metadata: %w", err)
+ 	}
+-	defer fs.CheckClose(out, &err)
+ 	encoder := json.NewEncoder(out)
+ 	encoder.SetIndent("", "\t")
+ 	err = encoder.Encode(item.info)
++	if closeErr := out.Close(); err == nil {
++		err = closeErr
++	}
+ 	if err != nil {
++		_ = os.Remove(osPathTemp)
+ 		return fmt.Errorf("vfs cache item: failed to encode metadata: %w", err)
+ 	}
++	if err = os.Rename(osPathTemp, osPathMeta); err != nil {
++		_ = os.Remove(osPathTemp)
++		return fmt.Errorf("vfs cache item: failed to write metadata: %w", err)
++	}
+ 	return nil
+ }
+ 
+@@ -803,6 +815,15 @@ func (item *Item) Close(storeFn StoreFn) (err error) {
+ 	if item.opens < 0 {
+ 		return os.ErrClosed
+ 	} else if item.opens > 0 {
++		// Another handle keeps the item open (the uploader's fill, a second client), so
++		// the close below does not happen now. Save which ranges this handle wrote: the
++		// writer has been told its data is stored (an NFS write is answered as synced),
++		// and the ranges are otherwise only in memory. A process killed here would
++		// start again with the old list, take the written ranges for absent, and read
++		// or fill them with the remote's old bytes.
++		if item.info.Dirty {
++			return item._save()
++		}
+ 		return nil
+ 	}
+ 
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index 49484e2..7df661f 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -4,15 +4,18 @@ package vfscache
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"fmt"
+ 	"io"
+ 	"math/rand"
+ 	"os"
++	"path/filepath"
+ 	"sync"
+ 	"testing"
+ 	"time"
+ 
+ 	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/fs/config"
+ 	"github.com/rclone/rclone/fstest"
+ 	"github.com/rclone/rclone/lib/random"
+ 	"github.com/rclone/rclone/lib/ranges"
+@@ -1054,3 +1057,255 @@ func TestItemOpenWhileDirtyClose(t *testing.T) {
+ 	want := contents[:10] + "FIRST" + contents[15:2*fillStep] + "OTHER" + contents[2*fillStep+5:]
+ 	checkObject(t, r, "existing", want)
+ }
++
++// ---- kill -9 durability (TestItemWriteSurvivesKill) ----
++
++// killCopyTree copies the directory tree at src to dst, byte for byte.
++func killCopyTree(t *testing.T, src, dst string) {
++	err := filepath.Walk(src, func(p string, fi os.FileInfo, err error) error {
++		if err != nil {
++			return err
++		}
++		rel, err := filepath.Rel(src, p)
++		if err != nil {
++			return err
++		}
++		target := filepath.Join(dst, rel)
++		if fi.IsDir() {
++			return os.MkdirAll(target, 0700)
++		}
++		data, err := os.ReadFile(p)
++		if err != nil {
++			return err
++		}
++		return os.WriteFile(target, data, 0600)
++	})
++	require.NoError(t, err)
++}
++
++// killNewCache makes a cache whose context the test can cancel, so
++// that the "killed" cache does nothing more after the kill.
++func killNewCache(t *testing.T, writeBack time.Duration) (r *fstest.Run, c *Cache, kill func()) {
++	opt := vfscommon.Opt
++	opt.CachePollInterval = 0
++	opt.WriteBack = fs.Duration(writeBack)
++	opt.HandleCaching = 0
++	r = fstest.NewRun(t)
++	ctx, cancel := context.WithCancel(context.Background())
++	c, err := New(ctx, r.Fremote, &opt, addVirtual)
++	require.NoError(t, err)
++	t.Cleanup(func() {
++		cancel()
++		_ = c.CleanUp()
++	})
++	return r, c, cancel
++}
++
++// killSnapshot copies the cache's data and metadata trees, exactly as
++// they are on disk now, to a new directory laid out like the cache
++// directory. This is what a process that starts after kill -9 finds:
++// what was written to the files, and nothing held only in memory.
++func killSnapshot(t *testing.T, c *Cache) (snapDir string) {
++	snapDir = t.TempDir()
++	cacheDir := config.GetCacheDir()
++	for _, root := range []string{c.root, c.metaRoot} {
++		rel, err := filepath.Rel(cacheDir, root)
++		require.NoError(t, err)
++		killCopyTree(t, root, filepath.Join(snapDir, rel))
++	}
++	return snapDir
++}
++
++// killRestart starts a new cache for the same remote on a copy of the
++// snapshot, as a restarted process does on the cache directory: New
++// reloads the metadata and queues the dirty items for upload.
++func killRestart(t *testing.T, r *fstest.Run, snapDir string, writeBack time.Duration) (c *Cache) {
++	dir := t.TempDir()
++	killCopyTree(t, snapDir, dir)
++	oldCacheDir := config.GetCacheDir()
++	require.NoError(t, config.SetCacheDir(dir))
++	defer func() { require.NoError(t, config.SetCacheDir(oldCacheDir)) }()
++	opt := vfscommon.Opt
++	opt.CachePollInterval = 0
++	opt.WriteBack = fs.Duration(writeBack)
++	opt.HandleCaching = 0
++	ctx, cancel := context.WithCancel(context.Background())
++	c, err := New(ctx, r.Fremote, &opt, addVirtual)
++	require.NoError(t, err)
++	t.Cleanup(func() {
++		cancel()
++		_ = c.CleanUp()
++	})
++	return c
++}
++
++// killCheck restarts twice on the snapshot. The first restart reads
++// the file back through the cache before any upload; the second lets
++// the file upload and reads the remote object. Both must give want.
++func killCheck(t *testing.T, r *fstest.Run, snapDir, name, want string) {
++	ctx := context.Background()
++
++	// Read back through a restarted cache (no upload: writeback 1h).
++	c2 := killRestart(t, r, snapDir, time.Hour)
++	item2 := c2.Item(name)
++	t.Logf("after restart: info=%+v", item2.info)
++	var o fs.Object
++	if obj, err := r.Fremote.NewObject(ctx, name); err == nil {
++		o = obj
++	}
++	require.NoError(t, item2.Open(o))
++	size, err := item2.GetSize()
++	require.NoError(t, err)
++	assert.Equal(t, int64(len(want)), size, "size after restart")
++	buf := make([]byte, size)
++	n, err := item2.ReadAt(buf, 0)
++	if err != io.EOF {
++		assert.NoError(t, err, "read after restart")
++	}
++	assert.Equal(t, want, string(buf[:n]), "read back through the restarted cache")
++	// Leave item2 open: closing it would only queue an upload in 1h.
++
++	// Let a second restarted cache upload it.
++	c3 := killRestart(t, r, snapDir, 100*time.Millisecond)
++	item3, found := c3.get(name)
++	require.True(t, found, "restarted cache did not reload the item")
++	uploaded := assert.Eventually(t, func() bool { return !item3.IsDirty() }, 10*time.Second, 10*time.Millisecond, "item not uploaded after restart")
++	if uploaded {
++		obj, err := r.Fremote.NewObject(ctx, name)
++		require.NoError(t, err)
++		in, err := obj.Open(ctx)
++		require.NoError(t, err)
++		got, err := io.ReadAll(in)
++		require.NoError(t, err)
++		require.NoError(t, in.Close())
++		assert.Equal(t, want, string(got), "object uploaded by the restarted cache")
++	}
++}
++
++// killOverlay returns base with data written at off, zero filled
++// between the end of base and off if off is beyond it.
++func killOverlay(base string, off int, data string) string {
++	b := []byte(base)
++	if end := off + len(data); end > len(b) {
++		b = append(b, make([]byte, end-len(b))...)
++	}
++	copy(b[off:], data)
++	return string(b)
++}
++
++// A write that returned to its writer survives kill -9 of the
++// process: a process restarted on the same cache directory reads it
++// back and uploads it.
++//
++// Each write is made as serve nfs makes it: open, write, close
++// (go-nfs onWrite), and it is acknowledged as FILE_SYNC. Its COMMIT
++// is a no-op, so nothing calls Item.Sync.
++//
++// "held" variants: something else has the item open while the write
++// is made, so the write's close is not the last one and saves no
++// metadata. In the mount that is the uploader's fill, which opens the
++// item while it downloads missing parts, or a second NFS connection.
++func TestItemWriteSurvivesKill(t *testing.T) {
++	type write struct {
++		off  int
++		data string
++	}
++	const length = 300
++	inside := []write{{10, "FIRSTWRITE"}, {100, "SECONDWRITE"}, {200, "THIRDWRITE"}}
++	beyond := []write{{10, "FIRSTWRITE"}, {length + 50, "BEYONDWRITE"}, {length + 200, "FARBEYOND"}}
++
++	for _, test := range []struct {
++		name     string
++		existing bool // there is a remote object with old content
++		held     bool // another opener holds the item during the writes
++		sync     bool // Item.Sync is called after the writes
++		writes   []write
++	}{
++		{name: "existing/inside/closed", existing: true, writes: inside},
++		{name: "existing/inside/held", existing: true, held: true, writes: inside},
++		{name: "existing/inside/held+sync", existing: true, held: true, sync: true, writes: inside},
++		{name: "existing/beyondEOF/held", existing: true, held: true, writes: beyond},
++		{name: "new/held", held: true, writes: inside},
++		{name: "new/closed", writes: inside},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			r, c, kill := killNewCache(t, time.Hour)
++			var (
++				want string
++				obj  fs.Object
++				item *Item
++			)
++			if test.existing {
++				want, obj, item = newFileLength(t, r, c, "file", length)
++			} else {
++				item, _ = c.get("file")
++			}
++			if test.held {
++				require.NoError(t, item.Open(obj))
++			}
++			for _, w := range test.writes {
++				require.NoError(t, item.Open(obj))
++				n, err := item.WriteAt([]byte(w.data), int64(w.off))
++				require.NoError(t, err)
++				require.Equal(t, len(w.data), n)
++				require.NoError(t, item.Close(nil))
++				want = killOverlay(want, w.off, w.data)
++			}
++			if test.sync {
++				require.NoError(t, item.Sync())
++			}
++			item.mu.Lock()
++			t.Logf("at kill: in memory info=%+v", item.info)
++			item.mu.Unlock()
++
++			// kill -9: nothing is closed or saved
++			snapDir := killSnapshot(t, c)
++			kill()
++
++			killCheck(t, r, snapDir, "file", want)
++		})
++	}
++
++	// The same with the real uploader holding the item: a write that
++	// lands while fill has the file open to download its missing parts.
++	t.Run("existing/inside/uploaderFill", func(t *testing.T) {
++		r, c, kill := killNewCache(t, 100*time.Millisecond)
++		contents, obj, item := newFileLength(t, r, c, "file", 3*fillStep+100)
++
++		require.NoError(t, item.Open(obj))
++		_, err := item.WriteAt([]byte("FIRSTWRITE"), 10)
++		require.NoError(t, err)
++		require.NoError(t, item.Close(nil))
++
++		// Write again as soon as the uploader has the file open.
++		require.Eventually(t, func() bool {
++			item.mu.Lock()
++			defer item.mu.Unlock()
++			return item.opens > 0 || !item.info.Dirty
++		}, 10*time.Second, 50*time.Microsecond)
++		second := ranges.Range{Pos: 2 * fillStep, Size: int64(len("SECONDWRITE"))}
++		require.NoError(t, item.Open(obj))
++		_, err = item.WriteAt([]byte("SECONDWRITE"), second.Pos)
++		require.NoError(t, err)
++		require.NoError(t, item.Close(nil))
++
++		// kill -9 right after the write returned
++		snapDir := killSnapshot(t, c)
++		kill()
++
++		// Was the kill inside the window? Only if the metadata on
++		// disk does not have the second write.
++		rel, err := filepath.Rel(config.GetCacheDir(), c.metaRoot)
++		require.NoError(t, err)
++		metaJSON, err := os.ReadFile(filepath.Join(snapDir, rel, "file"))
++		require.NoError(t, err)
++		var info Info
++		require.NoError(t, json.Unmarshal(metaJSON, &info))
++		t.Logf("at kill: on disk info=%+v", info)
++		if info.Rs.Present(second) {
++			t.Skip("the uploader's fill had already closed the file and saved the metadata: window missed")
++		}
++		want := killOverlay(killOverlay(contents, 10, "FIRSTWRITE"), int(second.Pos), "SECONDWRITE")
++		killCheck(t, r, snapDir, "file", want)
++	})
++}

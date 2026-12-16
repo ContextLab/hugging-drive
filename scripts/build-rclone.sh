@@ -25,6 +25,14 @@
 #     the downloaders, with the handle still open; an open arriving then failed with "internal
 #     error: didn't Close file" and removed the cache file, unsent writes included (seen
 #     2026-12-15 13:23:52). Writes now keep the lock, and an open waits for the close.
+# 08: writes lost when rclone is killed. Which parts of a cache file hold data is kept in memory
+#     and was saved only when the last handle on the file closed; a write made while another
+#     handle held the file (the uploader's fill of 06) was answered as stored with nothing saved.
+#     A process killed then started again with the old list, took the written parts for absent,
+#     and read or filled them with the bucket's old bytes. After `kill -9` during a backup the
+#     disk image on the drive had a zeroed metadata block (2026-12-16 02:17). The list is now
+#     saved at every close of a written file, and written to a temporary file and renamed, so a
+#     kill in the middle of a save cannot leave a half-written list (which removes the item).
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
