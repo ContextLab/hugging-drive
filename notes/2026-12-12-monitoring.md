@@ -961,3 +961,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 22:26 (2026-12-15): FIRST BACKUP COMPLETED on bfdf272; the thinning fix held
 - Retry backup (started 21:24:10) completed 22:21:54 (03:21:54 UTC), record RESULT 0, "50127 Total Items Added (l: 12.06 GB p: 12.22 GB)"; idle 22:22:17 with 62.5 GB free.
 - backup-pace.log: "2026-12-15 22:22:56 thinning local snapshots: 2 present, free 62 GB, asking for 75 GB", "2026-12-15 22:24:20 thinning ended"; Time Machine: "Completed space-based purging of snapshots on disk '/' in 83.6 seconds - current free space: 89.7 GB". No backup was requested during or after it (Running = 0 at 22:25:07), no code 50. So the 21:23 interruption I caused was recovered and the next backup completed: clock stays 21:21:33.
+
+### 22:30 (2026-12-15): verification of the backup set, part 1 (outer volume) DONE: OK
+- Live check, volume left mounted, as my user (device /dev/rdisk13s1 is owned by the user): `/sbin/fsck_apfs -n -l /dev/rdisk13s1`, 22:25:33-22:26:58, exit 0: "The volume /dev/rdisk13s1 with UUID 547CC0C6-… appears to be OK.", "The container /dev/rdisk13 appears to be OK." Share stayed up. This covers the outer volume's file system (the inner image's band files as files), NOT the bytes inside the bands.
+- Inner volume (/dev/disk15s1, "Backups of hypernet 12", kept mounted by Time Machine): device is root:wheel crw-r-----, so a live fsck needs administrator rights: NOT done; needs the user (`sudo /sbin/fsck_apfs -n -l /dev/rdisk15s1`, between backups) or stays open.
+- `tmutil verifychecksums` trial: the backup paths from `tmutil listbackups` are not mounted ("No such file or directory"); not pursued.
+- Content check (sample): a subagent restores files written 2026-12-14 18:00 to 2026-12-15 08:00 from the 01:33, 04:35 and 08:01 backups and compares SHA-256 with the disk; stops if Time Machine runs or at 23:12. Report: scratchpad verify-content/report.txt. Result not in yet.
