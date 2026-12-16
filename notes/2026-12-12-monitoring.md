@@ -1206,3 +1206,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Fix 2 worked in the real case: backup-pace.log "17:24:01 start backup (retry 2): Time Machine's record RESULT 21, last attempt 1474 s ago, last completed 55153 s ago" (one second after the wake, without me). Phase HealthCheckFsck again at 17:25.
 - Fix 1 (15 s timeout) was not what decided this case: a 20-minute sleep with the network gone fails any running backup. It is for short sleeps like 16:26.
 - Practical limit: Time Machine's own check of the set must run to its end without a sleep (3 h 41 min were not enough at 16:31), and every sleep restarts it. Until it passes once, no backup data is copied.
+
+### 17:42 check (2026-12-16)
+- `backup-health.sh` 17:42: ISSUES "bucket RESULT 21;time machine reported a failure;rclone errors: 38531". All from the hour's known events: 16:57:52 "BACKUP_FAILED_TARGETVOL_NOT_FOUND (18)" with "Connection refused" (Time Machine's own hourly try while I was installing; share down for the reinstall), 17:00:50 code 46, 17:20:07 code 21 during the sleep, and the offline error storm.
+- Now: app 75764 (48f981d), rclone 75774, Time Machine in HealthCheckFsck since 17:24:24 (the app's retry), share mounted, queue 0, watcher running, free 164.1 GB. rclone reading about 2 MB/s (5.7 GB since its start). No sleep since 17:24:00.
+- No backup completed; last completed 02:04:48 local. Clock stopped.
