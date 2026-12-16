@@ -937,3 +937,6 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - backup-health since 19:41:58: "destination hd4455: RESULT 704" (still the 19:06:57 cancellation; no new Time Machine error lines), "ISSUES: bucket RESULT 704". Copying since 19:18, 48 % at 20:42, Time Machine's estimate ~1.5 h more. Last completed 18:52.
 - rclone errors 0; "uploads cancelled and sent again: 25; not sent yet: 2" (bands/86b5, bands/cf33: rewritten while uploading, queued again, see the log lines checked at this time); cache limit 50 GB; queue 789 files 6.62 GB; Samba 0 "ignore NBT", 1 slow call (fgetxattr 5.96 s); free 73.5 GB; watcher running.
 - Open: thinning/start fix (working tree) and the verification of the backup set, both wait for idle. No edge test this hour.
+
+### 20:5x (2026-12-15): user decision on the whole-Mac tests
+- User: "We can do the network off and suspend/wake tests tomorrow; I'll need to suspend my computer anyway to go into work tomorrow." So: Internet-off and sleep/wake tests on 2026-12-16; their real suspend for the commute can serve as the sleep test. Still ask right before each (standing rule). Before they suspend: write resume notes (the cron and the Monitor are session-only and stop with the session; watcher 71545 survives sleep but check it).
