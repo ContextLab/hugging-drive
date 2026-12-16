@@ -957,3 +957,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Retry backup: started 21:24:10 by the app (logged), pre-mount fsck status 0 at 21:24:31, disk mounted 21:26:57 (~2.5 min), finding changes 21:28:16-21:34:37, copying 13 % at 21:42.
 - rclone 94165: errors 0; 6 uploads cancelled and sent again, 2 queued again (bands/116, bands/d4f); cache limit 50 GB; queue 800 files 6.71 GB. Samba: 0 "ignore NBT", 0 slow calls since 21:20. Free 93.8 GB; local snapshots 21:23, 21:27; watcher 71545 running.
 - No edge test this hour: waiting for a completed backup on bfdf272 first. Verification of the backup set still open.
+
+### 22:26 (2026-12-15): FIRST BACKUP COMPLETED on bfdf272; the thinning fix held
+- Retry backup (started 21:24:10) completed 22:21:54 (03:21:54 UTC), record RESULT 0, "50127 Total Items Added (l: 12.06 GB p: 12.22 GB)"; idle 22:22:17 with 62.5 GB free.
+- backup-pace.log: "2026-12-15 22:22:56 thinning local snapshots: 2 present, free 62 GB, asking for 75 GB", "2026-12-15 22:24:20 thinning ended"; Time Machine: "Completed space-based purging of snapshots on disk '/' in 83.6 seconds - current free space: 89.7 GB". No backup was requested during or after it (Running = 0 at 22:25:07), no code 50. So the 21:23 interruption I caused was recovered and the next backup completed: clock stays 21:21:33.
