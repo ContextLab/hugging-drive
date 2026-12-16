@@ -915,3 +915,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 18:42 check (2026-12-15): backup copying on the fixed app, no issues (clock 2 h 37 min)
 - Backup since 16:06: 16.07 GB, 56% at 18:42 (2.5 GB an hour ago). rclone errors 0, `erroredFiles` 0, no "didn't Close file", fsync/irrecoverable 0, 0 "ignore NBT", slow share calls 122 (110 an hour ago). hd4455 "RESULT 19" still the one from the app-down period.
 - Queue 1767 files 14.82 GB; rclone limit 47.1 GB counted (app limit 50 GB, not cut); free 72.4 GB (99 an hour ago). The other project's folder is 147 GB (123 GB at 11:50), so part of the fall is not ours.
+
+### 19:04 (2026-12-15): FIRST BACKUP COMPLETED on the fixed app (cc38c8f), RESULT 0
+- 16:06 start, copying 16:14:59-18:52:25 (2 h 37 min), idle 19:04:02. "151371 Total Items Added (l: 22.19 GB p: 22.51 GB)", "9414253 Total Items Propagated (recursive)", "9565624 Total Items in Backup (l: 1.3 TB p: 1.31 TB)". backup-health: "destination hd4455: RESULT 0 ... 12-15 23:52" (UTC), "ISSUES: none". No rclone errors, no fsync/flush failures, cache never cut (50 GB), free 125 -> 65 GB during it.
+- Verification (user's choice) started 19:04: `diskutil verifyVolume '/Volumes/hypernet-backup Backup'` in the background, log `verify-outer.log` in the scratchpad, 45 min limit.
