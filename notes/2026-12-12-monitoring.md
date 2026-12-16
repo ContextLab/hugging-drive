@@ -1179,3 +1179,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Not the cause: the app did not stop the share; rclone did not exit; rclone errors before this: 0.
 - Fix idea to test first: a short `--timeout` for the drive's rclone so a dead connection is dropped within seconds and the read retried (low-level retries are 20). To check: that the timeout applies to a stalled S3 body read, and that it does not break slow uploads.
 - 16:31:54 the app began thinning local snapshots (its normal step before a retry).
+
+### 16:42 check (2026-12-16)
+- `backup-health.sh` 16:42: ISSUES "bucket RESULT 26;time machine reported a failure;rclone errors: 1" (the 16:31 failure above; the rclone error is the timed-out download of bands/9872). No backup completed; last completed 02:04:48 local. Time Machine idle. App 67334, rclone 67347, queue 0, watcher running, free 172.8 GB.
+- SECOND ISSUE: the app did not start a retry after the 26. Its log: "16:31:54 thinning local snapshots …", "16:33:55 thinning ended", then nothing (nine minutes later still nothing). The rule (`BackupRetry.next`) needs `record.lastAttemptFailed`, which compares the last entry of Time Machine's AttemptDates with the last completed backup. Time Machine's record for hd4455 now has RESULT 26 but AttemptDates holds a single date, 2026-12-08T14:20:55Z, older than the last completed backup, so the app sees "no failed attempt". Why Time Machine's list holds only that date is not known (at 05:05 the app logged "last attempt 194 s ago", so the list had a recent date then). Unproven: that this is the reason; it fits the code and the record.
+- A subagent is building a real test for the stalled-connection reading (relay that freezes live connections; default against short `--timeout`); no result yet.
+- I am not starting a backup by hand now: Time Machine's own check takes hours and any sleep would cancel it again until the stall is fixed and installed.
