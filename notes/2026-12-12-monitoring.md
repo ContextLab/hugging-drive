@@ -991,3 +991,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - backup-health since 23:41:58: "destination hd4455: RESULT 0; last completed (UTC): 12-16 02:07 12-16 03:21 12-16 05:27"; "ISSUES: none". A backup completed this hour (00:27:56); idle since 00:28:26.
 - rclone errors 0; 9 uploads cancelled and sent again, 6 queued again; queue 2578 files 16.13 GB uploading; cache limit 50 GB; Samba 0 "ignore NBT", 2 slow calls this hour; free 79 GB; no local snapshots; watcher running. The three verify-content mounts still mounted (no answer yet).
 - Edge tests: none possible while idle; slow network planned for the next backup's copy stage (about 01:30-02:30).
+
+### 01:38 (2026-12-16): EDGE TEST slow network STARTED (rc core/bwlimit 1M on rclone 94165 for 15 min, then off)
+- Backup: automatic 01:15:14, mounted 01:15:59 (45 s), finding changes 01:16:36-01:38:03 (21 min), copying from 01:38:03. Baseline 01:38:12: bwlimit "off", speed 10.11 MB/s, 6 transfers, queue 86 files 0.72 GB.
+- IF THIS SESSION IS LOST: remove the limit with `scripts/rclone-rc.sh 94165 core/bwlimit '{"rate":"off"}'` (a relaunch of the app also removes it). Log: scratchpad slow-net.log.
