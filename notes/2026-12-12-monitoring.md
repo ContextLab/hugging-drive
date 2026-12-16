@@ -1092,3 +1092,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 05:42 check (2026-12-16): ISSUES: bucket RESULT 501 (lock; waiting for the user). Clock stopped.
 - App 67334 (96315aa), rclone 67347, drive, outer volume, share port up; Time Machine idle. 05:02:21 "BACKUP_FAILED_TARGETVOL_NOT_MOUNTED (19)" (Connection refused: my reinstall, app down 04:56-05:04); 05:06:28 "BACKUP_VERIFICATION_FAILED_PREVIOUSLY (501)". Last completed 02:04:48. rclone errors 0; queue 0.
 - Free space 38.9 GB and falling (48.5 at 04:42); not from this project's cache (nothing is being written). No edge test possible. No answer from the user yet.
+
+### 06:42 check (2026-12-16)
+- `backup-health.sh` at 06:41:56: ISSUES "bucket RESULT 501" (Time Machine's lock on the damaged set; 05:58:16 "BACKUP_VERIFICATION_FAILED_PREVIOUSLY (501)"). No backup completed; last completed still 02:04:48 local. Nothing overridden.
+- App 67334 (96315aa), rclone 67347, drive mounted, rclone errors 0, upload queue 0. Watcher 19729 running.
+- Free space on the startup disk 33.2 GB (38.9 GB an hour ago); the fall is not from our cache (queue 0). Clock still stopped; still waiting for the user's decision on the damaged set.
