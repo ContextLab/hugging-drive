@@ -1088,3 +1088,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Read-only facts: outer volume "/Volumes/hypernet-backup Backup" 3.9 TiB, 1.3 TiB used, 2.6 TiB free; the damaged inner image TimeMachine/hypernet.sparsebundle is 1.3T. So a second set of the same size fits beside it.
 - Proposed steps (none done): with Time Machine idle, rename the damaged image (e.g. hypernet.damaged-2026-12-16.sparsebundle) so Time Machine no longer finds it; start a backup, which should create a new hypernet.sparsebundle and a full first backup (~1.3 TB); when it has completed and a restore test passed, ask the user before deleting the damaged image. UNKNOWN: whether Time Machine accepts the destination without the old image or needs it removed and added again (which needs the share's password from the keychain through the app); whether the 501 record is tied to the destination ID or to the image.
 - User notified by push at ~05:10. No answer yet.
+
+### 05:42 check (2026-12-16): ISSUES: bucket RESULT 501 (lock; waiting for the user). Clock stopped.
+- App 67334 (96315aa), rclone 67347, drive, outer volume, share port up; Time Machine idle. 05:02:21 "BACKUP_FAILED_TARGETVOL_NOT_MOUNTED (19)" (Connection refused: my reinstall, app down 04:56-05:04); 05:06:28 "BACKUP_VERIFICATION_FAILED_PREVIOUSLY (501)". Last completed 02:04:48. rclone errors 0; queue 0.
+- Free space 38.9 GB and falling (48.5 at 04:42); not from this project's cache (nothing is being written). No edge test possible. No answer from the user yet.
