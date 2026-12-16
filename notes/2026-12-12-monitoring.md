@@ -967,3 +967,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Inner volume (/dev/disk15s1, "Backups of hypernet 12", kept mounted by Time Machine): device is root:wheel crw-r-----, so a live fsck needs administrator rights: NOT done; needs the user (`sudo /sbin/fsck_apfs -n -l /dev/rdisk15s1`, between backups) or stays open.
 - `tmutil verifychecksums` trial: the backup paths from `tmutil listbackups` are not mounted ("No such file or directory"); not pursued.
 - Content check (sample): a subagent restores files written 2026-12-14 18:00 to 2026-12-15 08:00 from the 01:33, 04:35 and 08:01 backups and compares SHA-256 with the disk; stops if Time Machine runs or at 23:12. Report: scratchpad verify-content/report.txt. Result not in yet.
+
+### 22:42 (2026-12-15): hourly check on bfdf272: ISSUES none
+- backup-health since 21:42:02: "destination hd4455: RESULT 0; last completed (UTC): 12-15 23:52 12-16 02:07 12-16 03:21"; "ISSUES: none". A backup completed this hour (22:21:54); Time Machine idle since 22:22:17.
+- rclone errors 0; 6 uploads cancelled and sent again, 7 queued again; cache limit 50 GB; queue 1286 files 10.58 GB (uploading after the backup); Samba 0 "ignore NBT", 5 slow calls since 21:00; free 87 GB; no local snapshots (app thinned 22:22:56-22:24:20, logged); watcher 71545 running.
+- Running now: the content-check subagent (restores from the 01:33/04:35/08:01 backups). No edge test this hour (the idle window is used for the verification); next: slow network during the next backup.
