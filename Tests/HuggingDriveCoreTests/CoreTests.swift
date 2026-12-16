@@ -411,6 +411,10 @@ final class CoreTests: XCTestCase {
             .first { $0.contains("nfsmount") && $0.contains(engine.mountPoint.path) })
         XCTAssertTrue(command.contains("--vfs-cache-max-size \(fit.limitBytes)B"), String(command))
         XCTAssertTrue(command.contains("--vfs-write-backlog \(fit.limitBytes / 2)B"), String(command))
+        // A connection that went silent (after a sleep) is given up after seconds, not minutes:
+        // scripts/stalled-connection-test.sh measures the stall with and without this.
+        XCTAssertTrue(command.contains("--timeout \(DriveEngine.silentConnectionSeconds)s"), String(command))
+        XCTAssertEqual(DriveEngine.silentConnectionSeconds, 15)
         // ...and runs with them, as it reports them. rclone reads a decimal byte count a little
         // inexactly (seen 2026-12-13: "10000000000B" -> 9,999,757,606), so within 0.01%.
         let options = try XCTUnwrap(engine.runningOptions())

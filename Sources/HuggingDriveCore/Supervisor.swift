@@ -44,6 +44,16 @@ public struct DestinationRecord: Equatable {
         guard let last = attempts.last, let result = lastResult, result != 0 else { return false }
         return completed.last.map { $0 < last } ?? true
     }
+
+    /// The record with an attempt the app itself watched running. Time Machine's own list can
+    /// lack the last attempt: on 2026-12-16 one ended with 26 while its share was gone, and the
+    /// list held a single date older than the last finished backup, so nothing was tried again.
+    public func including(attemptSeenRunning seen: Date?) -> DestinationRecord {
+        guard let seen, (attempts.last ?? .distantPast) < seen else { return self }
+        var record = self
+        record.attempts.append(seen)
+        return record
+    }
 }
 
 /// When to try a backup again that ended without finishing, so nobody has to press a button:

@@ -288,6 +288,9 @@ public final class DriveEngine {
 
     static func cacheLimitArgument(gigabytes: Int) -> String { "\(Int64(gigabytes) * 1_000_000_000)B" }
 
+    /// Seconds without a byte after which rclone gives a connection up (`--timeout`).
+    static let silentConnectionSeconds = 15
+
     /// How long rclone trusts its list of a folder's files. By default it lists each folder again
     /// from the bucket every 5 minutes; for a backup drive that is ~100,000 pieces each time, many
     /// requests against Hugging Face's rate limits for nothing, since only this Mac writes to it.
@@ -444,6 +447,12 @@ public final class DriveEngine {
             // At INFO rclone logs every write it queues: 1 GB in the first day of a backup.
             "--log-file-max-size", "100M", "--log-file-max-backups", "1",
             "--retries", "10", "--low-level-retries", "20",
+            // A connection that says nothing for this long is given up and the request sent again
+            // on a new one. rclone's default is 5 minutes: after a 2-minute sleep on 2026-12-16 a
+            // download waited 2 min 45 s on its dead connection, a file open in the share took
+            // 55 s, and Time Machine dropped the share (code 26). Measured by
+            // scripts/stalled-connection-test.sh: stalled past 120 s by default, 14 s with 15s.
+            "--timeout", "\(Self.silentConnectionSeconds)s",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ] + Self.listingArguments(for: drive)
           + Self.backlogArguments(writeBacklogBytes ?? Self.writeBacklog(limitGB: fit.limitGB))

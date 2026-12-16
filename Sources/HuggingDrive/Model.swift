@@ -43,6 +43,7 @@ final class AppModel: ObservableObject {
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
     private var retries: [String: Int] = [:]              // starts since the last one that reached copying
     private var lastStart: [String: Date] = [:]
+    private var seenRunning: [String: Date] = [:]         // when Time Machine was last seen backing up to the drive
     private var starting: Set<String> = []
     private var thinning = false
     /// Time Machine's record of each drive's destination as last read, for the log.
@@ -425,13 +426,15 @@ final class AppModel: ObservableObject {
         if lastBackup[id] != record?.completed.last { lastBackup[id] = record?.completed.last }
         if status.running {
             if status.destinationID == ourID {
+                seenRunning[id] = Date()
                 if notes[id] == Self.shareNote { notes[id] = nil }
                 if status.phase == "Copying" { retries[id] = 0 }
             }
             retryAt[id] = nil
             return
         }
-        guard let record else { retryAt[id] = nil; return }
+        // Time Machine's list of attempts can lack the one that just failed (2026-12-16 16:31).
+        guard let record = record?.including(attemptSeenRunning: seenRunning[id]) else { retryAt[id] = nil; return }
         if record.backupDamaged { damaged.insert(id) } else { damaged.remove(id) }
         if record.lastResult == 0 && !record.lastAttemptFailed { asked.remove(id); retries[id] = 0 }
         // The share starts once the backup disk is open, which on a cold cache takes over a

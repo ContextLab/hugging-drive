@@ -66,6 +66,29 @@ final class SupervisorTests: XCTestCase {
         XCTAssertFalse(finished.lastAttemptFailed)
         XCTAssertTrue(finished.automatic)
 
+        // Seen 2026-12-16 16:31: an attempt ended with 26 while the share was gone, and Time
+        // Machine's list of attempts held one date older than the last finished backup. The app
+        // had watched that attempt run, and what it saw counts as an attempt.
+        mine["RESULT"] = 26
+        mine["AttemptDates"] = [ISO8601DateFormatter().date(from: "2026-12-08T14:20:55Z")!]
+        mine["SnapshotDates"] = [ISO8601DateFormatter().date(from: "2026-12-16T07:04:48Z")!]
+        root["Destinations"] = [mine]
+        let stale = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        let unlisted = try XCTUnwrap(DestinationRecord(preferences: stale, destinationID: Self.id))
+        XCTAssertFalse(unlisted.lastAttemptFailed)
+        let seenRunning = ISO8601DateFormatter().date(from: "2026-12-16T21:31:20Z")!
+        let seen = unlisted.including(attemptSeenRunning: seenRunning)
+        XCTAssertTrue(seen.lastAttemptFailed)
+        XCTAssertEqual(seen.attempts.last, seenRunning)
+        XCTAssertEqual(BackupRetry.next(record: seen, running: false, pausedByApp: false, asked: false, retries: 0),
+                       seenRunning.addingTimeInterval(BackupRetry.delays[0]))
+        XCTAssertNil(BackupRetry.next(record: unlisted, running: false, pausedByApp: false, asked: false, retries: 0))
+        // Nothing seen, or seen before the listed attempt: the record stays as Time Machine wrote it.
+        XCTAssertEqual(unlisted.including(attemptSeenRunning: nil).attempts, unlisted.attempts)
+        XCTAssertEqual(seen.including(attemptSeenRunning: seenRunning.addingTimeInterval(-60)).attempts, seen.attempts)
+        // A backup that finished after the app last saw it run did not fail.
+        XCTAssertFalse(finished.including(attemptSeenRunning: Self.lastAttempt.addingTimeInterval(3600)).lastAttemptFailed)
+
         // This Mac's own file: every destination tmutil lists has a record the app can read.
         let info = Shell.run("/usr/bin/tmutil", ["destinationinfo"]).output
         let ids = info.split(separator: "\n").filter { $0.hasPrefix("ID") }
