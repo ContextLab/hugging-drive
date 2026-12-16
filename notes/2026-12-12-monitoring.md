@@ -1124,3 +1124,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - At that pace all 10 snapshots would take roughly 20 hours (my estimate from one unfinished snapshot). Choice for the user after resume: run the long repair (`fsck_apfs -y`, or `-y -S` to skip snapshots: faster, but then the snapshots stay unchecked), or delete and replace the set.
 - The image's `token` file is still writable (changed by me 07:36:45 with the user's permission). Time Machine's record still says damaged (VerificationState 2, RESULT 501).
 - `backup-health.sh` 09:42: ISSUES "bucket RESULT 501". No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, watcher 19729, free 130.2 GB. Time Machine idle.
+
+### 10:13 after the wake (2026-12-16)
+- The Mac slept about 10:01-10:11 (pmset log: "Wake from Deep Idle" 10:11:02). After the wake, without any action: app 67334 and rclone 67347 still running, drive mounted, share port 4455 open, rclone errors 0, queue 0, watcher 19729 running. This is an observation, NOT the sleep edge test (no backup to our share could run on the damaged set).
+- 10:13: Time Machine is backing up to the destination "array" (/Volumes/array, FindingChanges), which is now connected. The user (10:1x): "we now have two destinations connected. so this is another 'edge' case to consider (multiple available destinations)". Added EDGE_MULTI_DEST=0 to the state file. To observe: what our app does while Time Machine is busy with another destination (its retry logic), and that Time Machine takes our share in its turn and completes.
+- The user (about 10:10): "continue" and set the goal again. Decision told to the user before: repair with snapshot checks skipped (`fsck_apfs -y -S`); if clean, retry a backup; if not, delete and replace the set (approved 07:27).
+- 10:13:28 `hdiutil attach -nomount -noverify -noautofsck` of the image (token is still writable): not finished after 5 min; rclone is reading at about 10 MB/s.
