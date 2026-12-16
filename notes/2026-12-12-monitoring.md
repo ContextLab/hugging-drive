@@ -1157,3 +1157,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - 12:48:27 copy of the record kept (scratchpad MachineID.plist.before-clear); `plutil -replace VerificationState -integer 0` on hypernet.sparsebundle/com.apple.TimeMachine.MachineID.plist (was 2). `token` is writable since 07:36.
 - 12:48:51 `tmutil stopbackup` (the backup to "array" was at 17 %, about 25 h remaining); idle at 12:48:53. `tmutil startbackup --destination 5AE97FEB-…` exit 0; 12:49:1x phase MountingDiskImage on our destination.
 - If Time Machine rejects the set again: delete and replace (approved 07:27). Not checked by me: the 10 snapshots.
+
+### 13:42 check (2026-12-16)
+- Time Machine's backup to our share (started 12:48:5x) is in phase HealthCheckFsck since 12:50:01: its own `/sbin/fsck_apfs -n -x /dev/rdisk17` (root, pid 67148, 52 min so far; verify-only, snapshots included). No result yet. Share mounted (smb=1). rclone reading about 13 MB/s, 198 GB read in total.
+- `backup-health.sh` 13:42: ISSUES "bucket RESULT 501" (the record of the last finished attempt; unchanged until this one ends). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, rclone errors 0, queue 0, watcher running, free 70.8 GB.
+- The user pauses at about 15:00; the check will probably not be finished. Whether Time Machine resumes or restarts its check after a sleep is not known.
