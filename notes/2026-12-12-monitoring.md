@@ -1140,3 +1140,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Verify-only check `fsck_apfs -n -S /dev/rdisk17` (pid 55209, since 10:19:31): both object maps, the snapshot metadata tree and the snapshot metadata passed with no error; in "Checking the fsroot tree" since about 10:49. rclone has read 117 GB since its start, now about 9.8 MB/s. No verdict yet.
 - `backup-health.sh` 11:42: ISSUES "bucket RESULT 501" (unchanged). No backup to our share; last completed 02:04:48 local. Time Machine is copying to "array" (11 %). App 67334, rclone 67347, rclone errors 0, queue 0, watcher running, free 80.5 GB (101.4 GB an hour ago; not looked into).
 - The user (about 10:50): "I'll need to pause again around 3pm". Before 15:00: stop anything that writes, update the resume notes. The verify-only check can be interrupted without harm.
+
+### 12:42 check (2026-12-16)
+- Verify-only check (pid 55209, since 10:19:31) still in "Checking the fsroot tree" (since about 10:49), no error printed, no verdict. rclone has read 154 GB in total, now about 7.8 MB/s. How long the file tree takes is not known.
+- `backup-health.sh` 12:42: ISSUES "bucket RESULT 501" (unchanged). No backup to our share; last completed 02:04:48 local. Time Machine copying to "array" (17 %, 166 GB). App 67334, rclone 67347, rclone errors 0, queue 0, watcher running.
+- Free space 73.7 GB (80.5 GB an hour ago). Our cache is 49 GB as before (limit 50 GB), so the fall is not from it; one local snapshot exists (the backup to "array" is running). Cause not established.
