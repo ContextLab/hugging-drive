@@ -1010,3 +1010,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - App: "02:05:30 thinning local snapshots: 1 present, free 54 GB, asking for 75 GB", "02:06:51 thinning ended"; "Completed space-based purging … in 81.7 seconds - current free space: 68.48 GB". No backup requested in that time (third time the fix held).
 - Free space after thinning is falling from backup to backup: 89.7 GB (22:24), 81.2 (00:30), 68.5 (02:06). rclone cache 44.7 GB of 50 (11744 files, 2781 to upload). Where the rest goes: not known yet; check the other project's folder size and the cache trend at the next check.
 - My mistake: `du` on the scratchpad walked into the three mounted backup snapshots (verify-content/mnt-*); stopped after ~2.5 min. Do not walk the scratchpad while they are mounted.
+
+### 02:20 (2026-12-16): EDGE TEST kill -9 rclone STARTED 02:17:03 (during copying); recovery being watched
+- Backup: automatic 02:15:26, finding changes 02:16:13-02:16:34 (21 s), copying. Before the kill: 1857 dirty cache records (scratchpad kill-dirty-before.txt). `kill -9 94165` (checked: the app's rclone, parent 94154) at 02:17:03.
+- 02:17:13 Time Machine "Stopping", NFS mount gone; 02:17:14 "BACKUP_FAILED_DISCONNECTED_NETWORK (26)", 02:17:17 "Backup failed: … (26)" (expected). The app started a new rclone (pid 48481) by 02:17:18. At 02:19:00 the drive was not mounted yet (launch takes minutes). Samples: scratchpad kill-test.log.
+- Passes only if the app remounts, reopens the disk, a backup completes without help, and the 1857 unsent records are uploaded (compare with cache-dirty.py and the rclone log).
