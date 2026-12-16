@@ -1221,3 +1221,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 18:07 the app's third retry reached Copying (2026-12-16)
 - backup-pace.log: "17:58:17 start backup (retry 3): Time Machine's record RESULT 70, last attempt 2055 s ago, last completed 57209 s ago" (by the app, without me). Phases: 17:58:39 MountingDiskImage, 18:00:00 PreparingSourceVolumes, 18:01:45 FindingChanges, 18:07:23 Copying. No health check this time; the volume is mounted read-write ("apfs, local, nodev, nosuid, journaled, nobrowse").
 - The "Invalid argument" of 17:53 did not repeat. Its cause stays unknown (seen once, right after Time Machine's check).
+
+### 18:42 check (2026-12-16)
+- Backup to our share is Copying since 18:07:23: 10 %, 3.9 GB. Upload queue 1414 files, 11.28 GB (15 not sent yet at the log's end); rclone errors this hour 0; 19 uploads cancelled by new writes and sent again (normal). App 75764 (48f981d), rclone 75774, share mounted, watcher running, free 135.9 GB. No sleep since 17:24:00.
+- `backup-health.sh` 18:42: ISSUES "bucket RESULT 70;time machine reported a failure" (the 17:53:44 failure; the record changes when this backup ends). No backup completed yet; last completed 02:04:48 local. Clock stopped.
+- The 15 s timeout in real use: one line since the install, at 17:12:34 during a dark wake: "failed to download: … read tcp 10.132.217.79:51568->100.57.83.12:443: i/o timeout" (a silent connection given up; before the fix this waited for the kernel). None during normal reading or uploading since.
