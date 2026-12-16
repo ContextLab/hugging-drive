@@ -1162,3 +1162,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Time Machine's backup to our share (started 12:48:5x) is in phase HealthCheckFsck since 12:50:01: its own `/sbin/fsck_apfs -n -x /dev/rdisk17` (root, pid 67148, 52 min so far; verify-only, snapshots included). No result yet. Share mounted (smb=1). rclone reading about 13 MB/s, 198 GB read in total.
 - `backup-health.sh` 13:42: ISSUES "bucket RESULT 501" (the record of the last finished attempt; unchanged until this one ends). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, rclone errors 0, queue 0, watcher running, free 70.8 GB.
 - The user pauses at about 15:00; the check will probably not be finished. Whether Time Machine resumes or restarts its check after a sleep is not known.
+
+### 14:42 check (2026-12-16)
+- Time Machine's own check of the set (`fsck_apfs -n -x /dev/rdisk17`, root, pid 67148) has run 1 h 52 min (phase HealthCheckFsck since 12:50:01), no result. rclone 244 GB read in total, about 15 MB/s.
+- `backup-health.sh` 14:42: ISSUES "bucket RESULT 501" (record of the last finished attempt). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, rclone errors 0, queue 0, watcher running, free 66.8 GB.
