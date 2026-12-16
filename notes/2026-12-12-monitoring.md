@@ -1106,3 +1106,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Attempt with a shadow file (`-shadow <scratchpad>/repair.shadow`, writes outside the image): "attach failed - File too large".
 - Next: a writable attach needs the token made writable (`chmod u+w`), which changes Time Machine's lock; that step was not done yet (it waits for the user's permission prompt). Earlier evidence against repairability: Time Machine's own `fsck_apfs -o -y -x` ended with status 8 at 03:00:40, and `fsck_apfs -n` said "found to be corrupt and cannot be repaired".
 - Nothing in the image was changed so far. Image not attached now.
+
+### 07:42 check (2026-12-16); repair started
+- 07:36:45, with the user's permission for that exact command: `chmod u+w` on the image's `token` (it was r--r--r-- since 03:00:40, Time Machine's lock), then `hdiutil attach -nomount -noverify -noautofsck`: disk14/disk15/disk15s1, now writable. 07:39:03 `/sbin/fsck_apfs -y /dev/rdisk15` started (log: scratchpad repair-fsck.log); at 07:42 it was at "Checking the object map" of the volume, no result yet. AFTERWARDS: `hdiutil detach /dev/disk14`.
+- `backup-health.sh` 07:41:58: ISSUES "bucket RESULT 501" (unchanged; no new attempt logged this hour). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, rclone errors 0, queue 0, watcher 19729 running.
+- Free space 27.8 GB (31 GB an hour ago). Our cache 49 GB (unchanged); the other project's folder in /private/tmp 184 GB (180 GB an hour ago): the fall of this hour matches that folder's growth, not ours.
