@@ -1166,3 +1166,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 14:42 check (2026-12-16)
 - Time Machine's own check of the set (`fsck_apfs -n -x /dev/rdisk17`, root, pid 67148) has run 1 h 52 min (phase HealthCheckFsck since 12:50:01), no result. rclone 244 GB read in total, about 15 MB/s.
 - `backup-health.sh` 14:42: ISSUES "bucket RESULT 501" (record of the last finished attempt). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, rclone errors 0, queue 0, watcher running, free 66.8 GB.
+
+### 15:42 check (2026-12-16)
+- Time Machine's own check (`fsck_apfs -n -x /dev/rdisk17`, pid 67148) has run 2 h 52 min, still phase HealthCheckFsck, no result. It survived a lid event (pmset log: 14:57:00 "Entering DarkWake state due to 'Clamshell S…", 14:57:02 full wake): the Mac did not stay asleep.
+- rclone's read speed fell to about 2.2 MB/s (15 MB/s at 14:42); 265 GB read in total (260 GB at 15:10). Cause not looked into (possibly a different network).
+- `backup-health.sh` 15:42: ISSUES "bucket RESULT 501" (record of the last finished attempt). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, rclone errors 0, queue 0, watcher running, free 63.7 GB.
