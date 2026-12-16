@@ -1198,3 +1198,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Build 16:56:47 exit 0. `scripts/install-when-idle.sh`: "16:59:21 installed and running (pid 75764), share up after 93 s". rclone 75774 runs with "--timeout 15s". (The app had been quit by me since 16:49:12 for the suite.)
 - 16:59:26 Time Machine idle; `tmutil startbackup --destination 5AE97FEB-…` exit 0 (by hand: the app restarted, so it has not seen an attempt run, and Time Machine's record still lacks one); 17:00 phase MountingDiskImage. Time Machine will run its own check of the set again (3 h 41 min were not enough last time).
 - CLOCK stays stopped until a backup completes.
+
+### 17:26 the Mac slept 17:05-17:24; second failure; the app retried by itself (2026-12-16)
+- pmset log: maintenance sleep with short dark wakes 17:04:53-17:24:00 (17:05:38, 17:13:01, 17:20:13 "Entering Sleep state due to 'Maintenance Sleep'"; 17:24:00 full wake). So the lid was closed about 20 minutes, 5 minutes after the backup had started.
+- backupd: 17:00:50 "BACKUP_IN_PROGRESS_REQUEST_DROPPED (46)" (the app's own start at 16:59:21 "retry 1" met my start by hand: harmless); 17:20:07 "Backup failed: BACKUP_FAILED_DISK_IMAGE_NOT_MOUNTED (21)" during a dark wake.
+- During the dark wakes there was no network: rclone logged 38,528 errors ending "dial tcp: lookup contextlab.s3.hf.co: no such host" (33,693 of them in the minute 17:12; "downloader: error count now 125"), log now 22 MB. OPEN ISSUE: with a reader waiting and no network, the downloads are retried in a tight loop with no pause. Not looked into further; this is also what the Internet-off edge test will meet.
+- Fix 2 worked in the real case: backup-pace.log "17:24:01 start backup (retry 2): Time Machine's record RESULT 21, last attempt 1474 s ago, last completed 55153 s ago" (one second after the wake, without me). Phase HealthCheckFsck again at 17:25.
+- Fix 1 (15 s timeout) was not what decided this case: a 20-minute sleep with the network gone fails any running backup. It is for short sleeps like 16:26.
+- Practical limit: Time Machine's own check of the set must run to its end without a sleep (3 h 41 min were not enough at 16:31), and every sleep restarts it. Until it passes once, no backup data is copied.
