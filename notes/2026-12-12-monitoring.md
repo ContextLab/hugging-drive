@@ -1117,3 +1117,10 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - `backup-health.sh` 08:42: ISSUES "bucket RESULT 501" (07:50:13 "BACKUP_VERIFICATION_FAILED_PREVIOUSLY (501)"; expected while the set is marked damaged). No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, queue 0, watcher running. rclone's one counted error is an upload cancelled by a new write and sent again (05:58:37, bands/cd), not a failure.
 - Free space 132.6 GB (27.8 GB an hour ago): space was freed by something that is not ours.
 - The user suspends at about 10:30. If the repair is not finished by then, it has to be stopped or left to the suspend: decide with the user at about 10:15.
+
+### 09:42 check (2026-12-16); repair stopped for the user's suspend
+- The user (09:4x): "ok, i need to suspend in a few minutes. i'll let you know when i've resumed".
+- Repair `fsck_apfs -y /dev/rdisk15` was still on "Checking snapshot 1 of 10" after 2 h 3 min (since about 08:20 on that snapshot). I stopped it with SIGINT at 09:42:18 ("exit 130"), and detached the image ("disk14" ejected; not attached now). Reason: a repairing check that meets read errors after a wake could make wrong repairs. It printed NO repair and NO error up to that point; both object-map steps passed. No verdict: the set is neither proven repairable nor unrepairable.
+- At that pace all 10 snapshots would take roughly 20 hours (my estimate from one unfinished snapshot). Choice for the user after resume: run the long repair (`fsck_apfs -y`, or `-y -S` to skip snapshots: faster, but then the snapshots stay unchecked), or delete and replace the set.
+- The image's `token` file is still writable (changed by me 07:36:45 with the user's permission). Time Machine's record still says damaged (VerificationState 2, RESULT 501).
+- `backup-health.sh` 09:42: ISSUES "bucket RESULT 501". No backup completed; last completed 02:04:48 local. App 67334, rclone 67347, watcher 19729, free 130.2 GB. Time Machine idle.
