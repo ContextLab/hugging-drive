@@ -1151,3 +1151,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - No repair was made by me: the 07:39 `fsck_apfs -y` printed no repair before I stopped it, and this run is verify-only. So the same checkpoint that read as "found zeroed-out block (oid 0x14378533)" at 03:02 reads clean now.
 - What this means (my reading, UNPROVEN): at 03:02 the block read as zeros through rclone although the bucket held good data; the damage was in what rclone served then, not in the stored backup. rclone was restarted twice since (03:21 with patch 08, 05:04 with its revision). Which of these changed the read (the restart, the patch, or an upload finishing later) is not known. This reopens the root-cause question: "wrong data served after a kill" would be a READ problem, different from the lost-write mechanism the unit test shows.
 - Time Machine still marks the set damaged: MachineID.plist VerificationState 2 (set 03:00:40). Clearing that is overriding its safety lock: needs the user's approval.
+
+### 12:48 damaged mark cleared with the user's approval; backup to the share started (2026-12-16)
+- The user's answers (12:4x): to "May I clear Time Machine's damaged mark … and start a backup to it?": "Clear it and back up (Recommended)"; to "May I stop that running backup to 'array' … and start one to the bucket share instead?": "Stop array, back up to bucket (Recommended)".
+- 12:48:27 copy of the record kept (scratchpad MachineID.plist.before-clear); `plutil -replace VerificationState -integer 0` on hypernet.sparsebundle/com.apple.TimeMachine.MachineID.plist (was 2). `token` is writable since 07:36.
+- 12:48:51 `tmutil stopbackup` (the backup to "array" was at 17 %, about 25 h remaining); idle at 12:48:53. `tmutil startbackup --destination 5AE97FEB-…` exit 0; 12:49:1x phase MountingDiskImage on our destination.
+- If Time Machine rejects the set again: delete and replace (approved 07:27). Not checked by me: the 10 snapshots.
