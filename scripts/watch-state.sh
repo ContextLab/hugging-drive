@@ -7,7 +7,8 @@
 while true; do
   app=$(pgrep -f '/Applications/Hugging Drive.app/Contents/MacOS/' | head -1)
   commit=$(/usr/libexec/PlistBuddy -c 'Print :HDCommit' '/Applications/Hugging Drive.app/Contents/Info.plist' 2>/dev/null)
-  rc=$(pgrep -x rclone | tr '\n' ' ')
+  # The app's own rclone only: a second rclone (a test's) added a field and shifted the columns.
+  rc=$([ -n "$app" ] && ps -axo pid=,ppid=,comm= | awk -v p="$app" '$2==p && /\/rclone$/{print $1; exit}')
   nfs=$(mount | grep -c 'HuggingDrive/hypernet-backup')
   smb=$(mount | grep -c '@127.0.0.1:4455/hd4455')
   tm=$(tmutil status 2>/dev/null | tr -d '\n' | sed -E 's/.*BackupPhase = ([A-Za-z]+);.*/\1/; s/.*Running = 0.*/idle/')

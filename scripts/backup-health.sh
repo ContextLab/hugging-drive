@@ -18,7 +18,8 @@ echo "== $(date '+%F %T') (since $since)"
 pid=$(pgrep -x HuggingDrive | head -1)
 echo "app: ${pid:-NOT RUNNING} commit $(defaults read "$app/Contents/Info" HDCommit 2>/dev/null | cut -c1-7)"
 [ -n "$pid" ] || issues+=("app not running")
-rpid=$(pgrep -x rclone | head -1)
+# The app's own rclone (its child), not any other rclone on the Mac (a test's, 2026-12-16).
+rpid=$([ -n "$pid" ] && ps -axo pid=,ppid=,comm= | awk -v p="$pid" '$2==p && /\/rclone$/{print $1; exit}')
 mountline=$(mount | grep ' on /Users/[^ ]*/HuggingDrive/' | head -3)
 echo "mounts: ${mountline:-NONE}"
 [ -n "$mountline" ] || issues+=("drive not mounted")
