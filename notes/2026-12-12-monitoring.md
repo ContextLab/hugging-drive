@@ -1063,3 +1063,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - LIMITS: a sample (2.3 GB of about 1.3 TB), newest backup only; fsck still says the volume is corrupt, so some other part may not read; bytes may have come from rclone's local cache and not the bucket. Time Machine's lock (501) stands and was not touched. Image detached by me afterwards.
 - So: old backups are probably restorable by hand (read-only mount + copy), though Time Machine will add nothing to this set.
 - scripts/kill-integrity-test.sh (new, not committed yet): end-to-end kill test on a local folder served by the patched rclone with a sparse bundle on it. Two smoke runs failed for the script's own reasons (mount lacked `-o locallocks`: "hdiutil: create failed - No locks available"; then a wrong container device lookup); six rounds on patch 08 running since ~03:39.
+
+### 03:42 check (2026-12-16): ISSUES: bucket RESULT 501 (Time Machine's lock; waiting for the user's decision). Clock stopped.
+- App 95960 (50fe065), its rclone 95972, drive and outer volume mounted, share port up, Time Machine idle. "Backup failed: BACKUP_VERIFICATION_FAILED_PREVIOUSLY (501)" at 03:11:11 and 03:28:22. Last completed 2026-12-16 02:04:48. rclone errors 0. Free 52.6 GB.
+- The check's "rclone: pid 11974", "upload queue: no answer" and the watcher's "smb=0" lines are artefacts of my kill test's own rclone (a second `rclone nfsmount` process, on a local folder): backup-health.sh and watch-state.sh take the first rclone they find. To fix in both scripts (match the app's rclone by its cache folder).
+- No edge test possible on the real set while it is locked. kill-integrity-test.sh, six rounds on patch 08, running since 03:32:35.
