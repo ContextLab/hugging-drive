@@ -1193,3 +1193,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Order: I wrote the tests before the code but did not run them failing first (the retry test could not compile without the new method; the stall test's default run is the failing case).
 - Full suite with the app quit (quit 16:49:12, Time Machine idle), 16:49:14-16:56:23, exit 0: "Executed 66 tests, with 1 test skipped and 0 failures" (core) and "Executed 14 tests, with 0 failures" (app).
 - Unproven: that the 55 s file open in Samba was caused by the stalled download (times fit); that Go's timeout fires soon after a real wake (the test freezes a connection, it does not sleep the Mac): the real check is the next sleep during a backup.
+
+### 16:59 installed 48f981d; backup to the share started (2026-12-16)
+- Build 16:56:47 exit 0. `scripts/install-when-idle.sh`: "16:59:21 installed and running (pid 75764), share up after 93 s". rclone 75774 runs with "--timeout 15s". (The app had been quit by me since 16:49:12 for the suite.)
+- 16:59:26 Time Machine idle; `tmutil startbackup --destination 5AE97FEB-…` exit 0 (by hand: the app restarted, so it has not seen an attempt run, and Time Machine's record still lacks one); 17:00 phase MountingDiskImage. Time Machine will run its own check of the set again (3 h 41 min were not enough last time).
+- CLOCK stays stopped until a backup completes.
