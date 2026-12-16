@@ -45,6 +45,10 @@ final class AppModel: ObservableObject {
     private var lastStart: [String: Date] = [:]
     private var starting: Set<String> = []
     private var thinning = false
+    /// Time Machine's record of each drive's destination as last read, for the log.
+    private var lastRecords: [String: DestinationRecord] = [:]
+    /// Backups asked for while the app was thinning local snapshots, with the reason for each.
+    private var startAfterThinning: [String: String] = [:]
     private var lastThinned: Date?
     private var lastSnapshotLook: Date?                   // listing snapshots runs tmutil: once a minute at most
     private var timer: Timer?
@@ -359,6 +363,7 @@ final class AppModel: ObservableObject {
             let read = records
             await MainActor.run {
                 self.timeMachine = status
+                self.lastRecords = read
                 self.destinations = ids
                 self.askingTimeMachine = false
                 for drive in self.drives where drive.backup?.sharePort != nil {
@@ -383,8 +388,16 @@ final class AppModel: ObservableObject {
     /// Start a backup to this drive once it can work: its share must take connections (it starts
     /// only after the backup disk is open; Time Machine was refused at 04:42 on 2026-12-10), and
     /// the image is read through first so a cold cache does not make Time Machine give up on it.
-    func startBackup(_ drive: Drive) {
+    func startBackup(_ drive: Drive, reason: String) {
         guard let port = drive.backup?.sharePort, !starting.contains(drive.id) else { return }
+        let log = store.paths.logs.appendingPathComponent("backup-pace.log")
+        // The purge would remove the snapshot the new backup works from (see BackupRetry.next).
+        if thinning {
+            startAfterThinning[drive.id] = reason
+            PaceLog.write(to: log, "start backup (\(reason)) waits: local snapshots are being thinned")
+            return
+        }
+        PaceLog.write(to: log, BackupStartLog.line(reason: reason, record: lastRecords[drive.id], now: Date()))
         starting.insert(drive.id)
         lastStart[drive.id] = Date()
         let volume = backupVolumes[drive.id], id = drive.id
@@ -425,7 +438,7 @@ final class AppModel: ObservableObject {
         // minute after the drive mounts (2026-12-10 08:02): wait for it before trying.
         guard state(drive) == .mounted, backupVolumes[id] != nil,
               let at = BackupRetry.next(record: record, running: false, pausedByApp: pausedForUploads(id),
-                                        asked: asked.contains(id), retries: retries[id] ?? 0) else {
+                                        asked: asked.contains(id), retries: retries[id] ?? 0, thinning: thinning) else {
             retryAt[id] = nil
             return
         }
@@ -434,7 +447,7 @@ final class AppModel: ObservableObject {
         retryAt[id] = next
         if Date() >= next {
             retries[id, default: 0] += 1
-            startBackup(drive)
+            startBackup(drive, reason: "retry \(retries[id] ?? 0)")
         }
     }
 
@@ -443,7 +456,7 @@ final class AppModel: ObservableObject {
     /// Never while a Time Machine backup runs (any destination): thinning removes the oldest
     /// snapshots, and one of them can be that backup's reference snapshot (`LocalSnapshots`).
     private func thinSnapshotsIfLow(freeBytes: Int64) {
-        guard !thinning, drives.contains(where: { $0.backup != nil }),
+        guard !thinning, starting.isEmpty, drives.contains(where: { $0.backup != nil }),
               freeBytes < LocalSnapshots.thinBelowBytes,
               Date().timeIntervalSince(lastSnapshotLook ?? .distantPast) >= 60 else { return }
         thinning = true
@@ -452,6 +465,7 @@ final class AppModel: ObservableObject {
         let wanted = LocalSnapshots.thinAmount(
             freeBytes: freeBytes,
             cacheLimitBytes: Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000)
+        let log = store.paths.logs.appendingPathComponent("backup-pace.log")
         Task.detached {
             let now = Date()
             // Asked right before thinning, not from the last refresh: a backup may have just started.
@@ -459,10 +473,17 @@ final class AppModel: ObservableObject {
             let snapshots = running ? 0 : LocalSnapshots.current().count
             let thin = LocalSnapshots.shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: last, now: now,
                                                  backupRunning: running)
-            if thin { LocalSnapshots.thin(bytes: wanted) }
+            if thin {
+                PaceLog.write(to: log, "thinning local snapshots: \(snapshots) present, free \(freeBytes / 1_000_000_000) GB, asking for \(wanted / 1_000_000_000) GB")
+                LocalSnapshots.thin(bytes: wanted)
+                PaceLog.write(to: log, "thinning ended")
+            }
             await MainActor.run {
                 if thin { self.lastThinned = now }
                 self.thinning = false
+                let waiting = self.startAfterThinning
+                self.startAfterThinning = [:]
+                for drive in self.drives { if let reason = waiting[drive.id] { self.startBackup(drive, reason: reason) } }
             }
         }
     }
@@ -515,7 +536,7 @@ final class AppModel: ObservableObject {
             setPaused(id, false)
             if notes[id] == Self.pausedNote || notes[id] == Self.lowSpaceNote { notes[id] = nil }
             asked.insert(id)
-            startBackup(drive)
+            startBackup(drive, reason: "resume after a pause")
         case .keep:
             break
         }
@@ -761,7 +782,7 @@ final class AppModel: ObservableObject {
         guard drive.backup?.sharePort != nil else { return }
         asked.insert(drive.id)
         retries[drive.id] = 0
-        startBackup(drive)
+        startBackup(drive, reason: "Back Up Now")
     }
 
     // MARK: - Updates

@@ -60,10 +60,22 @@ public enum BackupRetry {
     /// app paused it on purpose, it finished, or nobody wants backups (Time Machine's automatic
     /// backups are off and nobody asked for this one).
     public static func next(record: DestinationRecord, running: Bool, pausedByApp: Bool,
-                            asked: Bool, retries: Int) -> Date? {
-        guard !running, !pausedByApp, !record.backupDamaged, record.automatic || asked,
+                            asked: Bool, retries: Int, thinning: Bool = false) -> Date? {
+        // Not while the app is thinning local snapshots: the purge would remove the snapshot the
+        // new backup works from, and macOS then fails that backup (code 50, 2026-12-15 19:05).
+        guard !thinning, !running, !pausedByApp, !record.backupDamaged, record.automatic || asked,
               record.lastAttemptFailed, let last = record.attempts.last else { return nil }
         return last.addingTimeInterval(delay(afterRetries: retries))
+    }
+}
+
+/// One line for backup-pace.log each time the app itself asks Time Machine for a backup.
+public enum BackupStartLog {
+    public static func line(reason: String, record: DestinationRecord?, now: Date) -> String {
+        func ago(_ date: Date?) -> String { date.map { "\(Int(now.timeIntervalSince($0))) s ago" } ?? "never" }
+        let result = record?.lastResult.map(String.init) ?? "none"
+        return "start backup (\(reason)): Time Machine's record RESULT \(result), "
+            + "last attempt \(ago(record?.attempts.last)), last completed \(ago(record?.completed.last))"
     }
 }
 
@@ -99,8 +111,8 @@ public enum LocalSnapshots {
     /// and the oldest can be the running backup's reference snapshot. macOS's own purge removed
     /// one on 2026-12-13 21:57 and the backup failed after 39 min.
     public static func shouldThin(freeBytes: Int64, snapshots: Int, lastThinned: Date?, now: Date,
-                                  backupRunning: Bool = false) -> Bool {
-        guard !backupRunning, freeBytes < thinBelowBytes, snapshots > 0 else { return false }
+                                  backupRunning: Bool = false, backupStarting: Bool = false) -> Bool {
+        guard !backupRunning, !backupStarting, freeBytes < thinBelowBytes, snapshots > 0 else { return false }
         return lastThinned.map { now.timeIntervalSince($0) >= thinInterval } ?? true
     }
 

@@ -204,6 +204,21 @@ final class SupervisorTests: XCTestCase {
                                                  backupRunning: false))
         XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 99_000_000_000, snapshots: 2, lastThinned: nil, now: now,
                                                  backupRunning: true))
+        // 2026-12-15 19:04: a backup completed, the app asked for thinning at 19:04:31 (a purge
+        // that took 91.8 s) and for a backup at 19:04:37. The purge removed that backup's
+        // reference snapshot: "Failing in-progress backup: space-based purge is removing its
+        // Time Machine local reference snapshot", BACKUP_FAILED_NO_SPACE_FOR_LOCAL_SNAPSHOT (50).
+        // So no thinning while the app is starting a backup, and no start while it thins.
+        XCTAssertFalse(LocalSnapshots.shouldThin(freeBytes: 65_000_000_000, snapshots: 3, lastThinned: nil, now: now,
+                                                 backupRunning: false, backupStarting: true))
+        XCTAssertTrue(LocalSnapshots.shouldThin(freeBytes: 65_000_000_000, snapshots: 3, lastThinned: nil, now: now,
+                                                backupRunning: false, backupStarting: false))
+        let failed = DestinationRecord(lastResult: 19, attempts: [now.addingTimeInterval(-600)], completed: [], automatic: true)
+        XCTAssertNotNil(BackupRetry.next(record: failed, running: false, pausedByApp: false, asked: false, retries: 0))
+        XCTAssertNil(BackupRetry.next(record: failed, running: false, pausedByApp: false, asked: false, retries: 0,
+                                      thinning: true))
+        XCTAssertEqual(BackupStartLog.line(reason: "retry 2", record: failed, now: now),
+                       "start backup (retry 2): Time Machine's record RESULT 19, last attempt 600 s ago, last completed never")
         // How much to ask for: room for the cache and the reserve, and at least up to the level.
         XCTAssertEqual(LocalSnapshots.thinAmount(freeBytes: 25_000_000_000, cacheLimitBytes: 50_000_000_000), 75_000_000_000)
         XCTAssertEqual(LocalSnapshots.thinAmount(freeBytes: 10_000_000_000, cacheLimitBytes: 50_000_000_000), 90_000_000_000)
