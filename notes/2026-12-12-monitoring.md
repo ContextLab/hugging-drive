@@ -940,3 +940,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 
 ### 20:5x (2026-12-15): user decision on the whole-Mac tests
 - User: "We can do the network off and suspend/wake tests tomorrow; I'll need to suspend my computer anyway to go into work tomorrow." So: Internet-off and sleep/wake tests on 2026-12-16; their real suspend for the commute can serve as the sleep test. Still ask right before each (standing rule). Before they suspend: write resume notes (the cron and the Monitor are session-only and stop with the session; watcher 71545 survives sleep but check it).
+
+### 21:22 (2026-12-15): second backup on patch 07 completed; thinning/start fix installed (bfdf272); CLOCK RESTARTED 21:21:33
+- The 19:09:13 attempt completed: "Finished copying from volume "Macintosh HD - Data"" 21:07:05, "7664 Total Items Added (l: 8.6 GB p: 8.67 GB)", record RESULT 0, completed 02:07:05 UTC. Idle 21:07:36.
+- I quit the app at 21:07:44 (8 s after idle, sooner than install-when-idle.sh's 40 s) so the old app could not repeat the 19:04 collision; record stayed RESULT 0; app down 21:10:16; no local snapshots left, free 105 GB.
+- Full suite 21:10:23-21:15:25 (app down, Time Machine idle): 66 core tests (1 skipped) and 14 app tests, 0 failures. Commit bfdf272 pushed (README low-disk paragraph updated). Build exit 0, HDCommit bfdf272; installed 21:16:46, "installed and running (pid 94154), share up after 286 s" (21:21:33); rclone 94165.
+- Still unknown: why the old app started a backup at 19:04:37; the new app logs each start with its reason. Launch-to-share of 286 s stays an open item.
