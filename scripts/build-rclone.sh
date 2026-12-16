@@ -33,6 +33,8 @@
 #     disk image on the drive had a zeroed metadata block (2026-12-16 02:17). The list is now
 #     saved at every close of a written file, and written to a temporary file and renamed, so a
 #     kill in the middle of a save cannot leave a half-written list (which removes the item).
+#     The temporary file is made in a folder of its own (vfsMetaSaving), emptied at each start:
+#     beside the list, its name could be another file's list.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.

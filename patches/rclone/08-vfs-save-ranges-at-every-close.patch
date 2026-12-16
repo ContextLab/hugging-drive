@@ -1,22 +1,100 @@
+diff --git a/vfs/vfscache/cache.go b/vfs/vfscache/cache.go
+index 1f1d1a1..b823bbc 100644
+--- a/vfs/vfscache/cache.go
++++ b/vfs/vfscache/cache.go
+@@ -48,6 +48,7 @@ type Cache struct {
+ 	opt        *vfscommon.Options   // vfs Options
+ 	root       string               // root of the cache directory
+ 	metaRoot   string               // root of the cache metadata directory
++	saveRoot   string               // directory metadata is written in before it is renamed into metaRoot
+ 	hashType   hash.Type            // hash to use locally and remotely
+ 	hashOption *fs.HashesOption     // corresponding OpenOption
+ 	writeback  *writeback.WriteBack // holds Items for writeback
+@@ -107,6 +108,11 @@ func New(ctx context.Context, fremote fs.Fs, opt *vfscommon.Options, avFn AddVir
+ 	}
+ 	fs.Debugf(fremote, "vfs cache: data root is %q", dataOSPath)
+ 	fs.Debugf(fremote, "vfs cache: metadata root is %q", metaOSPath)
++	saveOSPath, err := createRootDir(parentOSPath, "vfsMetaSaving", relativeDirOSPath)
++	if err != nil {
++		return nil, fmt.Errorf("failed to create metadata saving directory: %w", err)
++	}
++	removeUnfinishedSaves(saveOSPath)
+ 
+ 	// Get (create) cache backends
+ 	var fdata, fmeta fs.Fs
+@@ -124,6 +130,7 @@ func New(ctx context.Context, fremote fs.Fs, opt *vfscommon.Options, avFn AddVir
+ 		opt:        opt,
+ 		root:       dataOSPath,
+ 		metaRoot:   metaOSPath,
++		saveRoot:   saveOSPath,
+ 		item:       make(map[string]*Item),
+ 		errItems:   make(map[string]error),
+ 		hashType:   hashType,
+@@ -210,6 +217,26 @@ func createRootDirs(parentOSPath string, relativeDirOSPath string) (dataOSPath s
+ 	return
+ }
+ 
++// removeUnfinishedSaves removes the files a process killed while saving
++// metadata left in dir
++//
++// Directories are left alone: they belong to caches of paths below this one.
++func removeUnfinishedSaves(dir string) {
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		fs.Errorf(nil, "vfs cache: failed to read metadata saving directory %q: %v", dir, err)
++		return
++	}
++	for _, entry := range entries {
++		if entry.IsDir() {
++			continue
++		}
++		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
++			fs.Errorf(nil, "vfs cache: failed to remove unfinished metadata save: %v", err)
++		}
++	}
++}
++
+ // createItemDir creates the directory for named item in all cache roots
+ //
+ // Returns an os path for the data cache file.
+@@ -508,10 +535,14 @@ func (c *Cache) SetModTime(name string, modTime time.Time) {
+ func (c *Cache) CleanUp() error {
+ 	err1 := os.RemoveAll(c.root)
+ 	err2 := os.RemoveAll(c.metaRoot)
++	err3 := os.RemoveAll(c.saveRoot)
+ 	if err1 != nil {
+ 		return err1
+ 	}
+-	return err2
++	if err2 != nil {
++		return err2
++	}
++	return err3
+ }
+ 
+ // walk walks the cache calling the function
 diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
-index eb60f1f..0bb69ca 100644
+index eb60f1f..c37905f 100644
 --- a/vfs/vfscache/item.go
 +++ b/vfs/vfscache/item.go
-@@ -212,17 +212,29 @@ func (item *Item) load() (exists bool, err error) {
+@@ -212,17 +212,32 @@ func (item *Item) load() (exists bool, err error) {
  // call with the lock held
  func (item *Item) _save() (err error) {
  	osPathMeta := item.c.toOSPathMeta(item.name) // No locking in Cache
 -	out, err := os.Create(osPathMeta)
-+	// Written beside the metadata and renamed over it, so a process killed in the middle
-+	// leaves the old metadata whole: a half-written one fails to load at the next start,
-+	// and newItem then removes the item, unsent data included. A leftover ".saving" file
-+	// has no cache file of its name, so the next start removes it.
-+	osPathTemp := osPathMeta + ".saving"
-+	out, err := os.Create(osPathTemp)
++	// Written to a file of its own and renamed over the metadata, so a process killed in
++	// the middle leaves the old metadata whole: a half-written one fails to load at the
++	// next start, and newItem then removes the item, unsent data included. The file is
++	// made outside the metadata directory, where any name could be another item's.
++	if err = createDir(item.c.saveRoot); err != nil {
++		return fmt.Errorf("vfs cache item: failed to write metadata: %w", err)
++	}
++	out, err := os.CreateTemp(item.c.saveRoot, "meta")
  	if err != nil {
  		return fmt.Errorf("vfs cache item: failed to write metadata: %w", err)
  	}
 -	defer fs.CheckClose(out, &err)
++	osPathTemp := out.Name()
  	encoder := json.NewEncoder(out)
  	encoder.SetIndent("", "\t")
  	err = encoder.Encode(item.info)
@@ -34,7 +112,7 @@ index eb60f1f..0bb69ca 100644
  	return nil
  }
  
-@@ -803,6 +815,15 @@ func (item *Item) Close(storeFn StoreFn) (err error) {
+@@ -803,6 +818,15 @@ func (item *Item) Close(storeFn StoreFn) (err error) {
  	if item.opens < 0 {
  		return os.ErrClosed
  	} else if item.opens > 0 {
@@ -51,10 +129,10 @@ index eb60f1f..0bb69ca 100644
  	}
  
 diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
-index 49484e2..7df661f 100644
+index 49484e2..9ee516e 100644
 --- a/vfs/vfscache/item_test.go
 +++ b/vfs/vfscache/item_test.go
-@@ -4,15 +4,18 @@ package vfscache
+@@ -4,15 +4,20 @@ package vfscache
  
  import (
  	"context"
@@ -64,16 +142,18 @@ index 49484e2..7df661f 100644
  	"math/rand"
  	"os"
 +	"path/filepath"
++	"sort"
  	"sync"
  	"testing"
  	"time"
  
  	"github.com/rclone/rclone/fs"
 +	"github.com/rclone/rclone/fs/config"
++	"github.com/rclone/rclone/fs/walk"
  	"github.com/rclone/rclone/fstest"
  	"github.com/rclone/rclone/lib/random"
  	"github.com/rclone/rclone/lib/ranges"
-@@ -1054,3 +1057,255 @@ func TestItemOpenWhileDirtyClose(t *testing.T) {
+@@ -1054,3 +1059,647 @@ func TestItemOpenWhileDirtyClose(t *testing.T) {
  	want := contents[:10] + "FIRST" + contents[15:2*fillStep] + "OTHER" + contents[2*fillStep+5:]
  	checkObject(t, r, "existing", want)
  }
@@ -117,18 +197,22 @@ index 49484e2..7df661f 100644
 +	t.Cleanup(func() {
 +		cancel()
 +		_ = c.CleanUp()
++		_ = os.RemoveAll(c.saveRoot) // CleanUp leaves it
 +	})
 +	return r, c, cancel
 +}
 +
-+// killSnapshot copies the cache's data and metadata trees, exactly as
-+// they are on disk now, to a new directory laid out like the cache
++// killSnapshot copies the cache's data, metadata and metadata saving
++// trees, exactly as they are on disk now, to a new directory laid out like the cache
 +// directory. This is what a process that starts after kill -9 finds:
 +// what was written to the files, and nothing held only in memory.
 +func killSnapshot(t *testing.T, c *Cache) (snapDir string) {
 +	snapDir = t.TempDir()
 +	cacheDir := config.GetCacheDir()
-+	for _, root := range []string{c.root, c.metaRoot} {
++	for _, root := range []string{c.root, c.metaRoot, c.saveRoot} {
++		if _, err := os.Stat(root); os.IsNotExist(err) && root == c.saveRoot {
++			continue // deleted while the cache ran: the restart finds none
++		}
 +		rel, err := filepath.Rel(cacheDir, root)
 +		require.NoError(t, err)
 +		killCopyTree(t, root, filepath.Join(snapDir, rel))
@@ -327,5 +411,393 @@ index 49484e2..7df661f 100644
 +		}
 +		want := killOverlay(killOverlay(contents, 10, "FIRSTWRITE"), int(second.Pos), "SECONDWRITE")
 +		killCheck(t, r, snapDir, "file", want)
++	})
++}
++
++// ---- kill -9 in the middle of a metadata save (TestItemSaveSurvivesKillMidSave) ----
++
++// killSnapPath returns where the snapshot snapDir has the cache
++// directory root (c.root, c.metaRoot or c.saveRoot).
++func killSnapPath(t *testing.T, snapDir, root string) string {
++	rel, err := filepath.Rel(config.GetCacheDir(), root)
++	require.NoError(t, err)
++	return filepath.Join(snapDir, rel)
++}
++
++// killListFiles lists the files under dir, as slash paths relative to
++// it, sorted. A directory that does not exist has none.
++func killListFiles(t *testing.T, dir string) []string {
++	found := []string{}
++	if _, err := os.Stat(dir); os.IsNotExist(err) {
++		return found
++	}
++	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
++		if err != nil {
++			return err
++		}
++		if !fi.IsDir() {
++			rel, err := filepath.Rel(dir, p)
++			if err != nil {
++				return err
++			}
++			found = append(found, filepath.ToSlash(rel))
++		}
++		return nil
++	})
++	require.NoError(t, err)
++	return found
++}
++
++// killItemNames lists the names of the items the cache has, sorted.
++func killItemNames(c *Cache) []string {
++	names := []string{}
++	c.mu.Lock()
++	for name := range c.item {
++		names = append(names, name)
++	}
++	c.mu.Unlock()
++	sort.Strings(names)
++	return names
++}
++
++// killRemoteNames lists the objects on the remote, sorted.
++func killRemoteNames(t *testing.T, r *fstest.Run) []string {
++	names := []string{}
++	err := walk.ListR(context.Background(), r.Fremote, "", false, -1, walk.ListObjects, func(entries fs.DirEntries) error {
++		for _, entry := range entries {
++			names = append(names, entry.Remote())
++		}
++		return nil
++	})
++	require.NoError(t, err)
++	sort.Strings(names)
++	return names
++}
++
++// killReadInfo reads and parses a metadata file. It must be complete JSON.
++func killReadInfo(t *testing.T, path string) (raw []byte, info Info) {
++	raw, err := os.ReadFile(path)
++	require.NoError(t, err)
++	require.True(t, json.Valid(raw), "metadata %q is not complete JSON: %q", path, raw)
++	require.NoError(t, json.Unmarshal(raw, &info))
++	return raw, info
++}
++
++// Item._save writes the metadata to a temporary file in the cache's
++// saving directory (Cache.saveRoot, "vfsMetaSaving" beside "vfs" and
++// "vfsMeta") and renames it over the metadata, so kill -9 in the
++// middle of a save leaves the old metadata whole and a file in the
++// saving directory. A process restarted on that cache directory must
++// load the item from the good metadata, read back and upload what was
++// written, and remove the leftover.
++func TestItemSaveSurvivesKillMidSave(t *testing.T) {
++	type write struct {
++		off  int
++		data string
++	}
++	const length = 300
++	writes := []write{{10, "FIRSTWRITE"}, {100, "SECONDWRITE"}, {200, "THIRDWRITE"}}
++	both := []string{"clean", "file"}
++
++	// setup makes a cache with a dirty item "file" (an existing
++	// object with three writes, closed) and a clean item "clean" (an
++	// existing object read in full, closed). Nothing uploads.
++	setup := func(t *testing.T) (r *fstest.Run, c *Cache, kill func(), want, wantClean string) {
++		r, c, kill = killNewCache(t, time.Hour)
++		want, obj, item := newFileLength(t, r, c, "file", length)
++		for _, w := range writes {
++			require.NoError(t, item.Open(obj))
++			n, err := item.WriteAt([]byte(w.data), int64(w.off))
++			require.NoError(t, err)
++			require.Equal(t, len(w.data), n)
++			require.NoError(t, item.Close(nil))
++			want = killOverlay(want, w.off, w.data)
++		}
++		wantClean, objClean, itemClean := newFileLength(t, r, c, "clean", length)
++		require.NoError(t, itemClean.Open(objClean))
++		buf := make([]byte, length)
++		n, err := itemClean.ReadAt(buf, 0)
++		if err != io.EOF {
++			require.NoError(t, err)
++		}
++		require.Equal(t, wantClean, string(buf[:n]))
++		require.NoError(t, itemClean.Close(nil))
++		require.False(t, itemClean.IsDirty())
++		return r, c, kill, want, wantClean
++	}
++
++	// checkWritten checks info is the metadata of the dirty item "file".
++	checkWritten := func(t *testing.T, info Info, what string) {
++		assert.True(t, info.Dirty, "%s: dirty flag", what)
++		assert.Equal(t, int64(length), info.Size, "%s: size", what)
++		for _, w := range writes {
++			assert.True(t, info.Rs.Present(ranges.Range{Pos: int64(w.off), Size: int64(len(w.data))}), "%s: written range at %d not in %v", what, w.off, info.Rs)
++		}
++	}
++
++	// After a write and a close, the save has left no file in the
++	// saving directory and nothing but the items in the other two, and
++	// the metadata is complete JSON with the written ranges.
++	t.Run("save", func(t *testing.T) {
++		_, c, _, _, _ := setup(t)
++		relMeta, err := filepath.Rel(filepath.Join(config.GetCacheDir(), "vfsMeta"), c.metaRoot)
++		require.NoError(t, err)
++		assert.Equal(t, filepath.Join(config.GetCacheDir(), "vfsMetaSaving", relMeta), c.saveRoot, "saving directory")
++		assert.Empty(t, killListFiles(t, c.saveRoot), "files left in the saving directory after the save")
++		assert.Equal(t, both, killListFiles(t, c.metaRoot), "files in the metadata directory")
++		assert.Equal(t, both, killListFiles(t, c.root), "files in the data directory")
++		_, info := killReadInfo(t, c.toOSPathMeta("file"))
++		t.Logf("on disk info=%+v", info)
++		checkWritten(t, info, "metadata on disk after close")
++		_, infoClean := killReadInfo(t, c.toOSPathMeta("clean"))
++		assert.False(t, infoClean.Dirty)
++		assert.True(t, infoClean.Rs.Present(ranges.Range{Pos: 0, Size: length}))
++	})
++
++	// kill -9 between the create and the rename in _save: the good
++	// metadata, and in the saving directory a file with only the start
++	// of the JSON.
++	for _, test := range []struct {
++		name string
++		keep func(n int) int // bytes of the JSON the leftover has
++	}{
++		{name: "killMidSave/empty", keep: func(n int) int { return 0 }},
++		{name: "killMidSave/oneByte", keep: func(n int) int { return 1 }},
++		{name: "killMidSave/half", keep: func(n int) int { return n / 2 }},
++		{name: "killMidSave/allButLast", keep: func(n int) int { return n - 2 }}, // the JSON ends "}\n"
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			r, c, kill, want, wantClean := setup(t)
++			snapDir := killSnapshot(t, c)
++			kill()
++
++			// The leftovers, made as _save makes its file: by
++			// os.CreateTemp(saveRoot, "meta"). One of the dirty
++			// item's metadata, one of the clean item's, cut short.
++			metaDir := killSnapPath(t, snapDir, c.metaRoot)
++			saveDir := killSnapPath(t, snapDir, c.saveRoot)
++			require.Empty(t, killListFiles(t, saveDir), "saving directory in the snapshot before the leftovers")
++			goodJSON, goodInfo := killReadInfo(t, filepath.Join(metaDir, "file"))
++			checkWritten(t, goodInfo, "metadata in the snapshot")
++			cleanJSON, _ := killReadInfo(t, filepath.Join(metaDir, "clean"))
++			require.NoError(t, os.MkdirAll(saveDir, 0700))
++			var leftovers []string
++			for _, good := range [][]byte{goodJSON, cleanJSON} {
++				leftover := good[:test.keep(len(good))]
++				if len(leftover) > 0 {
++					require.False(t, json.Valid(leftover), "the leftover must be truncated JSON")
++				}
++				out, err := os.CreateTemp(saveDir, "meta")
++				require.NoError(t, err)
++				_, err = out.Write(leftover)
++				require.NoError(t, err)
++				require.NoError(t, out.Close())
++				leftovers = append(leftovers, filepath.Base(out.Name()))
++			}
++			require.Len(t, killListFiles(t, saveDir), len(leftovers))
++
++			// Restart. Nothing uploads (writeback 1h).
++			c2 := killRestart(t, r, snapDir, time.Hour)
++			require.Len(t, killListFiles(t, saveDir), len(leftovers), "the restart must run on a copy of the snapshot")
++			require.NotEqual(t, saveDir, c2.saveRoot)
++			require.Equal(t, filepath.Base(saveDir), filepath.Base(c2.saveRoot))
++
++			// The dirty item is loaded from its good metadata.
++			item2, found := c2.get("file")
++			require.True(t, found, "restarted cache did not reload the dirty item")
++			item2.mu.Lock()
++			info2 := item2.info
++			item2.mu.Unlock()
++			t.Logf("after restart: info=%+v", info2)
++			checkWritten(t, info2, "item after restart")
++			assert.Equal(t, goodInfo.Rs, info2.Rs, "ranges after restart")
++			assert.Equal(t, goodInfo.Fingerprint, info2.Fingerprint, "fingerprint after restart")
++			_, diskInfo2 := killReadInfo(t, c2.toOSPathMeta("file"))
++			checkWritten(t, diskInfo2, "metadata on disk after restart")
++			assert.Equal(t, goodInfo.Rs, diskInfo2.Rs, "ranges on disk after restart")
++
++			// So is the clean one, and its metadata is untouched.
++			itemClean2, found := c2.get("clean")
++			require.True(t, found, "restarted cache did not reload the clean item")
++			itemClean2.mu.Lock()
++			infoClean2 := itemClean2.info
++			itemClean2.mu.Unlock()
++			assert.False(t, infoClean2.Dirty, "clean item dirty after restart")
++			assert.True(t, infoClean2.Rs.Present(ranges.Range{Pos: 0, Size: length}), "clean item lost its ranges: %v", infoClean2.Rs)
++			cleanJSON2, err := os.ReadFile(c2.toOSPathMeta("clean"))
++			require.NoError(t, err)
++			assert.Equal(t, string(cleanJSON), string(cleanJSON2), "clean item's metadata changed")
++			cleanData, err := os.ReadFile(c2.toOSPath("clean"))
++			require.NoError(t, err)
++			assert.Equal(t, wantClean, string(cleanData), "clean item's cache file")
++
++			// The leftovers are gone, and nothing came of them: no
++			// item, no cache file, no metadata.
++			assert.Empty(t, killListFiles(t, c2.saveRoot), "leftovers not removed from the saving directory by the restart")
++			assert.Equal(t, both, killListFiles(t, c2.metaRoot), "files in the metadata directory after the restart")
++			assert.Equal(t, both, killListFiles(t, c2.root), "files in the data directory after the restart")
++			assert.Equal(t, both, killItemNames(c2), "items after the restart")
++
++			// The written bytes read back through a restarted cache,
++			// and a restarted cache uploads them.
++			killCheck(t, r, snapDir, "file", want)
++
++			// The upload sent no leftover and left the other object alone.
++			assert.Equal(t, both, killRemoteNames(t, r), "objects on the remote")
++			for _, name := range leftovers {
++				_, err := r.Fremote.NewObject(context.Background(), name)
++				assert.Equal(t, fs.ErrorObjectNotFound, err, "%q on the remote", name)
++			}
++			checkObject(t, r, "clean", wantClean)
++		})
++	}
++
++	// Files whose own names are, or look like, the names a save
++	// works through. All have unsent data; all must survive the
++	// saves of the others, and a restart.
++	for _, test := range []struct {
++		name  string
++		files []string // in the order they are written
++	}{
++		// The first version of the atomic save wrote the metadata of
++		// "file" through "<metadata of file>.saving", which is the
++		// metadata of "file.saving".
++		{name: "nameEndsDotSaving", files: []string{"file.saving", "file"}},
++		// The names of the saving directory and of its files, as a
++		// user's own: at the root of the remote and in a directory.
++		{name: "nameLooksLikeTemporary", files: []string{"meta123", "vfsMetaSaving/inner", "vfsMetaSaving/meta456", "meta", "vfsMeta/meta789", "file"}},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			r, c, kill := killNewCache(t, time.Hour)
++			wants := map[string]string{}
++			for _, name := range test.files {
++				item, _ := c.get(name)
++				require.NoError(t, item.Open(nil))
++				data := "DATA OF " + name
++				_, err := item.WriteAt([]byte(data), 0)
++				require.NoError(t, err)
++				require.NoError(t, item.Close(nil))
++				wants[name] = data
++			}
++			// Save each again, last written first, so that each is
++			// saved both before and after every other.
++			for i := len(test.files) - 1; i >= 0; i-- {
++				item, found := c.get(test.files[i])
++				require.True(t, found)
++				require.NoError(t, item.Open(nil))
++				require.NoError(t, item.Close(nil))
++			}
++			for name := range wants {
++				raw, err := os.ReadFile(c.toOSPathMeta(name))
++				if assert.NoError(t, err, "metadata of %q after all the files were saved", name) {
++					var info Info
++					if assert.NoError(t, json.Unmarshal(raw, &info), "metadata of %q", name) {
++						assert.True(t, info.Dirty, "metadata of %q: dirty flag", name)
++						assert.Equal(t, int64(len(wants[name])), info.Size, "metadata of %q: size", name)
++					}
++				}
++			}
++			sorted := append([]string{}, test.files...)
++			sort.Strings(sorted)
++			assert.Equal(t, sorted, killListFiles(t, c.metaRoot), "files in the metadata directory")
++			assert.Equal(t, sorted, killListFiles(t, c.root), "files in the data directory")
++			assert.Empty(t, killListFiles(t, c.saveRoot), "files left in the saving directory")
++
++			snapDir := killSnapshot(t, c)
++			kill()
++			for _, name := range test.files {
++				want := wants[name]
++				_, err := os.Stat(filepath.Join(killSnapPath(t, snapDir, c.root), filepath.FromSlash(name)))
++				require.NoError(t, err, "cache file of %q at the kill", name)
++				c2 := killRestart(t, r, snapDir, time.Hour)
++				data, err := os.ReadFile(c2.toOSPath(name))
++				if assert.NoError(t, err, "cache file of %q after restart (unsent data)", name) {
++					assert.Equal(t, want, string(data), "cache file of %q after restart", name)
++				}
++				item2, found := c2.get(name)
++				assert.True(t, found, "restarted cache did not reload %q", name)
++				assert.True(t, item2.IsDirty(), "%q not dirty after restart: its data will not upload", name)
++				assert.Equal(t, sorted, killItemNames(c2), "items after the restart")
++			}
++			// Each reads back through a restarted cache and uploads.
++			for _, name := range test.files {
++				killCheck(t, r, snapDir, name, wants[name])
++			}
++			// Every restarted cache above uploads every file, and
++			// killCheck waits only for the one it checks: wait for
++			// the uploads still running (a ".partial" object) to end.
++			assert.Eventually(t, func() bool {
++				return assert.ObjectsAreEqual(sorted, killRemoteNames(t, r))
++			}, 30*time.Second, 10*time.Millisecond, "uploads did not end")
++			assert.Equal(t, sorted, killRemoteNames(t, r), "objects on the remote")
++			for name, want := range wants {
++				checkObject(t, r, name, want)
++			}
++		})
++	}
++
++	// The saving directory is deleted while the cache runs (a cache
++	// cleaning tool, or the user): the next save makes it again.
++	t.Run("saveRootDeleted", func(t *testing.T) {
++		r, c, kill, want, _ := setup(t)
++		require.NoError(t, os.RemoveAll(c.saveRoot))
++		_, err := os.Stat(c.saveRoot)
++		require.True(t, os.IsNotExist(err), "saving directory not deleted: %v", err)
++
++		const off, data = 250, "AFTERDELETE"
++		item, found := c.get("file")
++		require.True(t, found)
++		obj, err := r.Fremote.NewObject(context.Background(), "file")
++		require.NoError(t, err)
++		require.NoError(t, item.Open(obj))
++		n, err := item.WriteAt([]byte(data), off)
++		require.NoError(t, err)
++		require.Equal(t, len(data), n)
++		require.NoError(t, item.Close(nil), "close (which saves) after the saving directory was deleted")
++		want = killOverlay(want, off, data)
++
++		_, info := killReadInfo(t, c.toOSPathMeta("file"))
++		t.Logf("on disk info=%+v", info)
++		checkWritten(t, info, "metadata on disk")
++		assert.True(t, info.Rs.Present(ranges.Range{Pos: off, Size: int64(len(data))}), "the write made after the delete is not in the metadata on disk: %v", info.Rs)
++		fi, err := os.Stat(c.saveRoot)
++		if assert.NoError(t, err, "saving directory after the save") {
++			assert.True(t, fi.IsDir())
++		}
++		assert.Empty(t, killListFiles(t, c.saveRoot), "files left in the saving directory")
++		assert.Equal(t, both, killListFiles(t, c.metaRoot), "files in the metadata directory")
++
++		// Deleted again, then killed: the restart has no saving
++		// directory to read and must start all the same.
++		require.NoError(t, os.RemoveAll(c.saveRoot))
++		snapDir := killSnapshot(t, c)
++		kill()
++		_, err = os.Stat(killSnapPath(t, snapDir, c.saveRoot))
++		require.True(t, os.IsNotExist(err), "the snapshot must have no saving directory: %v", err)
++		killCheck(t, r, snapDir, "file", want)
++	})
++
++	// For the record, the failure the rename prevents: the real
++	// metadata is cut short (kill -9 in the middle of a save made in
++	// place). This asserts nothing about the restart; it logs what the
++	// restart does with the item and its unsent data.
++	t.Run("report/truncatedRealMetadata", func(t *testing.T) {
++		r, c, kill, _, _ := setup(t)
++		snapDir := killSnapshot(t, c)
++		kill()
++		metaPath := filepath.Join(killSnapPath(t, snapDir, c.metaRoot), "file")
++		goodJSON, _ := killReadInfo(t, metaPath)
++		require.NoError(t, os.WriteFile(metaPath, goodJSON[:len(goodJSON)/2], 0600))
++		_, err := os.Stat(filepath.Join(killSnapPath(t, snapDir, c.root), "file"))
++		require.NoError(t, err, "cache file at the kill")
++
++		c2 := killRestart(t, r, snapDir, time.Hour)
++		_, dataErr := os.Stat(c2.toOSPath("file"))
++		_, metaErr := os.Stat(c2.toOSPathMeta("file"))
++		c2.mu.Lock()
++		item2 := c2.item["file"]
++		c2.mu.Unlock()
++		dirty := item2 != nil && item2.IsDirty()
++		t.Logf("REPORT truncated real metadata: after restart cache file exists=%v (stat err=%v), metadata exists=%v, item dirty=%v", dataErr == nil, dataErr, metaErr == nil, dirty)
 +	})
 +}
