@@ -1334,3 +1334,4 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - upload queue: 1417 files, 11.89 GB
 - ISSUES: none
 - slow Samba calls 0 max ; free 118.3GB; no sleep; watcher up. Clock from 04:37:39.
+- 07:38 the hourly backup that started 05:21:22 completed: "Successfully completed backing up 10.83 GB" (07:38:05). hd4455 RESULT 0; "ISSUES: none"; upload queue 1990 files, 16.69 GB. Second completed backup on 1d38dbe.
