@@ -1391,3 +1391,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - rclone ERROR lines per minute: 1711 (12:56), 1772 (12:57), 417, 980, 160, 115 (13:01), then at most 4 a minute. So about 5,150 in the 5 offline minutes, far below the 33,693 in one minute seen on 12-16 17:12; the log grew little. Not looked at yet: which errors they were.
 - Observation for the open EINVAL question: the test-write failure appeared here at 13:00:18 while the bucket could not be reached. That fits a write to the backup volume failing when the data under it cannot be read, but at 00:51 and on 12-16 17:53 the network was up and rclone logged no errors, so it does not explain those.
 - EDGE_INTERNET_OFF stays 0 until retry 3 completes.
+
+### 13:35 Internet-off test PASSED (2026-12-17)
+- The app's retry 3 (13:08:42, no action from me) completed at 13:35:12: "Successfully completed backing up 4.44 GB". hd4455 RESULT 0, last completed 12-17 18:34 UTC; VerificationState 1. Upload queue 2236 files, 17.51 GB. backup-health for the hour prints "ISSUES: time machine reported a failure;rclone errors: 5154": those are the test's own 70/21/19 and the errors while offline. EDGE_INTERNET_OFF=1.
+- From Wi-Fi back (13:01:31) to a completed backup: 34 min. Clock keeps running from 04:37:39 (expected interruptions, app recovered by itself, next backup completed). Remaining edge tests: sleep (ask right before), several destinations (needs "array").
