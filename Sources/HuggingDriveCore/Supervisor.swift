@@ -77,6 +77,15 @@ public enum BackupRetry {
               record.lastAttemptFailed, let last = record.attempts.last else { return nil }
         return last.addingTimeInterval(delay(afterRetries: retries))
     }
+
+    /// Whether a backup the app stopped itself, to restart into an update, may be started again
+    /// now. Time Machine's record is not asked whether that attempt failed: backupd can give a
+    /// slow cancel up and exit without writing anything (2026-12-16 23:51), and the record then
+    /// still shows the backup before it as the last word.
+    public static func resumesAfterRestart(record: DestinationRecord?, running: Bool, pausedByApp: Bool,
+                                           thinning: Bool) -> Bool {
+        !thinning && !running && !pausedByApp && !(record?.backupDamaged ?? false)
+    }
 }
 
 /// One line for backup-pace.log each time the app itself asks Time Machine for a backup.

@@ -98,6 +98,27 @@ final class SupervisorTests: XCTestCase {
         }
     }
 
+    /// Seen 2026-12-16 23:50: the app stopped a backup to restart into an update; backupd gave up
+    /// ("Backupd exiting because cancellation took too long") and recorded nothing, so the record
+    /// still said RESULT 0 with no failed attempt, and the backup was never started again.
+    func testABackupStoppedForAnUpdateGoesOnWhateverTheRecordSays() {
+        let completed = ISO8601DateFormatter().date(from: "2026-12-17T04:19:07Z")!
+        let unrecorded = DestinationRecord(lastResult: 0, attempts: [completed.addingTimeInterval(-9000)],
+                                           completed: [completed], automatic: true)
+        XCTAssertFalse(unrecorded.lastAttemptFailed)
+        // The retry rule has nothing to go by, asked or not.
+        XCTAssertNil(BackupRetry.next(record: unrecorded, running: false, pausedByApp: false, asked: true, retries: 0))
+        // The app's own marker does not depend on the record.
+        XCTAssertTrue(BackupRetry.resumesAfterRestart(record: unrecorded, running: false, pausedByApp: false, thinning: false))
+        XCTAssertTrue(BackupRetry.resumesAfterRestart(record: nil, running: false, pausedByApp: false, thinning: false))
+        // Not on top of a running backup, a pause for uploads, a thinning, or a damaged set.
+        XCTAssertFalse(BackupRetry.resumesAfterRestart(record: unrecorded, running: true, pausedByApp: false, thinning: false))
+        XCTAssertFalse(BackupRetry.resumesAfterRestart(record: unrecorded, running: false, pausedByApp: true, thinning: false))
+        XCTAssertFalse(BackupRetry.resumesAfterRestart(record: unrecorded, running: false, pausedByApp: false, thinning: true))
+        let damaged = DestinationRecord(lastResult: 503, attempts: [completed], completed: [], automatic: true)
+        XCTAssertFalse(BackupRetry.resumesAfterRestart(record: damaged, running: false, pausedByApp: false, thinning: false))
+    }
+
     func testAFailedBackupIsTriedAgainLaterEachTime() {
         let failed = DestinationRecord(lastResult: 26, attempts: [Self.lastAttempt.addingTimeInterval(-60), Self.lastAttempt],
                                        completed: [], automatic: true)

@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
     @Published var lastBackup: [String: Date] = [:]        // when Time Machine last finished a backup to the drive
     @Published var damaged: Set<String> = []              // Time Machine found the drive's backup damaged          // when a backup that did not finish goes again
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
+    private var resuming: Set<String> = []                // drives whose backup a restart for an update stopped
     private var retries: [String: Int] = [:]              // starts since the last one that reached copying
     private var lastStart: [String: Date] = [:]
     private var seenRunning: [String: Date] = [:]         // when Time Machine was last seen backing up to the drive
@@ -71,6 +72,7 @@ final class AppModel: ObservableObject {
         // Backups stopped by a restart that finished an update go on by themselves.
         for var drive in drives where drive.backup?.resumeAfterRestart == true {
             asked.insert(drive.id)
+            resuming.insert(drive.id)
             drive.backup?.resumeAfterRestart = nil
             update(drive)
         }
@@ -427,10 +429,22 @@ final class AppModel: ObservableObject {
         if status.running {
             if status.destinationID == ourID {
                 seenRunning[id] = Date()
+                resuming.remove(id)
                 if notes[id] == Self.shareNote { notes[id] = nil }
                 if status.phase == "Copying" { retries[id] = 0 }
             }
             retryAt[id] = nil
+            return
+        }
+        // A backup stopped by the restart into an update goes on once its disk is served again,
+        // whatever Time Machine recorded of the stop (2026-12-16 23:51: nothing).
+        if resuming.contains(id), state(drive) == .mounted, backupVolumes[id] != nil,
+           BackupRetry.resumesAfterRestart(record: record, running: false, pausedByApp: pausedForUploads(id),
+                                           thinning: thinning),
+           Date() >= (lastStart[id] ?? .distantPast).addingTimeInterval(BackupRetry.delays[0]) {
+            resuming.remove(id)
+            retryAt[id] = nil
+            startBackup(drive, reason: "after update")
             return
         }
         // Time Machine's list of attempts can lack the one that just failed (2026-12-16 16:31).
