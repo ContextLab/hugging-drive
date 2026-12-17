@@ -1378,5 +1378,9 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - From kill to completed backup: 26 min, no action from me. One sample only; it does not prove the lost-write case of 12-16 cannot recur.
 - Clock keeps running from 04:37:39 (the 26 at 10:37 was the test's expected interruption and the next backup completed). Remaining edge tests: Internet off, sleep (ask right before each), several destinations (needs "array").
 
-### 11:10 Internet-off test armed (2026-12-17)
-- The user chose "Internet off" at about 11:05 (AskUserQuestion). Only network path is Wi-Fi en0 (a VPN tunnel utun4 runs over it). A detached script (scratchpad offline-when-copying.sh, pid 1400) waits for the next backup to the share to reach Copying, then runs scripts/offline-test.sh 5 20: Wi-Fi off for 5 min, then on, state every 20 s for 30 min in ~/Library/Logs/HuggingDrive/offline-test.log. Wi-Fi comes back by itself also if the script is stopped; by hand: networksetup -setairportpower en0 on. This session is offline during those 5 min too.
+### 12:34 Internet-off test armed (2026-12-17)
+- (Heading corrected: I first wrote 11:10 without checking the clock; the script's start time is 12:34:30.) The user chose "Internet off" at about 12:33 (AskUserQuestion; the question waited from 11:04, so no hourly check ran at 11:42). Only network path is Wi-Fi en0 (a VPN tunnel utun4 runs over it). A detached script (scratchpad offline-when-copying.sh, pid 1400) waits for the next backup to the share to reach Copying, then runs scripts/offline-test.sh 5 20: Wi-Fi off for 5 min, then on, state every 20 s for 30 min in ~/Library/Logs/HuggingDrive/offline-test.log. Wi-Fi comes back by itself also if the script is stopped; by hand: networksetup -setairportpower en0 on. This session is offline during those 5 min too.
+
+### 12:36 check (2026-12-17)
+- "ISSUES: none". Time Machine's own backup 11:24-11:56 completed ("Successfully completed backing up 953.5 MB", 11:56:43) while my question to the user was open. hd4455 RESULT 0. Upload queue empty; rclone errors 0; no slow Samba calls; free 148.2 GB; no sleep (no gap in the watcher log). Clock 8 h from 04:37:39.
+- Internet-off script (pid 1400, started 12:34:30) is waiting for the next backup to reach Copying.
