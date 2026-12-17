@@ -1309,3 +1309,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 2; not sent yet: 1
 - upload queue: 610 files, 5.11 GB
 - Retry 2 (00:52:57) still copying; clock stopped until it completes. No sleep; watcher up.
+
+### 04:37 backup completed; clock restarted (2026-12-17)
+- The app's retry 2 (00:52:57, no action from me) completed at 04:36:59: "Successfully completed backing up 31.67 GB". Record hd4455 RESULT 0, last completed 12-17 09:35 UTC. backup-health "ISSUES: none". Upload queue 1698 files, 14.24 GB; rclone errors 0. Free 143.1 GB.
+- CLOCK_START set to 2026-12-17 04:37:39, as on 12-16 19:52 (a completed backup after failures the app recovered from by itself). The causes of the two failures at 00:44 (26, share session lost during a 47 s open) and 00:51 (70, EINVAL on the first write after a health check) are NOT found; they stay open issues and a repeat stops the clock again.
