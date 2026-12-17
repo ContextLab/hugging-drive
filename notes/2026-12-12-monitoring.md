@@ -1326,3 +1326,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 05:42 check (2026-12-17)
 - "ISSUES: none". Time Machine's own hourly backup started 05:21:22, destination mounted 05:23:13 (111 s to open), Copying since 05:31:10 (3 %). hd4455 RESULT 0, last completed 04:36:59. rclone errors 0; upload queue 324 files, 2.72 GB; no slow Samba calls; free 141.5 GB; no sleep. Clock 1 h 4 min.
 - Mount-flag logger: this backup showed phase HealthCheckFsck (to 05:24:04) with the volume mounted "(apfs, local, nodev, nosuid, journaled, nobrowse)", not read-only, and the write that follows worked. So a health check phase is not always followed by the EINVAL, and the read-only guess has no support yet; the two EINVAL cases both followed a FAILED or interrupted attempt (26 at 00:44; cancelled checks on 12-16).
+
+### 06:42 check (2026-12-17)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.2196333415779469"; bytes = 2311356416; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-17 00:47 12-17 04:19 12-17 09:35 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 47; not sent yet: 22
+- upload queue: 1417 files, 11.89 GB
+- ISSUES: none
+- slow Samba calls 0 max ; free 118.3GB; no sleep; watcher up. Clock from 04:37:39.
