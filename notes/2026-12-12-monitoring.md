@@ -1314,3 +1314,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - The app's retry 2 (00:52:57, no action from me) completed at 04:36:59: "Successfully completed backing up 31.67 GB". Record hd4455 RESULT 0, last completed 12-17 09:35 UTC. backup-health "ISSUES: none". Upload queue 1698 files, 14.24 GB; rclone errors 0. Free 143.1 GB.
 - CLOCK_START set to 2026-12-17 04:37:39, as on 12-16 19:52 (a completed backup after failures the app recovered from by itself). The causes of the two failures at 00:44 (26, share session lost during a 47 s open) and 00:51 (70, EINVAL on the first write after a health check) are NOT found; they stay open issues and a repeat stops the clock again.
 - Lead on the EINVAL (00:51 and 12-16 17:53): in the attempt that worked, backupd says the bundle was "already mounted at '/Volumes/Backups of hypernet 12'" (left from the failed attempt); in the failing one the volume had just been mounted after HealthCheckFsck. Hypothesis, not tested: after its check Time Machine has the volume in a state that refuses writes (for example read-only) and the next attempt gets it writable. No kernel, APFS or disk-image line at the time of the write. To catch it, a logger (scratchpad mount-flags.sh, pid 95454, log mount-flags.log) records the volume's mount line and the backup phase every 3 s when they change.
+
+### 04:42 check (2026-12-17)
+- tmutil:  Running = 0; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-17 00:47 12-17 04:19 12-17 09:35 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 0; not sent yet: 0
+- upload queue: 1495 files, 12.54 GB
+- ISSUES: none
+- Clock 5 min (from 04:37:39). No sleep; watcher and mount-flag logger up.
