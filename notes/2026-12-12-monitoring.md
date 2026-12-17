@@ -1322,3 +1322,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - upload queue: 1495 files, 12.54 GB
 - ISSUES: none
 - Clock 5 min (from 04:37:39). No sleep; watcher and mount-flag logger up.
+
+### 05:42 check (2026-12-17)
+- "ISSUES: none". Time Machine's own hourly backup started 05:21:22, destination mounted 05:23:13 (111 s to open), Copying since 05:31:10 (3 %). hd4455 RESULT 0, last completed 04:36:59. rclone errors 0; upload queue 324 files, 2.72 GB; no slow Samba calls; free 141.5 GB; no sleep. Clock 1 h 4 min.
+- Mount-flag logger: this backup showed phase HealthCheckFsck (to 05:24:04) with the volume mounted "(apfs, local, nodev, nosuid, journaled, nobrowse)", not read-only, and the write that follows worked. So a health check phase is not always followed by the EINVAL, and the read-only guess has no support yet; the two EINVAL cases both followed a FAILED or interrupted attempt (26 at 00:44; cancelled checks on 12-16).
