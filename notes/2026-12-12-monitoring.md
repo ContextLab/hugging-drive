@@ -1395,3 +1395,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 13:35 Internet-off test PASSED (2026-12-17)
 - The app's retry 3 (13:08:42, no action from me) completed at 13:35:12: "Successfully completed backing up 4.44 GB". hd4455 RESULT 0, last completed 12-17 18:34 UTC; VerificationState 1. Upload queue 2236 files, 17.51 GB. backup-health for the hour prints "ISSUES: time machine reported a failure;rclone errors: 5154": those are the test's own 70/21/19 and the errors while offline. EDGE_INTERNET_OFF=1.
 - From Wi-Fi back (13:01:31) to a completed backup: 34 min. Clock keeps running from 04:37:39 (expected interruptions, app recovered by itself, next backup completed). Remaining edge tests: sleep (ask right before), several destinations (needs "array").
+
+### 13:45 check (2026-12-17)
+- tmutil:  Running = 0; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-17 14:13 12-17 16:02 12-17 18:34 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 0; not sent yet: 0
+- upload queue: 1503 files, 11.36 GB
+- ISSUES: none
+- slow Samba calls 0 max ; free 135.6GB; watcher up. Clock from 04:37:39. Sleep test: no password for a scheduled wake (sudo asks), so the Mac was not put to sleep; waiting for the user's choice (script sleeps and they wake it, or they sleep it themselves).
