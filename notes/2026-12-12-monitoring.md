@@ -1279,3 +1279,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - NOT tested in real use: an update during a backup with the fixed app. NOT changed: the update builds the app while a backup runs (builds have disturbed backups before, see memory rule), and why backupd's cancel took over 60 s while finding changes is unknown.
 - CLOCK_START reset to 2026-12-17 00:12:11. Edge tests done stay: restore, slow network, force-quit.
 - Correction to the 23:27 entry: the app already thins local snapshots itself below 100 GB free (Model.thinSnapshotsIfLow, LocalSnapshots), but never while a backup runs; so the fall during the 20:54-23:24 backup is the known effect inside one long backup, and a separate cache volume is an option, not a need shown tonight.
+
+### 00:42 check (2026-12-17)
+- "ISSUES: none". App 67591 on 1d38dbe, rclone 67604. Time Machine idle; no backup since the install (next one is due by itself). hd4455 RESULT 0, last completed 23:24:07. Upload queue empty; rclone errors 0. Samba: no slow calls, no "ignore NBT". No sleep. Watcher up.
+- The app thinned local snapshots by itself 00:17:33-00:18:59 ("2 present, free 99 GB, asking for 75 GB"); free space now 207.1 GB. Clock 30 min.
