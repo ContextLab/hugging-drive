@@ -1302,3 +1302,10 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 13; not sent yet: 4
 - upload queue: 640 files, 5.37 GB
 - Retry 2 (00:52:57) still copying; clock stopped until it completes. No sleep; watcher up.
+
+### 03:42 check (2026-12-17)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.2362263186707599"; bytes = 26114531328; Running = 1; 
+- destination hd4455: RESULT 70; last completed (UTC): 12-16 07:04 12-17 00:47 12-17 04:19 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 2; not sent yet: 1
+- upload queue: 610 files, 5.11 GB
+- Retry 2 (00:52:57) still copying; clock stopped until it completes. No sleep; watcher up.
