@@ -1249,3 +1249,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Time Machine's own hourly backup to the share was Copying (2 %). 20:48:25 `kill -9` of the app (pid 75764). For 60 s: rclone 75774, 5 smbd processes and the NFS mount stayed up and the backup kept copying (2 % -> 3 %), as the README says.
 - 20:49:31 relaunched the app (`open -g`, new pid 24837). Within 10 s the backup was no longer running (the launch stops a backup served by left-over helpers before taking them down); smbd gone by 20:51:43, drive unmounted 20:51:53 and mounted again by 20:52:14.
 - Waiting (task b2em0n4pe) to see that a backup starts again without action from me and completes. EDGE_FORCE_QUIT_APP stays 0 until then.
+
+### 21:42 check (2026-12-16)
+- Force-quit test, continued: the relaunched app started a backup by itself ("20:54:14 start backup (retry 1): Time Machine's record RESULT 22"). It is Copying, 33 %, about 84 min left by Time Machine's estimate. backup-health prints "ISSUES: bucket RESULT 22": that is the cancel made by the relaunch at 20:49:31 (expected for the test); the record changes when this backup ends.
+- rclone 26190: errors 0; upload queue 665 files, 5.57 GB. Samba 20:42-21:42: 0 "ignore NBT", 2 slow calls (max 5.2 s). No sleep. Watcher 19729 up.
+- Free space keeps falling: 135.9 GB (18:42) -> 112.7 (20:42) -> 89.0 (21:42). Measured: our cache is 49 GB on disk as before (limit 50 GB; live limit lowered by the app to 37.8 GB), so the fall is not the cache. What is using it I do not know (4 local Time Machine snapshots exist; not measured). At about 20 GB an hour the app's disk-space guard would come into play in a few hours.
