@@ -1377,3 +1377,6 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - The app's own retry (10:39:27) completed at 11:02:47: "Successfully completed backing up 4.7 GB". hd4455 RESULT 0, last completed 12-17 16:02 UTC. VerificationState 1: Time Machine checked the set after the kill and accepted it (on 12-16 02:17 the same kill led to 503). backup-health "ISSUES: none". EDGE_KILL_RCLONE=1.
 - From kill to completed backup: 26 min, no action from me. One sample only; it does not prove the lost-write case of 12-16 cannot recur.
 - Clock keeps running from 04:37:39 (the 26 at 10:37 was the test's expected interruption and the next backup completed). Remaining edge tests: Internet off, sleep (ask right before each), several destinations (needs "array").
+
+### 11:10 Internet-off test armed (2026-12-17)
+- The user chose "Internet off" at about 11:05 (AskUserQuestion). Only network path is Wi-Fi en0 (a VPN tunnel utun4 runs over it). A detached script (scratchpad offline-when-copying.sh, pid 1400) waits for the next backup to the share to reach Copying, then runs scripts/offline-test.sh 5 20: Wi-Fi off for 5 min, then on, state every 20 s for 30 min in ~/Library/Logs/HuggingDrive/offline-test.log. Wi-Fi comes back by itself also if the script is stopped; by hand: networksetup -setairportpower en0 on. This session is offline during those 5 min too.
