@@ -1230,3 +1230,10 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 19:42 check (2026-12-16)
 - Backup to the share (the app's retry 3, started 17:58:17) still Copying: 69 %, 18.2 GB copied, about 44 min left by Time Machine's estimate. Not complete, so the clock stays stopped. Record still shows RESULT 70 (17:53) until this attempt ends.
 - rclone errors this hour 0; upload queue 3600 files, 21.93 GB (grew from 11.28 GB; copying is faster than uploading). Free space 115.3 GB (was 135.9). App 75764, rclone 75774, drive, share and watcher 19729 up.
+
+### 19:52 backup completed; clock restarted (2026-12-16)
+- The app's retry 3 (started 17:58:17, no action from me) completed at 19:51:40: backupd "Successfully completed backing up 20.62 GB", snapshot 2026-12-16-194726, on the original set that Time Machine verified at 17:52. Record: hd4455 RESULT 0, last completed 12-17 00:47 UTC. First completed backup since 02:04:48.
+- CLOCK_START set to 2026-12-16 19:52:26. backup-health: "ISSUES: none". Upload queue 2950 files, 20.94 GB still to send; rclone errors 0.
+- 19:52:21 backupd logged Code=18 "Failed to mount destination ... not retryable" right after the completion; which destination it was for I have not confirmed (TMBackup is not connected and shows RESULT 18; our record shows 0).
+- Also logged at 19:47:27: "Failed to unmount snapshot: com.apple.TimeMachine.2026-12-16-011610.local" (local snapshot on the Mac's own disk, not the share).
+- Samba log was not checked at 19:42 (file not found by my search); to locate.
