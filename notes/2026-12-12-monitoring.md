@@ -1244,3 +1244,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Time Machine's hourly backup started by itself at about 20:41 (PreparingSourceVolumes). App 75764, rclone 75774, share, watcher 19729 up. Live cache limit 40.7 GB.
 - Samba's log is in ~/Library/Logs/HuggingDrive/hd4455 (the -l option of smbd); checked from 18:42 on.
 - Samba log (log.samba-dot-org-smbd, read as bytes with LC_ALL=C) 18:42-20:42: 0 "ignore NBT"; 58 "took unexpectedly long" warnings (fgetxattr 41, flistxattr 11, fstatat 4, openat 2), 5.0 s to 41.1 s (19:08:27), median 8 s. The backup completed despite them. Cause not investigated; the two longest were while the cache was near its limit with a growing upload queue (timing only). Open item: a 55 s open preceded the 16:31 failure, so these are worth watching.
+
+### 20:48 edge test: app force-quit during a backup (2026-12-16), in progress
+- Time Machine's own hourly backup to the share was Copying (2 %). 20:48:25 `kill -9` of the app (pid 75764). For 60 s: rclone 75774, 5 smbd processes and the NFS mount stayed up and the backup kept copying (2 % -> 3 %), as the README says.
+- 20:49:31 relaunched the app (`open -g`, new pid 24837). Within 10 s the backup was no longer running (the launch stops a backup served by left-over helpers before taking them down); smbd gone by 20:51:43, drive unmounted 20:51:53 and mounted again by 20:52:14.
+- Waiting (task b2em0n4pe) to see that a backup starts again without action from me and completes. EDGE_FORCE_QUIT_APP stays 0 until then.
