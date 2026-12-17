@@ -1403,3 +1403,6 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - upload queue: 1503 files, 11.36 GB
 - ISSUES: none
 - slow Samba calls 0 max ; free 135.6GB; watcher up. Clock from 04:37:39. Sleep test: no password for a scheduled wake (sudo asks), so the Mac was not put to sleep; waiting for the user's choice (script sleeps and they wake it, or they sleep it themselves).
+
+### 13:48 sleep test armed (2026-12-17)
+- The user at about 13:48: "yes, suspend during next backup and i'll wake it by hand". A detached script (scratchpad sleep-when-copying.sh, pid 74769) waits for the next backup to the share to be Copying for 45 s, runs `pmset sleepnow` once, and logs the state every 15 s for 30 min after (scratchpad sleep-test.log; the lines stop while the Mac sleeps). No scheduled wake (sudo asks for a password): the user wakes the Mac by hand.
