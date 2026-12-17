@@ -1237,3 +1237,4 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - 19:52:21 backupd logged Code=18 "Failed to mount destination ... not retryable" right after the completion; which destination it was for I have not confirmed (TMBackup is not connected and shows RESULT 18; our record shows 0).
 - Also logged at 19:47:27: "Failed to unmount snapshot: com.apple.TimeMachine.2026-12-16-011610.local" (local snapshot on the Mac's own disk, not the share).
 - Samba log was not checked at 19:42 (file not found by my search); to locate.
+- Resolved: the 19:52:21 code 18 was for "array", not ours. backupd: "Mounting destination 4E599D0F-... for browsing" then "Failed to find any mounted disk matching volume UUIDs: 63778BE6-..." (array's volume UUID in Time Machine's preferences). It came at the moment my waiter ran `tmutil latestbackup`, which asks for every destination to be mounted for browsing (the timing fits; not otherwise proven).
