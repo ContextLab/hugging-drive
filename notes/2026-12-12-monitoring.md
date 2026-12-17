@@ -1364,3 +1364,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - The user chose this test at about 09:45 (AskUserQuestion answer "kill -9 rclone"). Time Machine's own hourly backup was Copying (10 %). 10:36:43 `kill -9 67604` (the app's rclone).
 - App, no action from me: new rclone 17790 by 10:37:03; Time Machine "Stopping", idle by 10:37:44; smbd and the outer volume down 10:37:13, back 10:39:36; "10:39:27 start backup (retry 1): Time Machine's record RESULT 26"; 10:40:26 MountingDiskImage, HealthCheckFsck 10:40:37-10:41:28, then PreparingSourceVolumes. Lines from backupd and VerificationState are read below in the next entry.
 - EDGE_KILL_RCLONE stays 0 until this backup completes and the set is still accepted.
+
+### 10:42 check (2026-12-17)
+- tmutil:  BackupPhase = PreparingSourceVolumes; Running = 1; 
+- destination hd4455: RESULT 26; last completed (UTC): 12-17 12:36 12-17 14:13 12-17 14:39 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 2; not sent yet: 4
+- upload queue: 32 files, 0.27 GB
+- ISSUES: bucket RESULT 26;time machine reported a failure
+- RESULT 26 is the kill test's own interruption (10:37:42 "BACKUP_FAILED_DISCONNECTED_NETWORK (26)"); VerificationState 1 after the health check of 10:40. The app's retry is running. slow Samba calls 0 max ; free 169.7GB; watcher up.
