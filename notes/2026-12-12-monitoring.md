@@ -1411,3 +1411,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - I started a backup by hand at 13:48:28 (`tmutil startbackup --destination 5AE97FEB-...`) so the user need not wait for the hourly one; Copying from about 13:54. My script's `pmset sleepnow` at 13:55:19 printed "Sleeping now..." but the Mac did NOT sleep (state lines went on; no entry in pmset's log); why is not known. The user then closed the lid: pmset log "13:57:24 Sleep ... 'Clamshell Sleep'" and "14:01:35 Wake ... lid" (4 min 11 s; gap in sleep-test.log 13:57:21 -> 14:01:39).
 - After the wake: the SAME backup went on. No "Backup failed" line from backupd; app 67591, rclone 17790, NFS mount and 5 smbd unchanged; Copying 13 % at 14:07. rclone and Samba lines of that time are in the next entry.
 - EDGE_SLEEP stays 0 until this backup completes.
+
+### 14:42 check (2026-12-17)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.3352044358277875"; bytes = 313798656; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-17 14:13 12-17 16:02 12-17 18:34 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 1; uploads cancelled and sent again: 16; not sent yet: 6
+- upload queue: 1501 files, 12.59 GB
+- ISSUES: rclone errors: 1
+- The backup that ran across the 13:57-14:01 sleep is still Copying. slow Samba calls 3 max 6.28 13:55:46; free 104.3GB; watcher up. Clock from 04:37:39.
