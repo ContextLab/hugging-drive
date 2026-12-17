@@ -1226,3 +1226,7 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Backup to our share is Copying since 18:07:23: 10 %, 3.9 GB. Upload queue 1414 files, 11.28 GB (15 not sent yet at the log's end); rclone errors this hour 0; 19 uploads cancelled by new writes and sent again (normal). App 75764 (48f981d), rclone 75774, share mounted, watcher running, free 135.9 GB. No sleep since 17:24:00.
 - `backup-health.sh` 18:42: ISSUES "bucket RESULT 70;time machine reported a failure" (the 17:53:44 failure; the record changes when this backup ends). No backup completed yet; last completed 02:04:48 local. Clock stopped.
 - The 15 s timeout in real use: one line since the install, at 17:12:34 during a dark wake: "failed to download: … read tcp 10.132.217.79:51568->100.57.83.12:443: i/o timeout" (a silent connection given up; before the fix this waited for the kernel). None during normal reading or uploading since.
+
+### 19:42 check (2026-12-16)
+- Backup to the share (the app's retry 3, started 17:58:17) still Copying: 69 %, 18.2 GB copied, about 44 min left by Time Machine's estimate. Not complete, so the clock stays stopped. Record still shows RESULT 70 (17:53) until this attempt ends.
+- rclone errors this hour 0; upload queue 3600 files, 21.93 GB (grew from 11.28 GB; copying is faster than uploading). Free space 115.3 GB (was 135.9). App 75764, rclone 75774, drive, share and watcher 19729 up.
