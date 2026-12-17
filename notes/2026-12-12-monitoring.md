@@ -1238,3 +1238,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - Also logged at 19:47:27: "Failed to unmount snapshot: com.apple.TimeMachine.2026-12-16-011610.local" (local snapshot on the Mac's own disk, not the share).
 - Samba log was not checked at 19:42 (file not found by my search); to locate.
 - Resolved: the 19:52:21 code 18 was for "array", not ours. backupd: "Mounting destination 4E599D0F-... for browsing" then "Failed to find any mounted disk matching volume UUIDs: 63778BE6-..." (array's volume UUID in Time Machine's preferences). It came at the moment my waiter ran `tmutil latestbackup`, which asks for every destination to be mounted for browsing (the timing fits; not otherwise proven).
+
+### 20:42 check (2026-12-16)
+- "ISSUES: none". hd4455 RESULT 0, last completed 19:51:40 local. Upload queue drained from 20.94 GB to 0.05 GB (6 files); rclone errors 0. Free 112.7 GB. No sleep since 17:24.
+- Time Machine's hourly backup started by itself at about 20:41 (PreparingSourceVolumes). App 75764, rclone 75774, share, watcher 19729 up. Live cache limit 40.7 GB.
+- Samba's log is in ~/Library/Logs/HuggingDrive/hd4455 (the -l option of smbd); checked from 18:42 on.
