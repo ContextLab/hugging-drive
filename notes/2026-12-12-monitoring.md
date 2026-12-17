@@ -1343,3 +1343,11 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - upload queue: 1838 files, 15.41 GB
 - ISSUES: none
 - slow Samba calls 7 max 9.13 07:23:27; free 112.0GB; no sleep; watcher up. Clock from 04:37:39.
+
+### 08:42 check (2026-12-17)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.0711494642962841"; bytes = 355344384; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-17 04:19 12-17 09:35 12-17 12:36 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 11; not sent yet: 6
+- upload queue: 313 files, 2.63 GB
+- ISSUES: none
+- slow Samba calls 0 max ; free 108.6GB; no sleep; watcher up. Clock from 04:37:39.
