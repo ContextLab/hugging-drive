@@ -1372,3 +1372,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - upload queue: 32 files, 0.27 GB
 - ISSUES: bucket RESULT 26;time machine reported a failure
 - RESULT 26 is the kill test's own interruption (10:37:42 "BACKUP_FAILED_DISCONNECTED_NETWORK (26)"); VerificationState 1 after the health check of 10:40. The app's retry is running. slow Samba calls 0 max ; free 169.7GB; watcher up.
+
+### 11:03 kill -9 rclone test PASSED on the real set (2026-12-17)
+- The app's own retry (10:39:27) completed at 11:02:47: "Successfully completed backing up 4.7 GB". hd4455 RESULT 0, last completed 12-17 16:02 UTC. VerificationState 1: Time Machine checked the set after the kill and accepted it (on 12-16 02:17 the same kill led to 503). backup-health "ISSUES: none". EDGE_KILL_RCLONE=1.
+- From kill to completed backup: 26 min, no action from me. One sample only; it does not prove the lost-write case of 12-16 cannot recur.
+- Clock keeps running from 04:37:39 (the 26 at 10:37 was the test's expected interruption and the next backup completed). Remaining edge tests: Internet off, sleep (ask right before each), several destinations (needs "array").
