@@ -1384,3 +1384,10 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 12:36 check (2026-12-17)
 - "ISSUES: none". Time Machine's own backup 11:24-11:56 completed ("Successfully completed backing up 953.5 MB", 11:56:43) while my question to the user was open. hd4455 RESULT 0. Upload queue empty; rclone errors 0; no slow Samba calls; free 148.2 GB; no sleep (no gap in the watcher log). Clock 8 h from 04:37:39.
 - Internet-off script (pid 1400, started 12:34:30) is waiting for the next backup to reach Copying.
+
+### 12:56 edge test: Internet off during a backup (2026-12-17), in progress
+- Time Machine's own backup was Copying. scripts/offline-test.sh: "12:56:23 Wi-Fi OFF", "13:01:31 Wi-Fi ON" (5 min 8 s), network back by 13:01:52. App 67591, rclone 17790, NFS mount and share port stayed up throughout (offline-test.log).
+- Time Machine: 12:57:06 "Backup failed: BACKUP_FAILED_DISCONNECTED_DISK_IMAGE (70)" 43 s after Wi-Fi went off. The app retried by itself while still offline: "12:58:03 start backup (retry 1): ... RESULT 70" -> 12:58:10 failed 21 (disk image not mounted); "13:00:12 start backup (retry 2): ... RESULT 21" -> 13:00:18 test write to '/Volumes/Backups of hypernet 12' failed, HealthCheckFsck ran across the return of the network, 13:03:41 failed 19 (target volume not mounted). After the network was back: "13:08:42 start backup (retry 3): ... RESULT 19" -> HealthCheckFsck 13:08:57-13:14, destination mounted 13:14:05, Copying since 13:18:04 (58 % at 13:32).
+- rclone ERROR lines per minute: 1711 (12:56), 1772 (12:57), 417, 980, 160, 115 (13:01), then at most 4 a minute. So about 5,150 in the 5 offline minutes, far below the 33,693 in one minute seen on 12-16 17:12; the log grew little. Not looked at yet: which errors they were.
+- Observation for the open EINVAL question: the test-write failure appeared here at 13:00:18 while the bucket could not be reached. That fits a write to the backup volume failing when the data under it cannot be read, but at 00:51 and on 12-16 17:53 the network was up and rclone logged no errors, so it does not explain those.
+- EDGE_INTERNET_OFF stays 0 until retry 3 completes.
