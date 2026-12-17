@@ -1295,3 +1295,10 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 ### 01:42 check (2026-12-17)
 - The app's retry 2 ("00:52:57 start backup (retry 2): Time Machine's record RESULT 70") mounted the destination at 00:55:10 with no health check and no test-write error, and is Copying (13 %, 0.41 GB). So again the attempt after the EINVAL one works. Record still RESULT 70 until it ends; backup-health prints that as the issue. Clock stays stopped until it completes.
 - rclone errors 0; upload queue 521 files, 4.37 GB; Samba: 3 slow calls (max 9.4 s at 01:28:18), no "ignore NBT". Free 182.1 GB. No sleep. Watcher up. Live cache limit 36.1 GB.
+
+### 02:42 check (2026-12-17)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.2290887182656503"; bytes = 6048079946; Running = 1; 
+- destination hd4455: RESULT 70; last completed (UTC): 12-16 07:04 12-17 00:47 12-17 04:19 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 13; not sent yet: 4
+- upload queue: 640 files, 5.37 GB
+- Retry 2 (00:52:57) still copying; clock stopped until it completes. No sleep; watcher up.
