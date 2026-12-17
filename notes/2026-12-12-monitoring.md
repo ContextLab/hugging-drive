@@ -1359,3 +1359,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 - upload queue: 1636 files, 10.70 GB
 - ISSUES: none
 - The 08:28:45 backup (disk open 120 s) completed 09:13:18, 5.84 GB. slow Samba calls 0 max ; free 175.1GB; watcher up. Clock from 04:37:39.
+
+### 10:36 edge test: kill -9 rclone during a backup on the real set (2026-12-17), in progress
+- The user chose this test at about 09:45 (AskUserQuestion answer "kill -9 rclone"). Time Machine's own hourly backup was Copying (10 %). 10:36:43 `kill -9 67604` (the app's rclone).
+- App, no action from me: new rclone 17790 by 10:37:03; Time Machine "Stopping", idle by 10:37:44; smbd and the outer volume down 10:37:13, back 10:39:36; "10:39:27 start backup (retry 1): Time Machine's record RESULT 26"; 10:40:26 MountingDiskImage, HealthCheckFsck 10:40:37-10:41:28, then PreparingSourceVolumes. Lines from backupd and VerificationState are read below in the next entry.
+- EDGE_KILL_RCLONE stays 0 until this backup completes and the set is still accepted.
