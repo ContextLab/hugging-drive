@@ -1406,3 +1406,8 @@ from backup, disabling internet temporarily, and simulating other edge cases." A
 
 ### 13:48 sleep test armed (2026-12-17)
 - The user at about 13:48: "yes, suspend during next backup and i'll wake it by hand". A detached script (scratchpad sleep-when-copying.sh, pid 74769) waits for the next backup to the share to be Copying for 45 s, runs `pmset sleepnow` once, and logs the state every 15 s for 30 min after (scratchpad sleep-test.log; the lines stop while the Mac sleeps). No scheduled wake (sudo asks for a password): the user wakes the Mac by hand.
+
+### 13:57 edge test: sleep during a backup (2026-12-17), in progress
+- I started a backup by hand at 13:48:28 (`tmutil startbackup --destination 5AE97FEB-...`) so the user need not wait for the hourly one; Copying from about 13:54. My script's `pmset sleepnow` at 13:55:19 printed "Sleeping now..." but the Mac did NOT sleep (state lines went on; no entry in pmset's log); why is not known. The user then closed the lid: pmset log "13:57:24 Sleep ... 'Clamshell Sleep'" and "14:01:35 Wake ... lid" (4 min 11 s; gap in sleep-test.log 13:57:21 -> 14:01:39).
+- After the wake: the SAME backup went on. No "Backup failed" line from backupd; app 67591, rclone 17790, NFS mount and 5 smbd unchanged; Copying 13 % at 14:07. rclone and Samba lines of that time are in the next entry.
+- EDGE_SLEEP stays 0 until this backup completes.
