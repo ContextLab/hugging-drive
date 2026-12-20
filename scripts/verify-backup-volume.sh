@@ -34,19 +34,27 @@ if hdiutil info | grep -qF "$image"; then
     exit 3
 fi
 
-home=$(eval echo "~${SUDO_USER:-$USER}")
+# The log is in the calling user's folder, so it is written AS that user, never as root: a root
+# write there would follow a link planted in a folder the user (or their programs) controls.
+user="${SUDO_USER:-$(id -un)}"
+home=$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')
 log="$home/Library/Logs/HuggingDrive/verify-$(date +%Y-%m-%d-%H%M%S).log"
-say() { echo "$(date '+%F %T') $*" | tee -a "$log"; }
+as_user() { if [ "$(id -u)" = 0 ]; then sudo -u "$user" "$@"; else "$@"; fi; }
+# Created new by the user; fails if anything (a link included) already has that name.
+as_user /bin/sh -c 'set -C; : > "$1"' sh "$log" || { echo "cannot create $log" >&2; exit 1; }
+wlog() { as_user tee -a "$log"; }              # copy stdin to the terminal and the log
+qlog() { as_user tee -a "$log" > /dev/null; }  # copy stdin to the log only
+say() { echo "$(date '+%F %T') $*" | wlog; }
 
 say "attaching read-only, not mounting: $image"
 out=$(hdiutil attach -nomount -readonly -noverify "$image")
-echo "$out" >> "$log"
+echo "$out" | qlog
 dev=$(echo "$out" | awk 'NR==1 {print $1}')
 if [ -z "$dev" ]; then
     say "attach gave no device"
     exit 1
 fi
-trap 'say "detaching $dev"; hdiutil detach "$dev" >> "$log" 2>&1 || say "detach failed: run  hdiutil detach $dev"' EXIT
+trap 'say "detaching $dev"; hdiutil detach "$dev" 2>&1 | qlog; [ "${PIPESTATUS[0]}" = 0 ] || say "detach failed: run  hdiutil detach $dev"' EXIT
 
 # The APFS container is the synthesized disk whose physical store is the image's device.
 container=$(echo "$out" | awk '$2 ~ /^EF57347C/ || $2 == "Apple_APFS_Container" {print $1}' | tail -1)
@@ -60,7 +68,7 @@ fi
 
 say "fsck_apfs -n $container (report only)"
 set +e
-fsck_apfs -n "$container" 2>&1 | tee -a "$log"
+fsck_apfs -n "$container" 2>&1 | wlog
 rc=${PIPESTATUS[0]}
 set -e
 say "fsck_apfs exit status $rc (0 = no problems found)"
