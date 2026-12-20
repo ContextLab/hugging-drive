@@ -1606,3 +1606,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - `backup-health.sh`: "ISSUES: bucket RESULT 19" — still the record from 10:03:35 (my install window); no new failure. rclone errors 0, "ignore NBT" count still 2 (none since the limits went in).
 - The app's own backup from 10:05:53 (first on the credit-limited share) is still Copying after 1 h 36 min: 1.11 GB, 38 %, Time Machine's estimate ~2 h 25 min more. Not completed yet, so speed with the limits is still not shown; the 05:42 check saw a similar slow stretch (1.01→1.07 GB) before the limits.
 - App 82675 commit 0f34f5b, rclone 82705, nfs=1 smb=1, free 116.7 GB. Watcher 19729 running. Last completed still 09:31 (UTC 14:31).
+
+### 12:42 check (2026-12-20), clock from 10:05:52
+- `backup-health.sh`: "ISSUES: bucket RESULT 19" — still the 10:03:35 record from the install window; no new failure. rclone errors 0.
+- Backup from 10:05:53 still Copying after 2 h 36 min: 8.4 GB, 56 % (it copied 7.3 GB in the last hour, against 1.1 GB in the first 1 h 36 min). Samba logged 6 "unexpectedly long" calls since 11:42 and no "ignore NBT" line followed (count still 2): the first slow calls the limited share has gone through without the connection breaking. One backup, so not proof.
+- rclone cache is at its live limit (bytesUsed 39.05 GB of CacheMaxSize 39.05 GB), 4 uploads in progress, 1339 queued; free space 111.3 GB. App 82675 commit 0f34f5b, nfs=1 smb=1, watcher 19729 running. Last completed still UTC 14:31.
