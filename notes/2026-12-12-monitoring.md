@@ -1499,3 +1499,16 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Full suite with the app quit and Time Machine idle, 03:22:46-03:28:19, exit 0: "Executed 68 tests, with 1 test skipped and 0 failures", "Executed 14 tests, with 0 failures"; the new test testAShareWhoseSambaWasReplacedOnDiskCountsAsDown passed. It was not seen failing first (written together with the fix). Not tested in real use: no Samba upgrade has happened under the new build.
 - Build exit 0; install: "03:36:03 installed and running (pid 46539), share up after 379 s" (113 s last time; why it took longer is not looked at). Installed commit ddd73a2.
 - Open: cause of the RESULT 26 at 00:56 (and 12-18 01:31) is unproven; a reproduction on a test share is planned. If it happens again the clock restarts.
+
+### 03:36-03:58 (2026-12-20): the RESULT 26 / "ignore NBT" failure REPRODUCED on a test share
+`scripts/smb-stress.py` (private smbd on port 4555 with the app's settings, real macOS mount, 8 writers; its smbd child is stopped with SIGSTOP for --stall seconds every --every seconds). Time Machine idle for all runs but the end of the last. One run each, so the counts are small.
+|stall|every|stalls|result|
+|-|-|-|-|
+|9 s|25 s|6|"ignore NBT[0x48] msg", connection replaced after the 4th stall, 33 write errors (errno 22, 5, 6), 130.9 GB written|
+|4 s|10 s|15|no NBT line, 0 errors, 201.9 GB|
+|6.5 s|12 s|11|"ignore NBT[0x79] msg", connection replaced, 7 errors (errno 5, 6), 152.7 GB|
+|6.5 s|12 s|8|with the three options below: no NBT line, 0 errors, 1.9 GB|
+|9 s|15 s|7|with the three options below: no NBT line, 0 errors, 1.8 GB|
+- Options tried together: `smb2 max credits = 32`, `smb2 max write = 1048576`, `socket options = TCP_NODELAY SO_RCVBUF=4194304`. Idea: the client can then never have more unanswered data on the way than the server's socket buffer holds, so its send never blocks while smbd stands still.
+- What this shows: a smbd that does not read its socket for 6.5 s or more while the Mac writes hard gives exactly the real failure (the NBT line, a new connection, errno 6 = the ENXIO Time Machine reported, and errno 22 = the EINVAL seen on Time Machine's iotest write). 4 s does not. That fits the Mac client's 5 s send timeout. On 12-14 a single 25 s freeze gave no error, so it does not happen on every stall. In the real share the stalls are VFS calls on the NFS mount that take over 5 s (8.85 s and 8.61 s before the two failures).
+- NOT settled: the options cut the test's throughput about 80 times (1.9 GB against 150-200 GB in 220 s; about 8.6 MB/s, still above what a real backup writes, 20.56 GB in 2 h 24 min = 2.4 MB/s). Which of the three does that, and which is needed, is not tested: Time Machine's hourly backup began at 03:57 (HealthCheckFsck), during the last seconds of the last run, so tests stop until it is idle. Nothing is changed in the app yet.
