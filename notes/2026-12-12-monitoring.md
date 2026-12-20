@@ -1494,3 +1494,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - backupd 03:21:35: "Successfully completed backing up 20.56 GB"; record RESULT 0. It was the app's retry from 00:57:01 (2 h 24 min). No new "ignore NBT" line (still 2 in the log); slow Samba calls up to 18.8 s in it without a failure.
 - 03:22:19 the app: "thinning local snapshots: 12 present, free 87 GB, asking for 75 GB". Free fell from 149 GB (22:42) to 87 GB during the two attempts.
 - Next: app quit, full Swift suite for the Samba-replaced fix, then commit, build, install.
+
+### 03:36 (2026-12-20): Samba-replaced fix installed (ddd73a2); clock restarted at 2026-12-20 03:36:17
+- Full suite with the app quit and Time Machine idle, 03:22:46-03:28:19, exit 0: "Executed 68 tests, with 1 test skipped and 0 failures", "Executed 14 tests, with 0 failures"; the new test testAShareWhoseSambaWasReplacedOnDiskCountsAsDown passed. It was not seen failing first (written together with the fix). Not tested in real use: no Samba upgrade has happened under the new build.
+- Build exit 0; install: "03:36:03 installed and running (pid 46539), share up after 379 s" (113 s last time; why it took longer is not looked at). Installed commit ddd73a2.
+- Open: cause of the RESULT 26 at 00:56 (and 12-18 01:31) is unproven; a reproduction on a test share is planned. If it happens again the clock restarts.
