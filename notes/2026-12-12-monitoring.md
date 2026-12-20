@@ -1449,3 +1449,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 1354 files, 11.35 GB
 - ISSUES: bucket RESULT 19;time machine reported a failure
 - First backup on the restarted share (started 21:53:10 by the app) is Copying; the record keeps RESULT 19 until it ends. slow Samba calls 2 max 12.85 22:25:44; free 149.1GB; watcher up. Clock stopped; the Samba fix is in the working tree, untested, until this backup ends.
+
+### 23:42 check (2026-12-19)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.163682208543188"; bytes = 3290689536; Running = 1; 
+- destination hd4455: RESULT 19; last completed (UTC): 12-18 12:46 12-18 19:53 12-19 00:19 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 9; not sent yet: 3
+- upload queue: 2160 files, 18.12 GB
+- ISSUES: bucket RESULT 19
+- First backup on the restarted share still Copying; record keeps RESULT 19 until it ends. slow Samba calls 9 max 13.60 22:43:20; free 136.3GB; watcher up. Clock stopped.
