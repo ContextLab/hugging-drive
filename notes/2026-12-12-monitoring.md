@@ -1585,3 +1585,9 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 930 files, 7.78 GB
 - ISSUES: none
 - A backup completed 09:33:52 (6.23 GB). "ignore NBT" lines: 2 (no new one). slow Samba calls 9 max 8.32 08:49:16; free 156.0GB; watcher up. Credit-limit repeats running on the test share.
+
+### 10:05 (2026-12-20): credit-limit fix installed (0f34f5b); clock restarted at 10:05:52
+- Repeats 09:36-09:55 on the test share (180 s each): 128 credits + 1 MB writes: no NBT line and 0 errors with 9 s stalls (7), 20 s stalls (4), 6.5 s stalls (8), and 11.9 GB written with no stalls (66 MB/s). 128 credits alone: 0 errors with 6.5 s stalls (9) but a replaced connection and 9 errors with 9 s stalls (6). So both limits are needed. With them: 5 runs with stalls, 0 failures; without them: 3 of 3 runs with 6.5 s or 9 s stalls failed.
+- Fix: ShareServer writes `smb2 max credits = 128` and `smb2 max write = 1048576`; scripts/smb-stress.py has the same by default. Test testShareLimitsWhatTheMacMaySendUnanswered (reads both back with Samba's testparm from the conf the real server wrote) failed before the change ("Executed 1 test, with 2 failures") and passes after.
+- Full suite with the app quit and Time Machine idle, 09:57:36-10:02:40, exit 0: "Executed 69 tests, with 1 test skipped and 0 failures", "Executed 14 tests, with 0 failures". Build exit 0. Install: "10:05:52 installed and running (pid 82675), share up after 125 s"; the live smb.conf holds both lines.
+- NOT shown yet: that real backups are as fast as before with the limits, and that RESULT 26 stays away (it came 2 times in 5 days, so a clean day proves little). The 12-17 00:44 failure (26, no NBT line) and the 12-18 03:04 / 05:07 failures (19 during the disk check) are not explained by this.
