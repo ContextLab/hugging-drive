@@ -1489,3 +1489,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 4098 files, 25.00 GB
 - ISSUES: bucket RESULT 26
 - Retry from 00:57 still running. slow Samba calls 10 max 18.80 01:57:32; free 95.8GB; watcher up. Clock stopped.
+
+### 03:21 (2026-12-20): backup COMPLETED, first since 12-18 19:19
+- backupd 03:21:35: "Successfully completed backing up 20.56 GB"; record RESULT 0. It was the app's retry from 00:57:01 (2 h 24 min). No new "ignore NBT" line (still 2 in the log); slow Samba calls up to 18.8 s in it without a failure.
+- 03:22:19 the app: "thinning local snapshots: 12 present, free 87 GB, asking for 75 GB". Free fell from 149 GB (22:42) to 87 GB during the two attempts.
+- Next: app quit, full Swift suite for the Samba-replaced fix, then commit, build, install.
