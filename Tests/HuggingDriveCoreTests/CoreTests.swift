@@ -324,6 +324,47 @@ final class CoreTests: XCTestCase {
 
     /// The share's log outlives a restart of the share: it was deleted with the server's own folder at
     /// each start, and with it what smbd said when Time Machine's connection broke (2026-12-14 14:50).
+    /// Seen 2026-12-18: Homebrew upgraded Samba (4.25.3 to 4.25.4) under the running share. The
+    /// old server kept listening and refused every connection for 26 h. The server must count
+    /// as down once the file it was started from is gone, as after such an upgrade.
+    func testAShareWhoseSambaWasReplacedOnDiskCountsAsDown() throws {
+        // What Homebrew does, with real files: sbin/smbd is a link into Cellar/<version>.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hd-brew-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("Cellar/samba/4.25.3/sbin"), new = root.appendingPathComponent("Cellar/samba/4.25.4/sbin")
+        let link = root.appendingPathComponent("sbin/smbd")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: old.appendingPathComponent("smbd"))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: old.appendingPathComponent("smbd"))
+        let startedFrom = ShareServer.realProgram(of: link.path)
+        XCTAssertTrue(startedFrom.hasSuffix("Cellar/samba/4.25.3/sbin/smbd"), startedFrom)
+        XCTAssertFalse(ShareServer.programGone(startedFrom))
+        // The upgrade: new version, link moved, old version removed.
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: new.appendingPathComponent("smbd"))
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: new.appendingPathComponent("smbd"))
+        try FileManager.default.removeItem(at: root.appendingPathComponent("Cellar/samba/4.25.3"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: link.path), "the link still leads to a server")
+        XCTAssertTrue(ShareServer.programGone(startedFrom), "but not to the one that is running")
+
+        // The real server on this Mac: running, from a file that exists.
+        guard ShareServer.isInstalled else { throw XCTSkip("Samba is not installed") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hd-share-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = try ShareServer(folder: folder, port: ShareServer.freePort(from: 4700), password: ShareServer.generatePassword())
+        XCTAssertFalse(server.programReplaced, "not started yet")
+        try server.start()
+        defer { server.stop() }
+        XCTAssertEqual(server.startedFrom, ShareServer.realProgram(of: try XCTUnwrap(ShareServer.smbdPath)))
+        XCTAssertFalse(server.programReplaced)
+        XCTAssertTrue(server.isRunning)
+        server.stop()
+        XCTAssertNil(server.startedFrom)
+        XCTAssertFalse(server.isRunning)
+    }
+
     func testShareLogSurvivesARestart() throws {
         let port = ShareServer.freePort(from: 14655)
         let logs = Self.work.appendingPathComponent("share-logs")

@@ -19,7 +19,18 @@ public final class ShareServer {
     /// share, or a new password, under the same name is then refused as a wrong password.
     /// So each share has its own name, which the server maps to the logged-in user.
     public var account: String { share }
-    public var isRunning: Bool { process?.isRunning == true }
+    /// Running, and from a program that is still on disk. A Samba that Homebrew has upgraded
+    /// under the running server keeps listening but refuses every new connection, because each
+    /// connection's process loads its modules from the removed version's folder (2026-12-18:
+    /// no backup for 26 h, "Error loading module ... time_audit.dylib"). Such a server counts
+    /// as down, so that the next start replaces it.
+    public var isRunning: Bool { process?.isRunning == true && !programReplaced }
+    /// The file the running server was started from, with links followed (Homebrew's
+    /// `sbin/samba-dot-org-smbd` is a link into `Cellar/samba/<version>`).
+    public private(set) var startedFrom: String?
+    public var programReplaced: Bool { startedFrom.map(Self.programGone) ?? false }
+    public static func realProgram(of path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+    public static func programGone(_ realPath: String) -> Bool { !FileManager.default.fileExists(atPath: realPath) }
     /// How much the server writes to its log (1 is quiet; 3 shows each sign-in and file opened).
     public var logLevel = 1
     /// File operations that take longer than this are written to the log, with the file they were on.
@@ -135,6 +146,7 @@ public final class ShareServer {
         launch.standardError = FileHandle.nullDevice
         try launch.run()
         process = launch
+        startedFrom = Self.realProgram(of: smbd)
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if !launch.isRunning { break }
@@ -148,6 +160,7 @@ public final class ShareServer {
     public func stop() {
         guard let process else { return }
         self.process = nil
+        startedFrom = nil
         guard process.isRunning else { return }
         process.terminate()
         let deadline = Date().addingTimeInterval(10)

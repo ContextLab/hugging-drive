@@ -591,6 +591,10 @@ final class AppModel: ObservableObject {
     @discardableResult
     func startShare(_ drive: Drive, on volume: URL) async -> String? {
         if shares[drive.id]?.isRunning == true { return nil }
+        if shares[drive.id]?.programReplaced == true {
+            PaceLog.write(to: store.paths.logs.appendingPathComponent("backup-pace.log"),
+                          "share starts again: the Samba it ran from was replaced on disk")
+        }
         guard ShareServer.isInstalled else { return "Samba is not installed (brew install samba)" }
         guard var current = drives.first(where: { $0.id == drive.id }), current.backup != nil else { return "Set up the backup disk first." }
         // A new password under a name macOS has already signed in with would be refused (see
