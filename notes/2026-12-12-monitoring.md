@@ -1591,3 +1591,12 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Fix: ShareServer writes `smb2 max credits = 128` and `smb2 max write = 1048576`; scripts/smb-stress.py has the same by default. Test testShareLimitsWhatTheMacMaySendUnanswered (reads both back with Samba's testparm from the conf the real server wrote) failed before the change ("Executed 1 test, with 2 failures") and passes after.
 - Full suite with the app quit and Time Machine idle, 09:57:36-10:02:40, exit 0: "Executed 69 tests, with 1 test skipped and 0 failures", "Executed 14 tests, with 0 failures". Build exit 0. Install: "10:05:52 installed and running (pid 82675), share up after 125 s"; the live smb.conf holds both lines.
 - NOT shown yet: that real backups are as fast as before with the limits, and that RESULT 26 stays away (it came 2 times in 5 days, so a clean day proves little). The 12-17 00:44 failure (26, no NBT line) and the 12-18 03:04 / 05:07 failures (19 during the disk check) are not explained by this.
+
+### 10:42 check (2026-12-20), clock from 10:05:52
+- app: 82675 commit 0f34f5b
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.1767405054777278"; bytes = 300183552; Running = 1; 
+- destination hd4455: RESULT 19; last completed (UTC): 12-20 08:06 12-20 11:42 12-20 14:31 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 3; not sent yet: 18
+- upload queue: 1793 files, 15.00 GB
+- ISSUES: bucket RESULT 19;time machine reported a failure
+- "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 135.4GB; watcher up.
