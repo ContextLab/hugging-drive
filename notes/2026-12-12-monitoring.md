@@ -1547,3 +1547,14 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Backup from 03:57 still running (1.01 GB at 04:42, 1.07 GB at 05:42: a slow stretch through many small files). "ignore NBT" lines: 2 (no new one). slow Samba calls 1 max 8.73 06:32:27; free 128.4GB; watcher up.
 - 06:45:01 backup COMPLETED: "Successfully completed backing up 6.23 GB", RESULT 0 (Time Machine's own, started 03:57; first complete backup inside the clock). Its HealthCheckFsck began while my last stress run was ending and it was not harmed.
 - 06:47 Time Machine idle: testing the three Samba options one at a time on the test share (6.5 s stalls every 12 s, 200 s each), log /private/tmp/claude-501/s/599024425287/scratchpad/smb-options.log.
+
+### 06:46-07:05 (2026-12-20): which Samba option prevents the dropped connection (test share, 6.5 s stalls every 12 s, 200 s, one run each)
+|options|stalls|result|written|
+|-|-|-|-|
+|`smb2 max credits = 32`|8|no NBT line, 0 errors|1.5 GB|
+|`smb2 max write = 1048576`|7|2 NBT lines, connection replaced, 71 errors|90.2 GB|
+|`socket options = TCP_NODELAY SO_RCVBUF=4194304`|7|1 NBT line, connection replaced, 9 errors|69.1 GB|
+|`smb2 max credits = 128` + `smb2 max write = 1048576`|9|no NBT line, 0 errors, slowest round 10.7 s|8.3 GB|
+|`smb2 max credits = 512`|8|connection replaced, 13 errors (no NBT line this time)|80.8 GB|
+- Reading: the credit limit is what prevents it (32, and 128 with 1 MB writes); smaller writes alone and a larger receive buffer alone do not; 512 credits is too many. One credit covers 64 KB, so 128 credits = at most 8 MB unanswered on the way. Default is 8192 (512 MB). Without options the test writes 130-200 GB, so 128 credits costs about 20 times in this test (8.3 GB in 200 s with the server stopped half the time = 41 MB/s, against 2.4 MB/s of the last real backup).
+- Still to test before changing the app: 128 credits without the write limit, repeats, 9 s and longer stalls. Time Machine began a backup at about 07:04 (HealthCheckFsck at 07:05), during the last run again, so tests stop. Its automatic backups do not come a fixed hour after the last one ended: check `tmutil status` between runs (done) and keep runs short.
