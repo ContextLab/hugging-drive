@@ -1558,3 +1558,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 |`smb2 max credits = 512`|8|connection replaced, 13 errors (no NBT line this time)|80.8 GB|
 - Reading: the credit limit is what prevents it (32, and 128 with 1 MB writes); smaller writes alone and a larger receive buffer alone do not; 512 credits is too many. One credit covers 64 KB, so 128 credits = at most 8 MB unanswered on the way. Default is 8192 (512 MB). Without options the test writes 130-200 GB, so 128 credits costs about 20 times in this test (8.3 GB in 200 s with the server stopped half the time = 41 MB/s, against 2.4 MB/s of the last real backup).
 - Still to test before changing the app: 128 credits without the write limit, repeats, 9 s and longer stalls. Time Machine began a backup at about 07:04 (HealthCheckFsck at 07:05), during the last run again, so tests stop. Its automatic backups do not come a fixed hour after the last one ended: check `tmutil status` between runs (done) and keep runs short.
+
+### 07:42 check (2026-12-20), clock from 03:36:17
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.3846888098473649"; bytes = 543236096; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-19 00:19 12-20 08:06 12-20 11:42 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 2; not sent yet: 3
+- upload queue: 1258 files, 10.55 GB
+- ISSUES: none
+- A backup completed 06:45:01 (6.23 GB). The next, from about 07:04, is running. "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 96.0GB; watcher up.
