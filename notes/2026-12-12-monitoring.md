@@ -1440,3 +1440,12 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - No sleep in the gap in pmset's log after the 14:01:35 wake.
 - 12-18 12:47 Homebrew upgraded Samba (by the user). The run 08:44-14:59 was under way and completed; 15:48-19:22 also completed (its session was opened at 15:48, after the upgrade, so new connections still worked then; why they stopped working by 19:49:56 is not known). From 19:50 every attempt failed at mounting the share (RESULT 19): 24 retries by the app plus Time Machine's own hourly tries, until the restart at 21:50 on 12-19. About 26.5 h without a backup.
 - Free space and thinning in the gap: the app thinned local snapshots by itself 8 times (for example 12-18 02:47 at 52 GB free; 12-19 11:48 with 18 snapshots present).
+
+### 22:42 check (2026-12-19)
+- app: 30720 commit 1d38dbe
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.04786850703549023"; bytes = 811431096; Running = 1; 
+- destination hd4455: RESULT 19; last completed (UTC): 12-18 12:46 12-18 19:53 12-19 00:19 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 15; not sent yet: 22
+- upload queue: 1354 files, 11.35 GB
+- ISSUES: bucket RESULT 19;time machine reported a failure
+- First backup on the restarted share (started 21:53:10 by the app) is Copying; the record keeps RESULT 19 until it ends. slow Samba calls 2 max 12.85 22:25:44; free 149.1GB; watcher up. Clock stopped; the Samba fix is in the working tree, untested, until this backup ends.
