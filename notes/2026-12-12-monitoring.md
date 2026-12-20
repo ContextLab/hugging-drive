@@ -1616,3 +1616,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - backupd 12:49:24: "Successfully completed backing up 9.37 GB"; record RESULT 0 (the RESULT 19 from the install window is cleared). Started by the app at 10:05:53, so 2 h 43 min for 9.37 GB.
 - For comparison, before the limits: 6.23 GB completed 06:45:01 and 6.23 GB completed 09:33:52 (each within a slot of under 3 h). So this backup was not slower per GB; one backup, not a measurement of speed.
 - "ignore NBT" count still 2 (none on the limited share), despite six slow calls of 5–12 s during this backup. Time Machine idle at 12:51, free 111.2 GB.
+
+### 12:55 — restore test started again, on build 0f34f5b (2026-12-20)
+- The earlier restore test (EDGE_RESTORE=1) was on a build without the credit limits, so it runs again through the limited share: `scripts/restore-test.sh run /Users/jmanning/HD-restore-test <scratchpad>/restore4.manifest <scratchpad>/restored4`, log `<scratchpad>/restore4.log` (scratchpad = /private/tmp/claude-501/s/599024425287/scratchpad). It waits for a backup, deletes the folder, waits for the next backup, restores and compares, so it needs two backups (several hours).
+- If the session is lost midway: `/Users/jmanning/HD-restore-test` is a test folder I made (safe to delete); continue with `restore-test.sh after-backup NAME …` as on 12-15.
