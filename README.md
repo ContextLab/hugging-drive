@@ -171,7 +171,7 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 66 integration tests (one needs a person and is skipped by default)
+swift test                # 83 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 sudo scripts/verify-backup-volume.sh   # read-only check (fsck_apfs -n) of the Time Machine backup volume; only while no backup runs
