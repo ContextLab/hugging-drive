@@ -8,6 +8,9 @@ see whether the Mac's connection to it breaks as in the backup failures of 2026-
 --stall  seconds the serving smbd is frozen (SIGSTOP), as when the disk under the share does not answer.
          Do not use it during a backup: a frozen share holds up the Mac's other disks and shares too
          (2026-12-14 16:06 and 16:09: the real backup stood still until the test server ran again).
+The share has the app's limits (128 credits, 1 MB writes), with which stalls of 6.5, 9 and 20 s gave
+no error on 2026-12-20; for the failure add --option 'smb2 max credits = 8192' --option 'smb2 max write = 8388608'
+(6.5 s stalls every 12 s: "ignore NBT" and a replaced connection in each of three runs).
 Uses its own port (4555), a temporary folder (about 0.6 GB) and a throwaway password; removes all of it.
 """
 import argparse
@@ -69,6 +72,8 @@ with open(f"{d}/smb.conf", "w") as f:
   map to guest = never
   server role = standalone server
   server min protocol = SMB3
+  smb2 max credits = 128
+  smb2 max write = 1048576
   vfs objects = catia fruit streams_xattr
   fruit:metadata = stream
   fruit:model = MacSamba

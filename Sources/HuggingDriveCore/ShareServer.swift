@@ -71,6 +71,16 @@ public final class ShareServer {
         self.password = password; self.user = user; self.smbd = smbd; self.pdbedit = pdbedit
     }
 
+    /// What the Mac may have on the way to the share without an answer: 128 credits of 64 KB = 8 MB,
+    /// in writes of 1 MB at most. Samba's defaults (8192 credits, 8 MB writes) let the Mac send
+    /// far more than the socket holds while smbd waits on a slow file call and reads nothing; the
+    /// Mac's send then times out after 5 s partway through a write, smbd loses its place in the
+    /// stream ("ignore NBT[..] msg") and the Mac drops the session 45 s later (Time Machine RESULT
+    /// 26, 2026-12-18 01:31 and 2026-12-20 00:56). scripts/smb-stress.py reproduces it; either limit
+    /// alone was not enough there.
+    public static let maxCredits = 128
+    public static let maxWriteBytes = 1_048_576
+
     var configuration: String {
         let d = directory.path
         return """
@@ -94,6 +104,8 @@ public final class ShareServer {
           map to guest = never
           server role = standalone server
           server min protocol = SMB3
+          smb2 max credits = \(Self.maxCredits)
+          smb2 max write = \(Self.maxWriteBytes)
           vfs objects = catia fruit streams_xattr time_audit
           time_audit:timeout = \(slowOperationMilliseconds)
           fruit:metadata = stream

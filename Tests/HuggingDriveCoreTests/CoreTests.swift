@@ -365,6 +365,35 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(server.isRunning)
     }
 
+    /// The Mac's SMB client gives up a send after 5 s. While the share's smbd waits on a slow file call
+    /// it reads nothing, and with Samba's default of 8192 credits (512 MB of unanswered requests) a
+    /// large write then stops partway: smbd logs "ignore NBT[..] msg", answers nothing more, and the
+    /// Mac drops the session 45 s later (Time Machine RESULT 26, 2026-12-18 01:31 and 2026-12-20
+    /// 00:56). scripts/smb-stress.py reproduces it with stalls of 6.5 s and more; with 128 credits
+    /// and 1 MB writes it did not happen in stalls of 6.5, 9 and 20 s. The limits are read back from
+    /// the configuration the real server wrote, through Samba's own testparm.
+    func testShareLimitsWhatTheMacMaySendUnanswered() throws {
+        let port = ShareServer.freePort(from: 14715)
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("credit-folder"), port: port,
+                                     password: ShareServer.generatePassword(),
+                                     logs: Self.work.appendingPathComponent("credit-logs"))
+        try server.start()
+        defer { server.stop(); try? FileManager.default.removeItem(at: server.directory) }
+        XCTAssertTrue(server.isRunning)
+        let testparm = try XCTUnwrap(Shell.find("testparm"), "Samba's testparm is not installed")
+        let conf = server.directory.appendingPathComponent("smb.conf").path
+        for (name, value) in [("smb2 max credits", "128"), ("smb2 max write", "1048576")] {
+            let out = Pipe()
+            let run = Process()
+            run.executableURL = URL(fileURLWithPath: testparm)
+            run.arguments = ["-s", "--suppress-prompt", "--parameter-name", name, conf]
+            run.standardOutput = out; run.standardError = Pipe()
+            try run.run(); run.waitUntilExit()
+            let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            XCTAssertEqual(text.trimmingCharacters(in: .whitespacesAndNewlines), value, name)
+        }
+    }
+
     func testShareLogSurvivesARestart() throws {
         let port = ShareServer.freePort(from: 14655)
         let logs = Self.work.appendingPathComponent("share-logs")
