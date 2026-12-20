@@ -1601,3 +1601,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - ISSUES: bucket RESULT 19;time machine reported a failure
 - "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 135.4GB; watcher up.
 - The RESULT 19 is from 10:03:35, while the app was quit for the install (10:03:47-10:05:52): Time Machine's own hourly attempt found no share. The app's start line 10:05:53 "start backup (retry 1): Time Machine's record RESULT 19, last attempt 138 s ago" began the backup now copying. Caused by my install, recovered by the app; the clock stays at 10:05:52 unless this backup fails.
+
+### 11:42 check (2026-12-20), clock from 10:05:52
+- `backup-health.sh`: "ISSUES: bucket RESULT 19" — still the record from 10:03:35 (my install window); no new failure. rclone errors 0, "ignore NBT" count still 2 (none since the limits went in).
+- The app's own backup from 10:05:53 (first on the credit-limited share) is still Copying after 1 h 36 min: 1.11 GB, 38 %, Time Machine's estimate ~2 h 25 min more. Not completed yet, so speed with the limits is still not shown; the 05:42 check saw a similar slow stretch (1.01→1.07 GB) before the limits.
+- App 82675 commit 0f34f5b, rclone 82705, nfs=1 smb=1, free 116.7 GB. Watcher 19729 running. Last completed still 09:31 (UTC 14:31).
