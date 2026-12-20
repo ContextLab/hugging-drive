@@ -1640,3 +1640,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 16:17 — restore test passed on build 0f34f5b (2026-12-20)
 - `restore-test.sh run`, exit 0: folder made 12:52:39, in the backup completed 14:58:06, deleted 14:59:47, next backup completed 16:15:56, restored 16:17:13–16:17:40 from 2026-12-20-145806.backup: "Total copied: 231.16 MB (242388334 bytes)", "Items copied: 41", "40 entries, 242388305 bytes in files", "MATCH except Unicode normalization of names" (the one name `text/résumé 日本 (unicode name).txt`, as in the earlier restore tests). Both backups were written through the credit-limited share. Restored copy removed.
 - That is also the third completed backup since the limits went in (12:49:24, 14:58:06, 16:15:56).
+
+### 16:20 — slow-network test armed again, on build 0f34f5b (2026-12-20)
+- Why: slow uploads are what made the share's calls slow, and the credit limits (0f34f5b) are new since the first slow-network test (12-16 01:38). A background waiter (task bhm5ofp1w) waits for the next backup to reach Copying, then sets `core/bwlimit` to 1M on rclone 82705 for 15 min, samples every 3 min into `<scratchpad>/slow-net2.log`, and sets it back to "off" (also on exit).
+- IF THIS SESSION IS LOST: remove the limit with `scripts/rclone-rc.sh 82705 core/bwlimit '{"rate":"off"}'` (a relaunch of the app also removes it).
+- Not repeated on this build: kill -9 rclone (passed 12-17 11:02, line "EDGE_KILL_RCLONE=1"; the same kill damaged the set on 12-16, so a repeat needs the user's agreement) and app force-quit (passed 12-16 23:24). Neither fix of 12-20 touches rclone or the app's restart path. Internet off and sleep (passed 12-17) need the user's yes each time.
