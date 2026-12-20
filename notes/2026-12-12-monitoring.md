@@ -1625,3 +1625,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - `backup-health.sh`: "ISSUES: none". Record RESULT 0 since the backup completed 12:49:24; Time Machine idle since, no new backup started yet. rclone errors 0; every upload sent (0 in progress, 0 queued); cache 38.2 GB at its live limit of 38.2 GB.
 - Samba: no slow calls since 12:42, "ignore NBT" count still 2. App 82675 commit 0f34f5b, nfs=1 smb=1, free 108.0 GB, watcher 19729 running.
 - Restore test (run 4) waiting for the next backup to include its folder.
+
+### 14:42 check (2026-12-20), clock from 10:05:52
+- `backup-health.sh`: "ISSUES: none", record RESULT 0. A backup started 13:46:54 (Time Machine's own schedule) and is Copying: 5.9 GB, 72 %, about 22 min left by its estimate. Last completed still 12:49 (UTC 17:46). This backup should hold the restore test's folder.
+- Samba: 3 slow calls since 13:42, "ignore NBT" count still 2. rclone errors 0; cache 39.7 GB at its live limit of 39.8 GB, 4 uploads in progress, 1733 queued.
+- Free space fell from 108.0 GB to 85.1 GB in the hour (cache folder 49 GB on disk, 7 local snapshots). The app thins below 100 GB only once the backup has ended; to watch at the next check.
