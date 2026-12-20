@@ -1566,3 +1566,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 1258 files, 10.55 GB
 - ISSUES: none
 - A backup completed 06:45:01 (6.23 GB). The next, from about 07:04, is running. "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 96.0GB; watcher up.
+
+### 08:42 check (2026-12-20), clock from 03:36:17
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.4912887970126793"; bytes = 3061960704; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-19 00:19 12-20 08:06 12-20 11:42 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 82; not sent yet: 20
+- upload queue: 1121 files, 9.40 GB
+- ISSUES: none
+- Backup from about 07:04 still running. "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 82.4GB; watcher up.
