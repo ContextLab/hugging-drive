@@ -1465,3 +1465,9 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 3651 files, 22.67 GB
 - ISSUES: bucket RESULT 19
 - slow Samba calls 7 max 8.74 23:59:58; free 131.8GB; watcher up. Clock stopped.
+
+### 00:56 (2026-12-20): first backup on the restarted share FAILED, RESULT 26, after 3 h 02 min (ISSUE, cause not proven)
+- backupd 00:56:00: "Backup failed: BACKUP_FAILED_DISCONNECTED_NETWORK (26)" with "ENXIO: Device not configured" on a source file, "Elapsed time: About 3 hours"; then "Failed to eject disk14 ... Resource busy" (the old image's disk14/disk15 stay attached, stale). Watcher: smb=1 at 00:54:30, smb=0 at 00:56:04; rclone and the NFS mount stayed up; no sleep; no rclone ERROR lines.
+- Samba 00:55:14.105: 'VFS call "fgetxattr" took unexpectedly long (8.85 seconds) ... bands/4d7', and 00:55:14.129: "ignore NBT[0x7A] msg". 46 s later the client dropped the session.
+- Pattern: "ignore NBT" is in Samba's log exactly twice since 12-14: 12-18 01:30:17 (RESULT 26 at about 01:31:02, 45 s later) and now. Both times it follows a VFS call of 8.6-8.9 s. Many slow calls (up to 41 s) had no such line and no failure, so a slow call alone does not explain it. The 12-17 00:44 failure (also 26) has NO "ignore NBT" line. Unproven guess: the SMB byte stream between macOS's client and smbd loses its framing, smbd skips what it reads as a non-SMB packet, the client waits ~45 s for a reply that never comes and gives the server up. A research subagent is looking for known reports and settings.
+- Recovery by the app: "00:57:01 start backup (retry 1): Time Machine's record RESULT 26"; share mounted again and HealthCheckFsck at 00:58. A waiter watches it. Clock stays stopped; the Samba-replaced fix stays uncommitted until Time Machine is idle.
