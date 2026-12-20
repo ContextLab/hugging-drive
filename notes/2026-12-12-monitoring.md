@@ -1574,3 +1574,5 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 1121 files, 9.40 GB
 - ISSUES: none
 - Backup from about 07:04 still running. "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 82.4GB; watcher up.
+- 09:33:52 backup COMPLETED: "Successfully completed backing up 6.23 GB", RESULT 0 (started about 07:04). 09:35:27 the app: "thinning local snapshots: 3 present, free 74 GB, asking for 75 GB", ended 09:35:43; free 157 GB at 09:36.
+- 09:37 Time Machine idle: repeat runs of the credit limit (128 credits with and without 1 MB writes; stalls of 6.5, 9 and 20 s; one run without stalls), log /private/tmp/claude-501/s/599024425287/scratchpad/smb-options2.log.
