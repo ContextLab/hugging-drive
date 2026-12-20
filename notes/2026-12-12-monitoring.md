@@ -1636,3 +1636,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - The app thinned local snapshots by itself at 14:59:24 (free 80 GB, 4 present); free space now 171.4 GB.
 - Samba: 1 slow call since 14:42, "ignore NBT" count still 2. rclone errors 0, all uploads sent, cache 41.4 GB at its live limit of 41.6 GB.
 - Restore test (run 4): the 14:58 backup holds the folder; folder deleted 14:59:47; waiting for the next backup, then restore and compare.
+
+### 16:17 — restore test passed on build 0f34f5b (2026-12-20)
+- `restore-test.sh run`, exit 0: folder made 12:52:39, in the backup completed 14:58:06, deleted 14:59:47, next backup completed 16:15:56, restored 16:17:13–16:17:40 from 2026-12-20-145806.backup: "Total copied: 231.16 MB (242388334 bytes)", "Items copied: 41", "40 entries, 242388305 bytes in files", "MATCH except Unicode normalization of names" (the one name `text/résumé 日本 (unicode name).txt`, as in the earlier restore tests). Both backups were written through the credit-limited share. Restored copy removed.
+- That is also the third completed backup since the limits went in (12:49:24, 14:58:06, 16:15:56).
