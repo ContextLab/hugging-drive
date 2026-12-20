@@ -1620,3 +1620,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 12:55 — restore test started again, on build 0f34f5b (2026-12-20)
 - The earlier restore test (EDGE_RESTORE=1) was on a build without the credit limits, so it runs again through the limited share: `scripts/restore-test.sh run /Users/jmanning/HD-restore-test <scratchpad>/restore4.manifest <scratchpad>/restored4`, log `<scratchpad>/restore4.log` (scratchpad = /private/tmp/claude-501/s/599024425287/scratchpad). It waits for a backup, deletes the folder, waits for the next backup, restores and compares, so it needs two backups (several hours).
 - If the session is lost midway: `/Users/jmanning/HD-restore-test` is a test folder I made (safe to delete); continue with `restore-test.sh after-backup NAME …` as on 12-15.
+
+### 13:42 check (2026-12-20), clock from 10:05:52
+- `backup-health.sh`: "ISSUES: none". Record RESULT 0 since the backup completed 12:49:24; Time Machine idle since, no new backup started yet. rclone errors 0; every upload sent (0 in progress, 0 queued); cache 38.2 GB at its live limit of 38.2 GB.
+- Samba: no slow calls since 12:42, "ignore NBT" count still 2. App 82675 commit 0f34f5b, nfs=1 smb=1, free 108.0 GB, watcher 19729 running.
+- Restore test (run 4) waiting for the next backup to include its folder.
