@@ -1481,3 +1481,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 3095 files, 24.98 GB
 - ISSUES: bucket RESULT 26;time machine reported a failure
 - The hour holds the RESULT 26 at 00:56 (see above); the app's retry from 00:57 is running. slow Samba calls 6 max 8.85 00:55:14; free 114.9GB; watcher up. Clock stopped.
+
+### 02:42 check (2026-12-20)
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.5513800548983724"; bytes = 15024861184; Running = 1; 
+- destination hd4455: RESULT 26; last completed (UTC): 12-18 12:46 12-18 19:53 12-19 00:19 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 0; not sent yet: 1
+- upload queue: 4098 files, 25.00 GB
+- ISSUES: bucket RESULT 26
+- Retry from 00:57 still running. slow Samba calls 10 max 18.80 01:57:32; free 95.8GB; watcher up. Clock stopped.
