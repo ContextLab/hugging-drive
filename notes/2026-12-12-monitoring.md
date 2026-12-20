@@ -1545,3 +1545,5 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 2210 files, 18.51 GB
 - ISSUES: none
 - Backup from 03:57 still running (1.01 GB at 04:42, 1.07 GB at 05:42: a slow stretch through many small files). "ignore NBT" lines: 2 (no new one). slow Samba calls 1 max 8.73 06:32:27; free 128.4GB; watcher up.
+- 06:45:01 backup COMPLETED: "Successfully completed backing up 6.23 GB", RESULT 0 (Time Machine's own, started 03:57; first complete backup inside the clock). Its HealthCheckFsck began while my last stress run was ending and it was not harmed.
+- 06:47 Time Machine idle: testing the three Samba options one at a time on the test share (6.5 s stalls every 12 s, 200 s each), log /private/tmp/claude-501/s/599024425287/scratchpad/smb-options.log.
