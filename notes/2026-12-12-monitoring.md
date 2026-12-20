@@ -1512,3 +1512,12 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Options tried together: `smb2 max credits = 32`, `smb2 max write = 1048576`, `socket options = TCP_NODELAY SO_RCVBUF=4194304`. Idea: the client can then never have more unanswered data on the way than the server's socket buffer holds, so its send never blocks while smbd stands still.
 - What this shows: a smbd that does not read its socket for 6.5 s or more while the Mac writes hard gives exactly the real failure (the NBT line, a new connection, errno 6 = the ENXIO Time Machine reported, and errno 22 = the EINVAL seen on Time Machine's iotest write). 4 s does not. That fits the Mac client's 5 s send timeout. On 12-14 a single 25 s freeze gave no error, so it does not happen on every stall. In the real share the stalls are VFS calls on the NFS mount that take over 5 s (8.85 s and 8.61 s before the two failures).
 - NOT settled: the options cut the test's throughput about 80 times (1.9 GB against 150-200 GB in 220 s; about 8.6 MB/s, still above what a real backup writes, 20.56 GB in 2 h 24 min = 2.4 MB/s). Which of the three does that, and which is needed, is not tested: Time Machine's hourly backup began at 03:57 (HealthCheckFsck), during the last seconds of the last run, so tests stop until it is idle. Nothing is changed in the app yet.
+
+### 03:58 check (2026-12-20), clock from 03:36:17
+- app: 46539 commit ddd73a2
+- tmutil:  BackupPhase = HealthCheckFsck; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-18 19:53 12-19 00:19 12-20 08:06 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 6; not sent yet: 4
+- upload queue: 1217 files, 10.20 GB
+- ISSUES: none
+- A backup completed 03:21:35 (before the clock). Time Machine's own backup from 03:57 is running. "ignore NBT" lines in the log: 2 (no new one). slow Samba calls 9 max 6.98 03:17:14; free 178.1GB; watcher up.
