@@ -174,6 +174,7 @@ scripts/build-app.sh      # build only; the app is left in dist/
 swift test                # 66 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
+sudo scripts/verify-backup-volume.sh   # read-only check (fsck_apfs -n) of the Time Machine backup volume; only while no backup runs
 ```
 
 The tests use no mocks: they start a local S3 server (`rclone serve s3`), make real mounts, use the real keychain (under a separate test service name) and create real encrypted disk images. The Time Machine test (`HD_TIME_MACHINE_TEST=1 swift test --filter testTimeMachineBacksUpIntoTheBucket`) runs a real backup; it asks for an administrator password and needs Full Disk Access for the terminal.
