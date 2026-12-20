@@ -1521,3 +1521,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - upload queue: 1217 files, 10.20 GB
 - ISSUES: none
 - A backup completed 03:21:35 (before the clock). Time Machine's own backup from 03:57 is running. "ignore NBT" lines in the log: 2 (no new one). slow Samba calls 9 max 6.98 03:17:14; free 178.1GB; watcher up.
+
+### 04:42 check (2026-12-20), clock from 03:36:17
+- tmutil:  BackupPhase = Copying; "_raw_Percent" = "0.3807751321790568"; bytes = 1014714368; Running = 1; 
+- destination hd4455: RESULT 0; last completed (UTC): 12-18 19:53 12-19 00:19 12-20 08:06 
+- rclone errors in 479184F0-FFD5-4EC0-B457-214B97666658.log: 0; uploads cancelled and sent again: 1; not sent yet: 9
+- upload queue: 1433 files, 12.02 GB
+- ISSUES: none
+- Backup from 03:57 still running. "ignore NBT" lines: 2 (no new one). slow Samba calls 0 max ; free 151.4GB; watcher up.
