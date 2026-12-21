@@ -1792,3 +1792,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - "ISSUES: time machine reported a failure"; hd4455 RESULT 0 now. Attempts at 04:56, 04:58 and 05:00 each failed with "Backup failed: BACKUP_FAILED_TARGETVOL_NOT_MOUNTED (19)", each right after "spaceman_alloc() FAILED, err: 22" (04:56:31.264, 04:58:00.795, 05:00:24.218) and the iotest write error. App: "04:57:51 start backup (retry 1)", "05:00:06 (retry 2)", "05:05:30 (retry 3)"; the fourth attempt mounted at 05:05:36 and "Successfully completed backing up 3.88 GB" at 05:22:54.
 - So the clock started at 04:45:14 is stopped again by the same known cause: the damaged free-space record of the backup volume, not the new build. Free 101.8 GB, cache 37.29 GB, queue 0, rclone errors 0, "ignore NBT" 2. Checksum lines total 8916, 89 blocks (none new since the install). Watcher up.
 - Nothing more to fix in the app for this; the set has to be replaced or kept by the user's decision (asked, no answer yet).
+
+### 06:42 check (2026-12-21)
+- "ISSUES: none"; hd4455 RESULT 0. No backup completed this hour: one has been running since 05:49 (mounted on the first attempt at 05:49:39 despite "spaceman_alloc() FAILED, err: 22"), Copying 33 % at 06:42. App thinned local snapshots 05:43:40-05:43:54 (99 GB -> 158.0 GB free). Cache 42.0 GB, 375 queued + 4 uploading, rclone errors 0, "ignore NBT" 2. Watcher up.
+- Checksum lines total 8920, 90 distinct blocks (one more, during this backup). Clock stays stopped (damaged set; user's decision open).
