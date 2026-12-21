@@ -1841,3 +1841,6 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 15:42 check (2026-12-21)
 - "ISSUES: bucket RESULT 22" (still the 07:26 record). First backup on the new set: Copying, 151.6 GB at 15:42 (6.1 %; 20.5 GB this hour, about 5.7 MB/s); estimate 444568 s (about 123 h). No APFS checksum or space manager error on the new image (0). rclone errors 0, 904 queued + 4 uploading, cache 49.8 GB, "ignore NBT" 2. Watcher up.
 - Free space 38.5 GB, falling about 2-4 GB an hour (44.7 at 13:42, 42.5 at 14:42). The app pauses the backup below 20 GB; at this rate in 5-9 hours.
+
+### 15:52 (2026-12-21): monitoring moved out of the scratch folder
+- The session's scratch folder is no longer available. State file rewritten from these notes to `~/Library/Logs/HuggingDrive/monitoring/monitor-state.env`; old watcher (pid 19729) and old log capture stopped by me; new watcher and new kernel log capture started, writing `watch.log` and `kstream.log` in that folder (so the kernel capture has a gap of about 3 min around 15:48-15:51). Hourly cron recreated with the new paths (job 0e2e8700, old d425ea1c deleted). App, rclone 75324 and the backup were not touched: Copying, 152.6 GB at 15:47.
