@@ -35,6 +35,15 @@
 #     kill in the middle of a save cannot leave a half-written list (which removes the item).
 #     The temporary file is made in a folder of its own (vfsMetaSaving), emptied at each start:
 #     beside the list, its name could be another file's list.
+# 09: files that were waiting to upload when rclone stopped are put in the directory listing at
+#     the next start without an object, and nothing gave them one when the upload finished. Once
+#     the cache item was gone (02 covers only while it is there), such a file read as an empty
+#     new file although the remote held it, and a write to it was uploaded as a new object made
+#     of the written parts only. With --dir-cache-time 87600h the listing is never read again.
+#     After the app was replaced during a backup (2026-12-20 03:22, 3218 bands unsent), 22 bands
+#     of the disk image were replaced that way and the backup volume in it was damaged beyond
+#     repair. The reload's upload now hands its object to the directory entry.
+#     End to end: scripts/pending-upload-restart-test.sh (fails without 09 with QUIET=list).
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.

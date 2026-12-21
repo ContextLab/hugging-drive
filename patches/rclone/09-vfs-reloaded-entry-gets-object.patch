@@ -1,0 +1,184 @@
+diff --git a/vfs/read_write_test.go b/vfs/read_write_test.go
+index 68e8245..b58b361 100644
+--- a/vfs/read_write_test.go
++++ b/vfs/read_write_test.go
+@@ -841,3 +841,35 @@ func TestRWFileHandleReadWithEmptyStaleCacheFile(t *testing.T) {
+ 	require.NoError(t, err)
+ 	assert.Equal(t, contents, got)
+ }
++
++// A file put in the directory by a cache reload has no object. Once its
++// upload has finished and its item has left the cache, it must still
++// read as the remote object, not as an empty new file.
++func TestReloadedFileReadsAfterUploadAndCacheRemoval(t *testing.T) {
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeFull
++	opt.WriteBack = 0
++	r, vfs := newTestVFSOpt(t, &opt)
++
++	// Read the directory, then add the entry as reload does
++	_, err := vfs.Stat("")
++	require.NoError(t, err)
++	contents := "0123456789abcdefghij"
++	require.NoError(t, vfs.AddVirtual("file1", int64(len(contents)), false))
++	node, err := vfs.Stat("file1")
++	require.NoError(t, err)
++	file := node.(*File)
++	require.Nil(t, file.getObject())
++
++	// The upload finishes: the remote has the file, and the cache says so
++	r.WriteObject(context.Background(), "file1", contents, t1)
++	o, err := r.Fremote.NewObject(context.Background(), "file1")
++	require.NoError(t, err)
++	vfs.setUploadedObject("file1", o)
++	assert.NotNil(t, file.getObject(), "the entry gets the uploaded object")
++
++	// Nothing of the file is in the cache
++	got, err := vfs.ReadFile("file1")
++	require.NoError(t, err)
++	assert.Equal(t, contents, string(got))
++}
+diff --git a/vfs/vfs.go b/vfs/vfs.go
+index 6c0cb7d..f134447 100644
+--- a/vfs/vfs.go
++++ b/vfs/vfs.go
+@@ -382,6 +382,7 @@ func (vfs *VFS) SetCacheMode(cacheMode vfscommon.CacheMode) {
+ 			cancel()
+ 			return
+ 		}
++		cache.SetUploadedFn(vfs.setUploadedObject)
+ 		vfs.Opt.CacheMode = cacheMode
+ 		vfs.cancelCache = cancel
+ 		vfs.cache = cache
+@@ -949,6 +950,23 @@ func (vfs *VFS) AddVirtual(remote string, size int64, isDir bool) (err error) {
+ 	return nil
+ }
+ 
++// setUploadedObject gives the directory entry of remote the object it
++// was uploaded to, if the entry has none.
++//
++// This is used by the vfs cache for files that were waiting to be
++// uploaded when it was started: AddVirtual put them in the directory
++// tree without an object.
++func (vfs *VFS) setUploadedObject(remote string, o fs.Object) {
++	node, err := vfs.Stat(remote)
++	if err != nil {
++		fs.Debugf(remote, "vfs: uploaded file is not in the directory tree: %v", err)
++		return
++	}
++	if f, ok := node.(*File); ok && f.getObject() == nil {
++		f.setObject(o)
++	}
++}
++
+ // Readlink returns the destination of the named symbolic link.
+ // If there is an error, it will be of type *PathError.
+ func (vfs *VFS) Readlink(name string) (s string, err error) {
+diff --git a/vfs/vfscache/cache.go b/vfs/vfscache/cache.go
+index b823bbc..44560ae 100644
+--- a/vfs/vfscache/cache.go
++++ b/vfs/vfscache/cache.go
+@@ -53,6 +53,7 @@ type Cache struct {
+ 	hashOption *fs.HashesOption     // corresponding OpenOption
+ 	writeback  *writeback.WriteBack // holds Items for writeback
+ 	avFn       AddVirtualFn         // if set, can be called to add dir entries
++	uploadedFn UploadedFn           // if set, is told the object a reloaded item was uploaded to
+ 
+ 	mu            sync.Mutex       // protects the following variables
+ 	cond          sync.Cond        // cond lock for synchronous cache cleaning
+@@ -966,6 +967,32 @@ func (c *Cache) Dump() string {
+ 	return out.String()
+ }
+ 
++// UploadedFn, if registered by SetUploadedFn, is called with the object
++// that an item reloaded at startup has been uploaded to.
++//
++// The directory entry that reload adds for such an item has no object.
++// Nothing else gives it one: once the item has left the cache, the file
++// would read as an empty new file although the remote holds it, and a
++// write to it would replace the remote object with the written parts only.
++type UploadedFn func(remote string, o fs.Object)
++
++// SetUploadedFn registers fn to be called when a reloaded item is uploaded
++func (c *Cache) SetUploadedFn(fn UploadedFn) {
++	c.mu.Lock()
++	c.uploadedFn = fn
++	c.mu.Unlock()
++}
++
++// uploaded tells the registered UploadedFn, if any, that remote is now o
++func (c *Cache) uploaded(remote string, o fs.Object) {
++	c.mu.Lock()
++	fn := c.uploadedFn
++	c.mu.Unlock()
++	if fn != nil {
++		fn(remote, o)
++	}
++}
++
+ // AddVirtual adds a virtual directory entry by calling the addVirtual
+ // callback if one has been registered.
+ func (c *Cache) AddVirtual(remote string, size int64, isDir bool) error {
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index c37905f..2520cd9 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -1010,8 +1010,11 @@ func (item *Item) reload(ctx context.Context) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	// close the file to execute the writeback if needed
+-	err = item.Close(nil)
++	// close the file to execute the writeback if needed, and hand the
++	// uploaded object to the directory entry added below
++	err = item.Close(func(o fs.Object) {
++		item.c.uploaded(item.name, o)
++	})
+ 	if err != nil {
+ 		return err
+ 	}
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index 9ee516e..ccc4112 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -506,6 +506,40 @@ func TestItemOpenEmptyCacheFileWithoutFingerprint(t *testing.T) {
+ 	require.NoError(t, item.Close(nil))
+ }
+ 
++// A reloaded item reports the object it was uploaded to, so that the
++// directory entry reload added can be given it.
++func TestItemReloadReportsUploadedObject(t *testing.T) {
++	r, c := newItemTestCache(t)
++	var gotRemote string
++	var gotObject fs.Object
++	c.SetUploadedFn(func(remote string, o fs.Object) {
++		gotRemote, gotObject = remote, o
++	})
++
++	contents, obj, item := newFile(t, r, c, "existing")
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("THEENDMYFRIEND"), 95)
++	require.NoError(t, err)
++
++	// Close the file but not the item, as if rclone had stopped
++	item.mu.Lock()
++	require.NoError(t, item.fd.Close())
++	item.fd = nil
++	item.mu.Unlock()
++	c.mu.Lock()
++	delete(c.item, item.name)
++	c.mu.Unlock()
++
++	item2, _ := c._get("existing")
++	require.NoError(t, item2.reload(context.Background()))
++	want := contents[:95] + "THEENDMYFRIEND"
++	checkObject(t, r, "existing", want)
++
++	assert.Equal(t, "existing", gotRemote)
++	require.NotNil(t, gotObject)
++	assert.Equal(t, int64(len(want)), gotObject.Size())
++}
++
+ func TestItemReloadRemoteGone(t *testing.T) {
+ 	r, c := newItemTestCache(t)
+ 

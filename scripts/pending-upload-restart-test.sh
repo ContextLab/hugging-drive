@@ -28,13 +28,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 remote=$work/remote; cache=$work/cache; mnt=$work/mnt; log=$work/rclone.log
 mkdir -p "$remote/bands" "$cache" "$mnt"
 pid=""; port=$((20000 + RANDOM % 20000))
+# The control port takes a password made for this run, given to rclone in its environment
+# (not on a command line, where other users of the Mac could read it).
+export RCLONE_RC_USER=test RCLONE_RC_PASS="$(uuidgen)"
 
 start_rclone() {   # start_rclone WRITE_BACK: how long a written file waits before it is uploaded
     "$rclone" nfsmount ":local:$remote" "$mnt" -o locallocks -o rsize=1048576 -o wsize=1048576 \
         --vfs-cache-mode full --vfs-cache-max-size 1G --vfs-cache-poll-interval 5s \
         --vfs-cache-max-age 87600h --dir-cache-time 87600h --vfs-fast-fingerprint \
         --use-server-modtime --nfs-cache-type disk --vfs-write-back "$1" --cache-dir "$cache" \
-        --rc --rc-addr "127.0.0.1:$port" --rc-no-auth \
+        --rc --rc-addr "127.0.0.1:$port" \
         --log-file "$log" --log-level INFO >/dev/null 2>&1 &
     pid=$!
     local n=0
@@ -55,7 +58,7 @@ cleanup() {
 }
 trap cleanup EXIT
 dirty() { python3 "$here/cache-dirty.py" "$cache" 2>/dev/null | wc -l | tr -d ' '; }
-rc() { "$rclone" rc --url "http://127.0.0.1:$port" "$@" >/dev/null 2>&1; }
+rc() { RCLONE_USER=$RCLONE_RC_USER RCLONE_PASS=$RCLONE_RC_PASS "$rclone" rc --url "http://127.0.0.1:$port" "$@" >/dev/null 2>&1; }
 wait_uploaded() {
     local n=0
     until [ "$(dirty)" = 0 ]; do
