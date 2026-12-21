@@ -1800,3 +1800,10 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 07:26 (2026-12-21): the user's decision: "Replace"
 - Asked: "Do you want me to replace the damaged backup set with a new one, or keep the damaged set? Replacing it means a new disk image, loses the backup history in it, and removes the old set's data from the bucket." The user's answer (about 07:25): "Replace".
 - Plan: stop the running backup (`tmutil stopbackup`; it writes into the set that goes away), wait until Time Machine is idle and the inner image is detached, rename `/Volumes/hypernet-backup Backup/TimeMachine/hypernet.sparsebundle` (so no backup can start on a half-deleted set), delete the renamed bundle, let Time Machine make a new one on its next backup (a first full backup). The outer encrypted image, the share and the destination stay.
+
+### 07:31 (2026-12-21): damaged backup set replaced (user: "Replace")
+- 07:26 `tmutil stopbackup` (exit 0; the backup running since 05:49 was at 75 %); Time Machine idle by 07:27:04, inner image no longer attached (`hdiutil info`).
+- 07:27:13 renamed `/Volumes/hypernet-backup Backup/TimeMachine/hypernet.sparsebundle` to `hypernet-damaged-2026-12-20.sparsebundle.old` (1522 band files), then `rm -rf` of the renamed bundle 07:27:21-07:30:17, exit 0. Outer volume afterwards: 0 GB used of 3999 GB (was 1481 GB).
+- The app did not wait: "07:27:18 start backup (retry 1): Time Machine's record RESULT 22" (22 = the cancel by my stopbackup). Time Machine found no image and at 07:27:20 logged "Creating an unencrypted sparsebundle diskimage at .../hd4455/hypernet.2026-12-21-072720.sparsebundle", "Attached as disk14". Because of the rename 5 s earlier it started on a new image, not on the half-deleted one. This is a first full backup and will take long.
+- Time Machine's `.com.apple.timemachine.supported-*` marker files in the share folder are gone (removed by Time Machine, not by me).
+- The block probe is stopped (its band paths belonged to the old image). CLOCK_START will be set when the first backup on the new set has completed.
