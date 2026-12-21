@@ -1874,3 +1874,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - The bucket still times out by the default route (utun5) at 18:02; EncryptMe's openvpn still up. fsck at 18:02:01: "error: (oid 0x1dea6d0) apfs_extentref: btn: dev_read_finish(31368912, 1): Input/output error". rclone's download of that piece had stood at 0 bytes, so I take this as the outage and not as damage; not proven until a run with the network up passes that block. Before it: no error in the object map, snapshot metadata or fsroot tree.
 - I sent fsck (pid 47780, mine) a TERM at 18:03; it was still in state U 20 s later and should end when its read returns; its script then detaches the image.
 - New waiter (task bvi4x3j84, up to 10 h): bucket answers 403, queue 0 and image detached for about 1 min, Time Machine idle -> attach read-only, `fsck_apfs -n`, log verify-after-reboot-2.log. Automatic backups stay off until then. Commits are local only; GitHub is not reachable either.
+
+### 18:43 check (2026-12-21): still offline through the VPN route
+- "ISSUES: bucket RESULT 22;rclone errors: 229" (RESULT 22: the 16:22 stop). Every error with a network cause is "read tcp ... i/o timeout". Bucket by the default route (10.137.1.30): no answer in 10 s; over en0: 403 in 0.24 s. EncryptMe's openvpn (since 17:21:33) still up. Asked the user to disconnect it; no answer yet.
+- Upload queue 7 files, 0.06 GB, kept on disk and retried. First fsck ended after my TERM; its detach reported error 49157, but by 18:41:07 the image was detached. Second fsck still waits for the bucket.
+- App 965, rclone 1157, NFS up; Time Machine idle, automatic backups off; kernel APFS errors 0; "ignore NBT" 2; free 297.6 GB. Watcher and log capture up. Clock not started.
