@@ -1763,7 +1763,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Not yet shown: the exact place in rclone's code; that the same holds against the S3 backend (expected, the logic is in the VFS layer). How many bands in the bucket were replaced by partial ones: at least the 22 uploaded as new twice. Bands that were only read wrong and never rewritten are intact in the bucket.
 - Next: find the code path, patch (patch 9), make this test pass, then the full suite.
 
-### 03:30 (2026-12-21): root cause found in rclone's code; patch 9 written; the failing test passes with it (NOT yet committed: full suite first)
+### 03:28 (2026-12-21): root cause found in rclone's code; patch 9 written; the failing test passes with it (NOT yet committed: full suite first)
 - Code: `vfs/vfscache/item.go` `reload()` (run at start for each unsent file) calls `item.Close(nil)`, so the upload has nobody to tell, and `AddVirtual` puts the file in the directory tree with no object (`newFile(d, dPath, nil, leaf)`). Patch 02 takes the object from the cache item at the next open, which works only while the item is in the cache. Once the item is removed ("Removing old cache file not in use"), the file has no object anywhere: it opens as an empty new file, and a write is uploaded as "Copied (new)" over the good object. The directory is not read again (`--dir-cache-time 87600h`).
 - Proof in rclone's own test style: new test `TestReloadedFileReadsAfterUploadAndCacheRemoval`; with the fix's one line disabled it fails: "Expected value not to be nil" and `expected: "0123456789abcdefghij" actual: ""`.
 - Patch `patches/rclone/09-vfs-reloaded-entry-gets-object.patch`: the cache gets `SetUploadedFn`; `reload()` closes with a callback; the VFS gives the listed file the uploaded object (`setUploadedObject`). Tests added: `TestItemReloadReportsUploadedObject`, `TestReloadedFileReadsAfterUploadAndCacheRemoval`.
@@ -1772,3 +1772,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - The test script's control port now takes a per-run password from the environment (automated security review finding: it was `--rc-no-auth`).
 - Still to do: full Swift suite (app quit, Time Machine idle, upload queue 0), commit, push, build app, install when idle. IMPORTANT until the fixed build runs: do not quit, replace or restart the app or rclone while its upload queue is not 0; with unsent files the old rclone repeats the damage.
 - Not fixed by this: the existing damage in the backup volume and the 22 replaced bands in the bucket (decision on the set is the user's). Not shown: the same test against the S3 backend.
+
+### 03:42 check (2026-12-21)
+- "ISSUES: none"; hd4455 RESULT 0. Backup 02:51-03:07:47 completed on the first attempt ("Successfully completed backing up 3.9 GB"), with "spaceman_alloc() FAILED, err: 22" at 02:51:30 after the mount. Free 126.5 GB, cache 36.19 GB, queue 0, rclone errors 0, "ignore NBT" 2. Checksum lines total 7455, 87 blocks (none new). Watcher up. Clock stays stopped.
+- Patch 9 is in the working tree, tested on scratch mounts, not committed. A waiter (background task) reports when the next backup has completed and the upload queue is 0; then: quit app, full suite, commit, push, build, install.
