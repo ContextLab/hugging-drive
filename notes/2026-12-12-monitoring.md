@@ -1701,3 +1701,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 21:42 check (2026-12-20)
 - "ISSUES: none"; hd4455 RESULT 0. Backup 20:46-20:58:38 completed on the first attempt ("Successfully completed backing up 3.97 GB"); APFS mount 3.6 s. Free 119.9 GB, cache 44.46 GB, queue 0, rclone errors 0, "ignore NBT" 2. Watcher up.
 - Same damage signs: "Failed to set bits for allocation 491520:1: 22" twice at 20:47:01 (mount went on to work), 672 more checksum lines (total 3336), still the same 86 blocks. Clock stays stopped; sudo verification not run yet.
+
+### 22:42 check (2026-12-20): fourth RESULT 19 today, same kernel lines
+- "ISSUES: time machine reported a failure"; hd4455 RESULT 0 now. 21:51:28.679 "Failed to set bits for allocation 491520:1: 22" twice and "spaceman_alloc() FAILED, err: 22", 21:51:28.680 iotest write failed, 21:51:31 "Backup failed: BACKUP_FAILED_TARGETVOL_NOT_MOUNTED (19)". App retried 21:52:33 (retry 1); "Successfully completed backing up 3.92 GB" at 22:04:07. Pattern so far: the failing mounts are those that start about an hour after the last completed backup (15:49, 17:53, 19:51, 21:51); the ones 30-45 min after (16:46, 18:48, 20:46) work. Why is not known.
+- Free 114.2 GB, cache 44.39 GB, queue 0, rclone errors 0, "ignore NBT" 2. Checksum lines 647 more (total 3983), same 86 blocks. Clock stays stopped; sudo verification not run yet.
