@@ -1817,3 +1817,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 08:42 check (2026-12-21)
 - "ISSUES: bucket RESULT 22" (still the 07:26 stopbackup record; no new record). First backup on the new set: Copying, 23.7 GB at 08:42 (0.94 %; 22.4 GB in the last hour, about 6.2 MB/s); Time Machine's estimate 408120 s (about 113 h). At this pace the 1.8 TB take 3-5 days.
 - No APFS checksum or space manager error since the new image was created (0). rclone errors 0, 934 queued + 4 uploading, cache 48.1 GB, free 114.1 GB, "ignore NBT" 2. Watcher up. Clock stopped until the first backup completes.
+
+### 09:42 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (still the 07:26 record). First backup on the new set: Copying, 47.9 GB at 09:42 (2.3 %; 24.2 GB in the last hour, about 6.7 MB/s); Time Machine's estimate 312386 s (about 87 h). No APFS checksum or space manager error on the new image (0). rclone errors 0, 716 queued + 4 uploading, cache 49.8 GB, "ignore NBT" 2. Watcher up.
+- Free space 88.8 GB, falling about 25 GB an hour (140.0 at 07:42, 114.1 at 08:42). The app thins local snapshots below 100 GB only between backups and pauses a backup below 20 GB; at this rate that pause comes in about 3 hours. To watch: what the app does then during a days-long backup. backupd's "Failed to read sticky exclusion extended attribute" lines are about files on the Mac's own disk, not the backup disk.
