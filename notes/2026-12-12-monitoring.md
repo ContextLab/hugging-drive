@@ -1787,3 +1787,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 04:46 check (2026-12-21), first on build 06b7b72
 - "ISSUES: none"; hd4455 RESULT 0. Backup 03:54-04:19:11 (still on the old build) completed on the first attempt ("Successfully completed backing up 4.04 GB"), with "spaceman_alloc() FAILED, err: 22" at 03:55:51. No backup yet on the new build. Free 109.9 GB, cache 36.01 GB, queue 0, rclone (pid 75324) errors 0, "ignore NBT" 2. Watcher up, shows commit 06b7b72.
 - Checksum lines total 8213 over 89 distinct blocks: two not seen before, reported during the 03:54 backup (old build). The set of bad blocks that Time Machine runs into is still growing slowly as it reads more of the damaged area.
+
+### 05:42 check (2026-12-21): three RESULT 19 in a row on the damaged volume, then a completed backup (first on build 06b7b72)
+- "ISSUES: time machine reported a failure"; hd4455 RESULT 0 now. Attempts at 04:56, 04:58 and 05:00 each failed with "Backup failed: BACKUP_FAILED_TARGETVOL_NOT_MOUNTED (19)", each right after "spaceman_alloc() FAILED, err: 22" (04:56:31.264, 04:58:00.795, 05:00:24.218) and the iotest write error. App: "04:57:51 start backup (retry 1)", "05:00:06 (retry 2)", "05:05:30 (retry 3)"; the fourth attempt mounted at 05:05:36 and "Successfully completed backing up 3.88 GB" at 05:22:54.
+- So the clock started at 04:45:14 is stopped again by the same known cause: the damaged free-space record of the backup volume, not the new build. Free 101.8 GB, cache 37.29 GB, queue 0, rclone errors 0, "ignore NBT" 2. Checksum lines total 8916, 89 blocks (none new since the install). Watcher up.
+- Nothing more to fix in the app for this; the set has to be replaced or kept by the user's decision (asked, no answer yet).
