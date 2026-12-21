@@ -1825,3 +1825,6 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 10:42 check (2026-12-21)
 - "ISSUES: bucket RESULT 22" (still the 07:26 record). First backup on the new set: Copying, 60.3 GB at 10:42 (2.7 %; only 12.4 GB this hour, about 3.5 MB/s); estimate 400082 s (about 111 h). No APFS checksum or space manager error on the new image (0). rclone errors 0, 1366 queued + 4 uploading, cache 49.8 GB, "ignore NBT" 2. Watcher up.
 - Free space: 88.8 GB at 09:42, 48.9 GB at 09:51, then steady at 49-50 GB until 10:42 (watcher). So it fell about 40 GB within nine minutes and has held since; what took the 40 GB is not known (`/private/tmp` holds 51 GB, partly another project's files, not ours to touch; our cache is unchanged at 50 GB). The app pauses a backup below 20 GB free; not reached.
+
+### 11:42 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (still the 07:26 record). First backup on the new set: Copying, 73.3 GB at 11:42 (3.0 %; 13.0 GB this hour, about 3.6 MB/s); estimate 469040 s (about 130 h). No APFS checksum or space manager error on the new image (0). rclone errors 0, 1345 queued + 4 uploading, cache 49.8 GB, free 48.9 GB (steady), "ignore NBT" 2. Watcher up. Clock stopped until the first backup completes.
