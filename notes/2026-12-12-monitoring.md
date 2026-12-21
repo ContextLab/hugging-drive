@@ -1858,3 +1858,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Free 336.6 GB (25.8 before the stop), swap 0. The app thinned snapshots at 16:23:01; free space was 146-148 GB before the shutdown ended.
 - Automatic backups are still off (AutoBackup=0, set by the user for the stop). Waiting for: queue 0, then `fsck_apfs -n` on the image attached read-only (log ~/Library/Logs/HuggingDrive/monitoring/verify-after-reboot.log). Then the user turns automatic backups on again.
 - Watcher and kernel log capture started again; cron 0e2e8700 is still there; RCLONE_PID=1157 in the state file.
+
+### 16:43 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (now the 16:22 stop before the reboot). Time Machine idle, automatic backups still off; no backup completed yet on the new set.
+- Uploads left from before the reboot: 98 files, 0.82 GB (437 at 16:30); rclone errors 0 since 16:30:14. The read-only fsck waits for the queue to be empty; not started yet.
+- App 965, rclone 1157, NFS up, share not mounted (no backup runs). Kernel APFS errors 0; "ignore NBT" 2; free 346.7 GB. Watcher and log capture up. Clock not started.
