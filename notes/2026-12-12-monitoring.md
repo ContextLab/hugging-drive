@@ -1834,3 +1834,6 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 
 ### 13:42 check (2026-12-21)
 - "ISSUES: bucket RESULT 22" (still the 07:26 record). First backup on the new set: Copying, 109.4 GB at 13:42 (4.6 %; 20.3 GB this hour, about 5.6 MB/s); estimate 454777 s (about 126 h). No APFS checksum or space manager error on the new image (0). rclone errors 0, 1270 queued + 4 uploading, cache 49.6 GB, free 44.7 GB, "ignore NBT" 2. Watcher up. Clock stopped until the first backup completes.
+
+### 14:42 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (still the 07:26 record). First backup on the new set: Copying, 131.1 GB at 14:42 (5.4 %; 21.7 GB this hour, about 6.0 MB/s); estimate 451269 s (about 125 h). No APFS checksum or space manager error on the new image (0). rclone errors 0, 745 queued + 4 uploading, cache 49.7 GB, free 42.5 GB, "ignore NBT" 2. Watcher up. Clock stopped until the first backup completes.
