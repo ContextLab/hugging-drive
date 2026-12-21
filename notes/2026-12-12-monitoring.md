@@ -1807,3 +1807,9 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - The app did not wait: "07:27:18 start backup (retry 1): Time Machine's record RESULT 22" (22 = the cancel by my stopbackup). Time Machine found no image and at 07:27:20 logged "Creating an unencrypted sparsebundle diskimage at .../hd4455/hypernet.2026-12-21-072720.sparsebundle", "Attached as disk14". Because of the rename 5 s earlier it started on a new image, not on the half-deleted one. This is a first full backup and will take long.
 - Time Machine's `.com.apple.timemachine.supported-*` marker files in the share folder are gone (removed by Time Machine, not by me).
 - The block probe is stopped (its band paths belonged to the old image). CLOCK_START will be set when the first backup on the new set has completed.
+
+### 07:42 check (2026-12-21): first backup on the new set is copying
+- `backup-health.sh`: "ISSUES: bucket RESULT 22" (the record of my `tmutil stopbackup` at 07:26, part of the replacement; "last completed" is empty because the new set has no backup yet).
+- New image mounted at 07:38:34 as disk15s1 (11 min after its creation at 07:27:20); "No usable backup store found" (expected on a new volume); "Estimated a total of 13168325 files (1.8 TB) will be in backup of all sources". Copying since about 07:39: 1.31 GB at 07:42, Time Machine's own estimate about 52 h (TimeRemaining 186936 s; early estimate).
+- No "error verifying checksum", "Failed to set bits" or "spaceman_alloc() FAILED" line since the new image was created (0). rclone errors 0, 1157 queued + 4 uploading, cache 45.8 GB, free 140.0 GB, "ignore NBT" 2. Watcher up.
+- The clock stays stopped until this first backup has completed. During it: no app quit/replace, no stress scripts, no suite.
