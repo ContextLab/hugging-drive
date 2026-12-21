@@ -1,7 +1,7 @@
 #!/bin/bash
 # End-to-end kill test for the patched rclone, away from the real drive and bucket.
 #
-#   scripts/kill-integrity-test.sh RCLONE WORKDIR ROUNDS [kill|stop]
+#   scripts/kill-integrity-test.sh RCLONE WORKDIR ROUNDS [kill|stop|force]
 #
 # Serves a local folder (WORKDIR/remote) through `RCLONE nfsmount` with the cache in full
 # mode and the app's mount options; makes an APFS sparse bundle with 8 MiB bands on the mount;
@@ -17,6 +17,8 @@
 # With `stop` as the fourth argument, rclone is not killed: each round takes the layers down in
 # the order the app uses when it quits (writer stops, image ejected with a 30 s limit then by
 # force, mount unmounted with a 5 s limit then by force, rclone stopped last).
+# `force` is the same order without the two waits: the image and the mount are taken by force
+# at once, as the app does when its limits run out.
 # Prints one line per round and exits 1 at the first round that fails either check.
 # Touches only WORKDIR and the processes and mounts it made itself.
 set -u
@@ -71,15 +73,15 @@ while [ $round -lt "$rounds" ]; do
     writer=$!
     sleep $((25 + RANDOM % 20))
     before=$(dirty)
-    if [ "$mode" = stop ]; then
+    if [ "$mode" = stop ] || [ "$mode" = force ]; then
         # The app's own order when it quits or is replaced (Engine.releaseBackup, unmountDirectly):
         # the writer stops, the image is ejected (30 s, then by force), the mount is unmounted
         # (5 s, then by force), and only then rclone is stopped.
         kill -9 "$writer" 2>/dev/null; killed=$(date '+%H:%M:%S')
         how=""
-        perl -e 'alarm 30; exec @ARGV' hdiutil detach "$vol" >/dev/null 2>&1 || { hdiutil detach "$vol" -force >/dev/null 2>&1; how="$how forced-detach"; }
+        { [ "$mode" = stop ] && perl -e 'alarm 30; exec @ARGV' hdiutil detach "$vol" >/dev/null 2>&1; } || { hdiutil detach "$vol" -force >/dev/null 2>&1; how="$how forced-detach"; }
         dev=""
-        perl -e 'alarm 5; exec @ARGV' /sbin/umount "$mnt" >/dev/null 2>&1
+        [ "$mode" != stop ] || perl -e 'alarm 5; exec @ARGV' /sbin/umount "$mnt" >/dev/null 2>&1
         if mount | grep -q " on $mnt (nfs"; then perl -e 'alarm 20; exec @ARGV' /sbin/umount -f "$mnt" >/dev/null 2>&1; how="$how forced-umount"; fi
         kill -TERM "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null
         killed="$killed (${how:- no force})"
