@@ -1813,3 +1813,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - New image mounted at 07:38:34 as disk15s1 (11 min after its creation at 07:27:20); "No usable backup store found" (expected on a new volume); "Estimated a total of 13168325 files (1.8 TB) will be in backup of all sources". Copying since about 07:39: 1.31 GB at 07:42, Time Machine's own estimate about 52 h (TimeRemaining 186936 s; early estimate).
 - No "error verifying checksum", "Failed to set bits" or "spaceman_alloc() FAILED" line since the new image was created (0). rclone errors 0, 1157 queued + 4 uploading, cache 45.8 GB, free 140.0 GB, "ignore NBT" 2. Watcher up.
 - The clock stays stopped until this first backup has completed. During it: no app quit/replace, no stress scripts, no suite.
+
+### 08:42 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (still the 07:26 stopbackup record; no new record). First backup on the new set: Copying, 23.7 GB at 08:42 (0.94 %; 22.4 GB in the last hour, about 6.2 MB/s); Time Machine's estimate 408120 s (about 113 h). At this pace the 1.8 TB take 3-5 days.
+- No APFS checksum or space manager error since the new image was created (0). rclone errors 0, 934 queued + 4 uploading, cache 48.1 GB, free 114.1 GB, "ignore NBT" 2. Watcher up. Clock stopped until the first backup completes.
