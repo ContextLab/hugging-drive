@@ -1796,3 +1796,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 06:42 check (2026-12-21)
 - "ISSUES: none"; hd4455 RESULT 0. No backup completed this hour: one has been running since 05:49 (mounted on the first attempt at 05:49:39 despite "spaceman_alloc() FAILED, err: 22"), Copying 33 % at 06:42. App thinned local snapshots 05:43:40-05:43:54 (99 GB -> 158.0 GB free). Cache 42.0 GB, 375 queued + 4 uploading, rclone errors 0, "ignore NBT" 2. Watcher up.
 - Checksum lines total 8920, 90 distinct blocks (one more, during this backup). Clock stays stopped (damaged set; user's decision open).
+
+### 07:26 (2026-12-21): the user's decision: "Replace"
+- Asked: "Do you want me to replace the damaged backup set with a new one, or keep the damaged set? Replacing it means a new disk image, loses the backup history in it, and removes the old set's data from the bucket." The user's answer (about 07:25): "Replace".
+- Plan: stop the running backup (`tmutil stopbackup`; it writes into the set that goes away), wait until Time Machine is idle and the inner image is detached, rename `/Volumes/hypernet-backup Backup/TimeMachine/hypernet.sparsebundle` (so no backup can start on a half-deleted set), delete the renamed bundle, let Time Machine make a new one on its next backup (a first full backup). The outer encrypted image, the share and the destination stay.
