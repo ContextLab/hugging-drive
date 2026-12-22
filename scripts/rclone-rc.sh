@@ -9,4 +9,7 @@ USER_=$(printf '%s' "$ENVLINE" | tr ' ' '\n' | grep '^RCLONE_RC_USER=' | head -1
 ADDR=$(printf '%s' "$ENVLINE" | tr ' ' '\n' | grep -A1 '^--rc-addr$' | tail -1)
 unset ENVLINE
 [ -n "$PASS" ] && [ -n "$ADDR" ] || { echo "control port login not found"; exit 1; }
-curl -s -u "$USER_:$PASS" -H 'Content-Type: application/json' -d "$BODY" "http://$ADDR/$CMD"
+case "$CMD" in
+  debug/*) curl -s -m 60 -u "$USER_:$PASS" "http://$ADDR/$CMD" ;;   # Go's debug pages answer GET only
+  *) curl -s -u "$USER_:$PASS" -H 'Content-Type: application/json' -d "$BODY" "http://$ADDR/$CMD" ;;
+esac
