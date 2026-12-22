@@ -249,6 +249,25 @@ struct DriveDetail: View {
                 }
             }
 
+            if !model.cacheOnVolume || model.cacheNote != nil {
+                Card {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Cache").font(.system(size: 13.5, weight: .semibold))
+                            Text(model.cacheNote ?? "Uploaded files leave the cache, but Time Machine's local snapshots keep them on this Mac's disk. On a volume of its own, the cache gives their space back at once.")
+                                .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        if model.movingCache {
+                            ProgressView().controlSize(.small)
+                        } else if !model.cacheOnVolume {
+                            Button("Use a Separate Volume…") { Task { await model.moveCacheToVolume() } }
+                        }
+                    }
+                }
+            }
+
             Spacer(minLength: 0)
 
             HStack {
@@ -295,6 +314,7 @@ struct DriveDetail: View {
             return "Everything on this drive is saved in the bucket. Cache: \(used) of \(limit) GB." + limited
         case .waitingForNetwork: return "The drive will come back by itself when this Mac is online."
         case .connecting, .reconnecting: return "This usually takes a few seconds."
+        case .waitingForCache: return "Files that may not be uploaded yet are on the volume \u{201C}Hugging Drive Cache\u{201D}, which cannot be opened now. The drive comes back by itself once it can."
         case .stopped: return "Files that were not uploaded yet stay on this Mac and go up at the next mount."
         }
     }

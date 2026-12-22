@@ -581,4 +581,15 @@ final class AppFlowTests: XCTestCase {
         await wait("restore mount") { restorer.state(restored) == .mounted }
         XCTAssertTrue(restorer.imageExists(restored))
     }
+
+    @MainActor
+    func testCacheMovesOnlyWhenNothingCanBeLostAndBothCopiesFit() {
+        let gb: Int64 = 1_000_000_000
+        let problem = { (running: Bool, pending: Int, free: Int64) in
+            AppModel.cacheMoveProblem(backupRunning: running, pending: pending, cachedBytes: 40 * gb, freeBytes: free) }
+        XCTAssertNil(problem(false, 0, 65 * gb))
+        XCTAssertTrue(problem(true, 0, 500 * gb)?.contains("backup is running") == true)
+        XCTAssertTrue(problem(false, 1, 500 * gb)?.contains("not been uploaded") == true)
+        XCTAssertTrue(problem(false, 0, 64 * gb)?.contains("65 GB") == true)
+    }
 }

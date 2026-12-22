@@ -90,7 +90,7 @@ Closing the window leaves drives mounted. Quitting the app unmounts them. **Abou
 | S3 keys, recovery keys, share password | macOS keychain, service `com.contextlab.hugging-drive` |
 | Drive icon | `.VolumeIcon.icns`, `._.` and `._.VolumeIcon.icns` at the top of each drive (in the bucket) |
 | Backup disk | `TimeMachine.sparsebundle` at the top of the drive (in the bucket; for a folder drive, inside its folder) |
-| Upload cache | `~/Library/Caches/HuggingDrive/` |
+| Upload cache | `~/Library/Caches/HuggingDrive/`, or the volume "Hugging Drive Cache" after **Use a Separate Volume…** |
 | Logs (including `backup-pace.log`, the app's pause decisions near low space, and the backup share's own log in `hdPORT/`, which names any file operation slower than 5 s) | `~/Library/Logs/HuggingDrive/` |
 | Mount points | `~/HuggingDrive/` |
 

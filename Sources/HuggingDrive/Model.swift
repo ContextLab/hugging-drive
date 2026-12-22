@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     private var lastReopen: [String: Date] = [:]
     private var changes: [String: Int] = [:]              // counts state changes per drive
     @Published var busy: Set<String> = []                 // drives with a long action running
+    @Published var cacheOnVolume = false                  // the caches are on a volume of their own
+    @Published var movingCache = false
+    @Published var cacheNote: String?
     @Published var selection: String?
     @Published var mountAtLogin = false
 
@@ -67,6 +70,7 @@ final class AppModel: ObservableObject {
         self.loginItem = loginItem
         self.endpoint = endpoint
         drives = store.load()
+        cacheOnVolume = CacheVolume.inUse(root: store.paths.root)
         selection = drives.first?.id
         mountAtLogin = loginItem.isEnabled
         // Backups stopped by a restart that finished an update go on by themselves.
@@ -199,7 +203,7 @@ final class AppModel: ObservableObject {
                 notes[drive.id] = "Keys missing. Remove this drive and add it again."
                 return
             }
-            guard let engine = try? DriveEngine(drive: drive, credentials: credentials, paths: store.paths) else {
+            guard let engine = try? DriveEngine(drive: drive, credentials: credentials, paths: store.paths, keychain: store.keychain) else {
                 notes[drive.id] = DriveError.rcloneNotInstalled.localizedDescription
                 return
             }
@@ -223,6 +227,69 @@ final class AppModel: ObservableObject {
             if let volume { try? DiskImage.detach(volume) }
             engine?.stop()
         }
+    }
+
+    /// Why the caches cannot move to a volume of their own right now; nil when they can. The
+    /// drives are taken down for it, so not during a backup or with anything left to upload, and
+    /// both copies must fit for a while.
+    static func cacheMoveProblem(backupRunning: Bool, pending: Int, cachedBytes: Int64, freeBytes: Int64) -> String? {
+        if backupRunning { return "A Time Machine backup is running. Move the cache when it has ended." }
+        if pending > 0 { return "Some files have not been uploaded yet. Move the cache once they are." }
+        if freeBytes < cachedBytes + DiskGuard.resumeFreeBytes {
+            let need = ByteCountFormatter.string(fromByteCount: cachedBytes + DiskGuard.resumeFreeBytes, countStyle: .file)
+            return "Moving the cache needs \(need) free on this Mac for a few minutes."
+        }
+        return nil
+    }
+
+    /// Put the drives' caches on an encrypted volume of their own (`CacheVolume`). macOS asks for
+    /// an administrator password. The drives are unmounted for it and come back by themselves,
+    /// also when it fails: then their caches are where they were.
+    func moveCacheToVolume() async {
+        guard !movingCache, !cacheOnVolume else { return }
+        movingCache = true
+        cacheNote = nil
+        defer { movingCache = false }
+        let paths = store.paths, keychain = store.keychain, all = drives
+        let pending = uploads.values.reduce(0) { $0 + $1.pending }
+        let cached = uploads.values.reduce(Int64(0)) { $0 + $1.cacheBytes }
+        let look = await Task.detached { (TimeMachine.progress().running, DiskGuard.freeBytes(at: paths.caches)) }.value
+        if let problem = Self.cacheMoveProblem(backupRunning: look.0, pending: pending, cachedBytes: cached, freeBytes: look.1) {
+            cacheNote = problem
+            return
+        }
+        let running = drives.filter { engines[$0.id] != nil }
+        let parts = running.map { drive in
+            (engine: engines.removeValue(forKey: drive.id), volume: backupVolumes.removeValue(forKey: drive.id),
+             share: shares.removeValue(forKey: drive.id))
+        }
+        for drive in running { states[drive.id] = .stopped; uploads[drive.id] = nil }
+        cacheNote = await Task.detached { () -> String? in
+            do {
+                // Everything is taken down before the password prompt, so that no volume is made
+                // for drives that then cannot be stopped.
+                for part in parts {
+                    if let share = part.share {
+                        guard TimeMachine.letGo(port: share.port, share: share.account) else {
+                            throw DriveError.command("Time Machine is still using the backup disk. Try again in a few minutes.")
+                        }
+                        share.stop()
+                    }
+                    if let volume = part.volume { try DiskImage.detach(volume) }
+                    part.engine?.stop()
+                }
+                guard let container = CacheVolume.container(of: paths.root) else { throw DriveError.command("This Mac's disk could not be identified.") }
+                let reserve = CacheVolume.reserveBytes(cacheLimitsGB: all.map(\.cacheLimitGB), freeBytes: DiskGuard.freeBytes(at: paths.caches))
+                try CacheVolume.make(container: container, root: paths.root, keychain: keychain, reserveBytes: reserve)
+                    .take(all, paths: paths)
+                return nil
+            } catch {
+                for part in parts { part.share?.stop(); part.engine?.stop() }
+                return error.localizedDescription
+            }
+        }.value
+        cacheOnVolume = CacheVolume.inUse(root: paths.root)
+        for drive in running { mount(drive) }
     }
 
     func unmountAll() {
