@@ -1926,3 +1926,9 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - App 60373, rclone 60385: 0 errors, queue 917 + 4 uploading (7.7 GB), 15 % CPU; 16 uploads cancelled because the file was written again, 6 of them still to go. Kernel APFS errors 0; "ignore NBT" 2; watcher and log capture up.
 - Free space 247.7 GB at 22:57 -> 202.3 at 23:44. Measured now: our cache evicted 10.4 GB since 22:44 and stays at 52.8 GB on disk; the one local snapshot (22:46:28) keeps what was evicted, so that is our share so far (at most about one cache, ~47 GB, per snapshot). Swap 0. The other ~35 GB not explained: no single large new file; many programs are at work. Steepest 23:01-23:05 (-15 GB) and 23:31-23:36 (-12 GB). App pauses below 20 GB.
 - Clock not started.
+
+### 00:14 (2026-12-22): what fills the disk is Ollama's prompt cache
+- Free 199.7 GB at 23:46 -> 161.9 at 00:07 -> 153.6 at 00:11. `~/Library/Caches/ollama/kv-v1`: 83.1 GB in about 507 files, by hour of last write: 17 h 11.6, 18 h 1.6, 19 h 15.7, 20 h 6.6, 22 h 6.5, 23 h 31.9, 00 h (12 min) 8.7 GB. That is most of the fall since 23:00; our own share is the evicted cache held by the snapshot (10.4 GB by 23:44). Over 90 s at 00:07: ollama wrote 807 MB, rclone 752 MB, a uv python 694 MB, Samba 343 MB.
+- Not the cause: /private/var/folders shows 201.9 GB of Chrome code_sign_clone, but those are clones that share blocks (free space did not fall by that much).
+- `ollama serve --help`: "OLLAMA_NOPRUNE  Skip automatic model-blob and KV-cache cleanup", so there is a cleanup; at what size is not known to me. Not mine: not touched. Told the user (also by notification). At ~40 GB/h the app's 20 GB pause would come in about 3 h.
+- Backup 7.45 %, 17.2 GB in this attempt; kernel APFS errors 0.
