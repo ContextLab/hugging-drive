@@ -50,21 +50,35 @@ if [ -n "$tm" ]; then
     printf '%s\n' "$tm" | grep -qE 'Backup failed|damaged|missing band' && issues+=("time machine reported a failure")
 fi
 
+# The errors and finished uploads since SINCE in a live log and in the parts of it that were
+# rotated away since then, oldest first (an hour that spans a rotation is in two files).
+stamp=$(printf '%s' "$since" | tr '-' '/')
+log_lines() {
+    local part
+    for part in "${1%.log}"-20??-*.log "$1"; do
+        [ -f "$part" ] || continue
+        if [ "$part" != "$1" ] && [ -z "$(find "$part" -newermt "$since")" ]; then continue; fi
+        awk -v s="$stamp" 'substr($0,1,19) >= s && (/ ERROR / || /upload succeeded/)' "$part"
+    done
+}
+last_upload_line() { grep -F " $1: " | grep -E 'upload succeeded|Failed to copy' | tail -1; }
+
 # rclone errors since SINCE
+unsent=(); unsent_log=()
 for log in "$HOME"/Library/Logs/HuggingDrive/*.log; do
-    case "$log" in *-20??-*|*/update.log|*/backup-pace.log) continue ;; esac   # rotated logs, the updater's and the pause log
-    stamp=$(printf '%s' "$since" | tr '-' '/')
+    case "$log" in *-20??-*|*/update.log|*/backup-pace.log) continue ;; esac   # rotated parts are read with their live log
+    lines=$(log_lines "$log")
     # rclone cancels an upload when the file changes during it ("context canceled") and sends
     # it again: that is an issue only if no later upload of the file succeeded.
-    errs=$(awk -v s="$stamp" 'substr($0,1,19) >= s && / ERROR / && !/context canceled/' "$log" | cut -c1-200)
+    errs=$(printf '%s\n' "$lines" | awk '/ ERROR / && !/context canceled/' | cut -c1-200)
     count=$(printf '%s' "$errs" | grep -c . )
-    canceled=$(awk -v s="$stamp" 'substr($0,1,19) >= s && / ERROR / && /context canceled/' "$log" \
+    canceled=$(printf '%s\n' "$lines" | awk '/ ERROR / && /context canceled/' \
                | sed -E 's/^[0-9\/: ]+ERROR : ([^:]+): .*/\1/' | sort -u)
     resent=0; lost=()
     while read -r f; do
         [ -n "$f" ] || continue
-        last=$(grep -F " $f: " "$log" | grep -E 'upload succeeded|Failed to copy' | tail -1)
-        case "$last" in *succeeded*) resent=$((resent + 1)) ;; *) lost+=("$f") ;; esac
+        last=$(printf '%s\n' "$lines" | last_upload_line "$f")
+        case "$last" in *succeeded*) resent=$((resent + 1)) ;; *) lost+=("$f"); unsent+=("$f"); unsent_log+=("$log") ;; esac
     done <<< "$canceled"
     echo "rclone errors in $(basename "$log"): $count; uploads cancelled and sent again: $resent; not sent yet: ${#lost[@]}"
     if [ "$count" -gt 0 ]; then printf '%s\n' "$errs" | tail -5; issues+=("rclone errors: $count"); fi
@@ -83,11 +97,12 @@ print("upload queue: %d files, %.2f GB" % (len(q), sum(i.get("size", 0) for i in
 import json, sys
 try: print("\n".join(i.get("name", "") for i in json.load(sys.stdin).get("queue", [])))
 except Exception: pass')
-    for f in ${lost[@]+"${lost[@]}"}; do
+    for ((i = 0; i < ${#unsent[@]}; i++)); do
+        f=${unsent[$i]}
         printf '%s\n' "$queued" | grep -qxF "$f" && continue
         # The log was read before the queue: an upload that finished in between has left the
         # queue and is logged now (2026-12-13 05:38, bands/2463).
-        last=$(grep -F " $f: " "$log" | grep -E 'upload succeeded|Failed to copy' | tail -1)
+        last=$(log_lines "${unsent_log[$i]}" | last_upload_line "$f")
         case "$last" in *succeeded*) continue ;; esac
         issues+=("upload of $f cancelled and not queued again")
     done
