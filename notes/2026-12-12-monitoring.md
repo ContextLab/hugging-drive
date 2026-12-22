@@ -1895,3 +1895,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - `scripts/build-rclone.sh` 20:04-20:05 exit 0: vfs, vfscache, downloaders, writeback, cmd/serve/nfs all "ok"; -race on the nfs tests and the directory/listing/read tests of vfs ok.
 - macOS NFS client, scratch mount, 30,000 files, `find -type f`: installed rclone 70.1 s (CPU 73.6 s), patched 8.9 s (CPU 6.4 s). Not tried: 379,000 files; a folder that changes during the listing (still listed again, as before).
 - Real drive at 20:06: fsck in the fsroot tree, no error; 3 of the 6 `find` left (25516, 83012, 86011); rclone 1157 still at 144 % CPU.
+
+### 20:41 (2026-12-21): the new backup set is clean
+- Second read-only fsck (attached 19:31:57, ended 20:40:54): exit 0, read errors 0, "The volume /dev/rdisk7s1 with UUID 596EAFFB-23DD-4C2B-913B-8A81051FC35E appears to be OK.", "The container /dev/rdisk7 appears to be OK."; image ejected. So the read error of the first run (18:02) was the outage. The restart with 437 unsent bands left no damage that fsck_apfs can see: first real case on the bucket for patch 09. fsck checks the file system's metadata, not file contents.
+- App quit by me 20:41:11-20:41:13, clean unmount, 11 cache records unsent (written at the unmount). Full `swift test` started for patch 10 (log ~/Library/Logs/HuggingDrive/monitoring/suite-patch10.log); then commit, build, install. Automatic backups still off.
