@@ -1899,3 +1899,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 20:41 (2026-12-21): the new backup set is clean
 - Second read-only fsck (attached 19:31:57, ended 20:40:54): exit 0, read errors 0, "The volume /dev/rdisk7s1 with UUID 596EAFFB-23DD-4C2B-913B-8A81051FC35E appears to be OK.", "The container /dev/rdisk7 appears to be OK."; image ejected. So the read error of the first run (18:02) was the outage. The restart with 437 unsent bands left no damage that fsck_apfs can see: first real case on the bucket for patch 09. fsck checks the file system's metadata, not file contents.
 - App quit by me 20:41:11-20:41:13, clean unmount, 11 cache records unsent (written at the unmount). Full `swift test` started for patch 10 (log ~/Library/Logs/HuggingDrive/monitoring/suite-patch10.log); then commit, build, install. Automatic backups still off.
+
+### 20:43 check (2026-12-21)
+- "ISSUES: app not running;drive not mounted;bucket RESULT 22": all expected. I quit the app at 20:41 for the full suite (running, no failure so far); RESULT 22 is the 16:22 stop.
+- rclone errors since 19:43:47: 0. Kernel APFS errors 0; "ignore NBT" 2; free 253.2 GB. Watcher and log capture up. No backup completed on the new set; automatic backups off; clock not started.
