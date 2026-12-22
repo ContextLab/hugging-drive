@@ -1907,3 +1907,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 20:50 (2026-12-21): patch 10 installed
 - Full suite with the app quit, 20:41:23-20:46:29, exit 0: "Executed 69 tests, with 1 test skipped and 0 failures", "Executed 14 tests, with 0 failures". Committed a6f266b, built, installed: "20:49:04 installed and running (pid 60373), share up after 80 s"; rclone 60385 (RCLONE_PID updated).
 - The user can now set Time Machine back to every hour. To look at: does the first full backup go on from what was copied (159.9 GB at 16:18) or start over; EncryptMe off while it runs.
+
+### 21:43 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (the 16:22 stop). No backup has run since: automatic backups still off (AutoBackup=0); asked the user at 20:50 to set them back to every hour.
+- App 60373 (a6f266b), rclone 60385: 0 errors, queue 0, 1.4 % CPU; NFS up. Kernel APFS errors 0; "ignore NBT" 2; free 254.2 GB; EncryptMe's openvpn not running. Watcher and log capture up. Clock not started.
