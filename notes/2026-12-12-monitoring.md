@@ -1887,3 +1887,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Who lists: six `find` processes (25516, 31331, 62975, 83012, 86011, 94266; started 17:47-18:42; two over `/`, others over /Users/jmanning) with cwd in the outer bands folder, all children of one other Claude session (pid 18675, cwd llm-course). Not mine: not stopped.
 - That this alone made the attach take 39 min is inferred, not shown. It is a fault of the drive that any `find /` can do this: fix = do not list and sort the whole folder for every page (test first).
 - Kernel APFS errors 0; "ignore NBT" 2; free 264.6 GB; Time Machine idle, automatic backups off; clock not started.
+
+### 20:07 (2026-12-21): patch 10 written and tested; NOT committed or installed yet
+- Uncommitted in the working tree, do not discard: patches/rclone/10-nfs-keep-listing-between-pages.patch, scripts/build-rclone.sh, README.md. Waiting for the full Swift suite, which needs the app quit, which must wait for the running fsck.
+- Two causes, both growing with the square of the folder size: (a) every READDIRPLUS page listed and sorted the whole folder (go-nfs keeps a listing only for a handler with VerifierFor/DataForVerifier); (b) a lookup of a missing name compared normal forms with every name in the folder; a `find` over 30,000 files sent 30,394 LOOKUPs. (b) was found only with the real macOS client.
+- Tests failing before, passing after: 286 full listings for 2,000 files -> 1; 2,000 misses among 20,000 names 1.2 s -> passes a limit of ~0.2 s (test time 0.01 s). Name matching (NFC/NFD, case, duplicates, renames) has a new test that gives the same result before and after.
+- `scripts/build-rclone.sh` 20:04-20:05 exit 0: vfs, vfscache, downloaders, writeback, cmd/serve/nfs all "ok"; -race on the nfs tests and the directory/listing/read tests of vfs ok.
+- macOS NFS client, scratch mount, 30,000 files, `find -type f`: installed rclone 70.1 s (CPU 73.6 s), patched 8.9 s (CPU 6.4 s). Not tried: 379,000 files; a folder that changes during the listing (still listed again, as before).
+- Real drive at 20:06: fsck in the fsroot tree, no error; 3 of the 6 `find` left (25516, 83012, 86011); rclone 1157 still at 144 % CPU.
