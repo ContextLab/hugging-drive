@@ -1937,3 +1937,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - User: "another session is using ollama and that needs to continue even if it makes this slower". So: do not touch Ollama or its cache, do not ask again. A low-space pause (stopbackup, RESULT 22) is then expected, not an issue, if the backup goes on by itself.
 - What the code does (Model.pace, DiskGuard, thinSnapshotsIfLow): below 20 GB free with something unsent -> stopbackup; under 100 GB with no backup running -> thin local snapshots; at 25 GB free and at most half the limit unsent -> starts the backup again. Each part seen for real on 12-21 (stop, then thinning 25.8 -> 146 GB; a stopped backup went on from its interrupted copy), the whole chain by itself not yet on a backup this long.
 - Free 140.9 GB at 00:28, Ollama's kv-v1 86.7 GB.
+
+### 00:43 check (2026-12-22)
+- "ISSUES: bucket RESULT 22" (the 16:22 stop). Copying, 7.77 %, 24.9 GB in this attempt; 15.2 GB in the hour (4.2 MB/s).
+- App 60373, rclone 60385: 0 errors, queue 715 + 4 uploading (6.0 GB); 7 uploads cancelled because the file was written again. Kernel APFS errors 0; "ignore NBT" 2; watcher and log capture up.
+- Free 131.6 GB (202.3 an hour ago); Ollama's kv-v1 94.5 GB (83.1 at 00:12). No pause yet. Clock not started.
