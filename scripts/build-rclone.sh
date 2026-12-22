@@ -44,6 +44,15 @@
 #     of the disk image were replaced that way and the backup volume in it was damaged beyond
 #     repair. The reload's upload now hands its object to the directory entry.
 #     End to end: scripts/pending-upload-restart-test.sh (fails without 09 with QUIET=list).
+# 10: reading a folder over NFS goes page by page, and the server made the full, sorted listing
+#     anew for every page: go-nfs keeps it only for a handler that has VerifierFor and
+#     DataForVerifier, and rclone's has not. In the folder with a disk image's 379,000 bands,
+#     six `find` runs kept rclone at over 150 % CPU for more than an hour (2026-12-21). The
+#     handler now keeps the listings of the 16 folders read last, each only while the folder's
+#     entries stay the same, and sorting no longer builds two paths per comparison.
+#     Asking for a name that is not in the folder (macOS asks for "._name" beside every file)
+#     also went through all its names, to compare their normal forms: now only through the
+#     names that are not in normal form themselves.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
@@ -82,8 +91,8 @@ git -C "$src" clean --quiet -fd
 for patch in "$root"/patches/rclone/*.patch; do
   git -C "$src" apply "$patch"
 done
-# The patched code's own tests, and the tests of the cache it changes.
-(cd "$src" && go test ./vfs/ ./vfs/vfscache/... >&2)
+# The patched code's own tests, and the tests of the cache and the NFS server it changes.
+(cd "$src" && go test ./vfs/ ./vfs/vfscache/... ./cmd/serve/nfs/ >&2)
 (cd "$src" && go build -trimpath -ldflags "-s -X github.com/rclone/rclone/fs.Version=$release-hd" -o "$binary" .)
 echo "$want" > "$stamp"
 echo "$binary"

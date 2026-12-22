@@ -1,0 +1,642 @@
+diff --git a/cmd/serve/nfs/handler.go b/cmd/serve/nfs/handler.go
+index 0b354d1..bea3635 100644
+--- a/cmd/serve/nfs/handler.go
++++ b/cmd/serve/nfs/handler.go
+@@ -23,6 +23,7 @@ type Handler struct {
+ 	opt     Options
+ 	billyFS *FS
+ 	Cache
++	listings *listingCache
+ }
+ 
+ // NewHandler creates a handler for the provided filesystem
+@@ -33,6 +34,7 @@ func NewHandler(ctx context.Context, vfs *vfs.VFS, opt *Options) (handler nfs.Ha
+ 		opt:     *opt,
+ 		billyFS: &FS{vfs: vfs},
+ 	}
++	h.listings = newListingCache(vfs)
+ 	h.opt.HandleLimit = h.opt.Limit()
+ 	h.Cache, err = h.getCache()
+ 	if err != nil {
+diff --git a/cmd/serve/nfs/listing.go b/cmd/serve/nfs/listing.go
+new file mode 100644
+index 0000000..4bbcef6
+--- /dev/null
++++ b/cmd/serve/nfs/listing.go
+@@ -0,0 +1,99 @@
++//go:build unix
++
++package nfs
++
++import (
++	"crypto/sha256"
++	"encoding/binary"
++	"os"
++
++	lru "github.com/hashicorp/golang-lru/v2"
++	"github.com/rclone/rclone/vfs"
++	"github.com/willscott/go-nfs"
++)
++
++// maxListings is the number of directories whose listing is kept.
++const maxListings = 16
++
++// listingCache keeps the listings of the directories read last.
++//
++// A client reads a directory in pages. The NFS server cuts each page out
++// of the full listing, and makes that anew for every page unless the
++// handler can give it back the one the first page was cut from. In a
++// directory with hundreds of thousands of entries that made each page
++// take a good part of a second.
++//
++// A listing is only given back while the directory has the same entries.
++// After a change the server lists it again, as it would without the cache.
++type listingCache struct {
++	vfs      *vfs.VFS
++	listings *lru.Cache[string, listing] // by path of the directory
++}
++
++type listing struct {
++	dir      *vfs.Dir
++	version  uint64 // dir.EntriesVersion() the contents belong to
++	verifier uint64
++	contents []os.FileInfo
++}
++
++func newListingCache(vfs *vfs.VFS) *listingCache {
++	listings, _ := lru.New[string, listing](maxListings) // errors only for a size < 1
++	return &listingCache{vfs: vfs, listings: listings}
++}
++
++// dir finds the directory at path, nil if there is none
++func (c *listingCache) dir(path string) *vfs.Dir {
++	node, err := c.vfs.Stat(path)
++	if err != nil {
++		return nil
++	}
++	dir, _ := node.(*vfs.Dir)
++	return dir
++}
++
++// VerifierFor returns the cookie verifier of a listing just made and keeps
++// the listing for DataForVerifier.
++//
++// The verifier depends only on the path and the names, so it stays valid
++// when the listing has been dropped but the names are still the same.
++func (h *Handler) VerifierFor(path string, contents []os.FileInfo) uint64 {
++	hash := sha256.New()
++	add := func(s string) {
++		_, _ = hash.Write(binary.BigEndian.AppendUint64(nil, uint64(len(s))))
++		_, _ = hash.Write([]byte(s))
++	}
++	add(path)
++	for _, fi := range contents {
++		add(fi.Name())
++	}
++	verifier := binary.BigEndian.Uint64(hash.Sum(nil))
++
++	c := h.listings
++	if dir := c.dir(path); dir != nil {
++		if version, ok := dir.EntriesVersionOf(contents); ok {
++			c.listings.Add(path, listing{dir: dir, version: version, verifier: verifier, contents: contents})
++		}
++	}
++	return verifier
++}
++
++// DataForVerifier returns the listing of path that verifier was made for,
++// or nil if it isn't kept or the directory has changed since.
++func (h *Handler) DataForVerifier(path string, verifier uint64) []os.FileInfo {
++	c := h.listings
++	l, ok := c.listings.Get(path)
++	if !ok || l.verifier != verifier {
++		return nil
++	}
++	if dir := c.dir(path); dir == l.dir {
++		if version, err := dir.EntriesVersion(); err == nil && version == l.version {
++			return l.contents
++		}
++	}
++	c.listings.Remove(path)
++	return nil
++}
++
++// Check the interface: without it the server lists the directory for each page
++var _ nfs.CachingHandler = (*Handler)(nil)
+diff --git a/cmd/serve/nfs/listing_test.go b/cmd/serve/nfs/listing_test.go
+new file mode 100644
+index 0000000..adde255
+--- /dev/null
++++ b/cmd/serve/nfs/listing_test.go
+@@ -0,0 +1,180 @@
++//go:build unix
++
++package nfs
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"os"
++	"path/filepath"
++	"slices"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	billy "github.com/go-git/go-billy/v5"
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/vfs"
++	"github.com/rclone/rclone/vfs/vfscommon"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	nfs "github.com/willscott/go-nfs"
++	nfsc "github.com/willscott/go-nfs-client/nfs"
++	"github.com/willscott/go-nfs-client/nfs/rpc"
++)
++
++// countingHandler is the real handler, counting the full listings the
++// NFS server asks its file system for.
++type countingHandler struct {
++	*Handler
++	listings atomic.Int32
++}
++
++type countingFS struct {
++	billy.Filesystem
++	h *countingHandler
++}
++
++func (f countingFS) ReadDir(p string) ([]os.FileInfo, error) {
++	f.h.listings.Add(1)
++	return f.Filesystem.ReadDir(p)
++}
++
++func (h *countingHandler) FromHandle(b []byte) (billy.Filesystem, []string, error) {
++	f, p, err := h.Handler.FromHandle(b)
++	return countingFS{f, h}, p, err
++}
++
++// ToHandle hands the real file system to the handle cache, which may keep it.
++func (h *countingHandler) ToHandle(f billy.Filesystem, p []string) []byte {
++	if c, ok := f.(countingFS); ok {
++		f = c.Filesystem
++	}
++	return h.Handler.ToHandle(f, p)
++}
++
++// newListingHandler returns a handler for a local directory in which
++// /big holds n files.
++func newListingHandler(t *testing.T, cache handleCache, n int) (h *Handler, names []string) {
++	t.Helper()
++	dir := t.TempDir()
++	require.NoError(t, os.Mkdir(filepath.Join(dir, "big"), 0755))
++	for i := range n {
++		name := fmt.Sprintf("%x", i)
++		names = append(names, name)
++		require.NoError(t, os.WriteFile(filepath.Join(dir, "big", name), nil, 0644))
++	}
++	slices.Sort(names)
++	ctx := context.Background()
++	f, err := fs.NewFs(ctx, dir)
++	require.NoError(t, err)
++	V := vfs.New(ctx, f, &vfscommon.Opt)
++	t.Cleanup(V.Shutdown)
++	nh, err := NewHandler(ctx, V, &Options{HandleLimit: 1000000, HandleCache: cache, HandleCacheDir: t.TempDir()})
++	require.NoError(t, err)
++	return nh.(*Handler), names
++}
++
++// Reading a directory page by page must list it once, not once a page.
++func TestReadDirPlusListsDirectoryOnce(t *testing.T) {
++	for _, cache := range []handleCache{cacheMemory, cacheDisk} {
++		t.Run(cache.String(), func(t *testing.T) {
++			inner, want := newListingHandler(t, cache, 2000)
++			h := &countingHandler{Handler: inner}
++			listener, err := net.Listen("tcp", "localhost:0")
++			require.NoError(t, err)
++			defer func() { _ = listener.Close() }()
++			go func() { _ = nfs.Serve(listener, h) }()
++
++			c, err := rpc.DialTCP("tcp", listener.Addr().String(), false)
++			require.NoError(t, err)
++			defer c.Close()
++			mounter := nfsc.Mount{Client: c}
++			target, err := mounter.Mount("/", rpc.AuthNull)
++			require.NoError(t, err)
++
++			entries, err := target.ReadDirPlus("/big")
++			require.NoError(t, err)
++			var got []string
++			for _, entry := range entries {
++				if entry.Name() != "." && entry.Name() != ".." {
++					got = append(got, entry.Name())
++				}
++			}
++			slices.Sort(got) // the client does not keep the order
++			assert.Equal(t, want, got)
++			assert.Equal(t, int32(1), h.listings.Load(), "full listings made to read the directory once")
++		})
++	}
++}
++
++// A listing is given back only while the directory has the same entries.
++func TestDataForVerifierAfterChange(t *testing.T) {
++	list := func(t *testing.T, h *Handler) (uint64, []os.FileInfo) {
++		contents, err := h.billyFS.ReadDir("big")
++		require.NoError(t, err)
++		verifier := h.VerifierFor("big", contents)
++		require.NotNil(t, h.DataForVerifier("big", verifier))
++		return verifier, contents
++	}
++	for _, test := range []struct {
++		name         string
++		change       func(V *vfs.VFS) error
++		sameVerifier bool
++	}{
++		{"add", func(V *vfs.VFS) error { return V.WriteFile("big/new", nil, 0644) }, false},
++		{"remove", func(V *vfs.VFS) error { return V.Remove("big/1") }, false},
++		{"rename", func(V *vfs.VFS) error { return V.Rename("big/1", "big/new") }, false},
++		{"rename subdirectory", func(V *vfs.VFS) error { return V.Rename("big/sub", "big/new") }, false},
++		{"replace the directory", func(V *vfs.VFS) error {
++			if err := V.Rename("big", "old"); err != nil {
++				return err
++			}
++			return V.Mkdir("big", 0755)
++		}, false},
++		{"forget and read again", func(V *vfs.VFS) error {
++			root, err := V.Root()
++			if err == nil {
++				root.ForgetAll()
++			}
++			return err
++		}, true},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			h, _ := newListingHandler(t, cacheDisk, 10)
++			require.NoError(t, h.vfs.Mkdir("big/sub", 0755))
++			verifier, old := list(t, h)
++			assert.Nil(t, h.DataForVerifier("big", verifier+1), "other verifier")
++			assert.Nil(t, h.DataForVerifier("other", verifier), "other directory")
++
++			require.NoError(t, test.change(h.vfs))
++			assert.Nil(t, h.DataForVerifier("big", verifier), "listing from before the change")
++
++			// A listing made before the change is not kept if it comes in after it
++			h.VerifierFor("big", old)
++			assert.Nil(t, h.DataForVerifier("big", verifier), "late listing from before the change")
++
++			contents, err := h.billyFS.ReadDir("big")
++			require.NoError(t, err)
++			after := h.VerifierFor("big", contents)
++			assert.Equal(t, test.sameVerifier, after == verifier)
++			assert.Equal(t, contents, h.DataForVerifier("big", after))
++		})
++	}
++	t.Run("change to a file's attributes", func(t *testing.T) {
++		h, _ := newListingHandler(t, cacheDisk, 10)
++		verifier, _ := list(t, h)
++		require.NoError(t, h.vfs.Chtimes("big/1", time.Now(), time.Unix(1e9, 0)))
++		assert.Len(t, h.DataForVerifier("big", verifier), 10)
++	})
++	t.Run("bounded", func(t *testing.T) {
++		h, _ := newListingHandler(t, cacheDisk, 1)
++		for i := range maxListings + 5 {
++			name := fmt.Sprintf("d%d", i)
++			require.NoError(t, h.vfs.Mkdir(name, 0755))
++			h.VerifierFor(name, nil)
++		}
++		assert.Equal(t, maxListings, h.listings.listings.Len())
++	})
++}
+diff --git a/vfs/dir.go b/vfs/dir.go
+index 111c099..7e8121c 100644
+--- a/vfs/dir.go
++++ b/vfs/dir.go
+@@ -38,11 +38,17 @@ type Dir struct {
+ 	read    time.Time         // time directory entry last read
+ 	items   map[string]Node   // directory entries - can be empty but not nil
+ 	virtual map[string]vState // virtual directory entries - may be nil
++	// the names in items which are not in normal form, and their normal
++	// forms - may be nil. Only change items with _setItem, _deleteItem
++	// and _clearItems, which keep this in step.
++	unnormal map[string]string
+ 
+ 	modTimeMu sync.Mutex // protects the following
+ 	modTime   time.Time
+ 
+ 	_virtuals atomic.Int32 // number of virtual directory entries in this directory and children
++
++	changes atomic.Uint64 // counts the changes to which nodes are in items, see EntriesVersion
+ }
+ 
+ //go:generate stringer -type=vState
+@@ -239,7 +245,7 @@ func (d *Dir) ForgetAll() (hasVirtual bool) {
+ 	hasVirtual = d.hasVirtual()
+ 	if !hasVirtual {
+ 		d.read = time.Time{}
+-		d.items = make(map[string]Node)
++		d._clearItems()
+ 		d.cleanupTimer.Stop()
+ 	} else {
+ 		d.cleanupTimer.Reset(time.Duration(d.vfs.Opt.DirCacheTime * 2))
+@@ -367,9 +373,9 @@ func (d *Dir) renameTree(dirPath string) {
+ 	// Make sure the path is correct for each node
+ 	if d.path != dirPath {
+ 		fs.Debugf(d.path, "Renaming to %q", dirPath)
+-		delete(d.parent.items, name(d.path))
++		d.parent._deleteItem(name(d.path))
+ 		d.path = dirPath
+-		d.parent.items[name(d.path)] = d
++		d.parent._setItem(name(d.path), d)
+ 		d.entry = fs.NewDirCopy(d.vfs.ctx, d.entry).SetRemote(dirPath)
+ 	}
+ 
+@@ -437,7 +443,7 @@ func name(p string) string {
+ func (d *Dir) addObject(node Node) {
+ 	d.mu.Lock()
+ 	leaf := node.Name()
+-	d.items[leaf] = node
++	d._setItem(leaf, node)
+ 	if d.virtual == nil {
+ 		d.virtual = make(map[string]vState)
+ 	}
+@@ -500,7 +506,7 @@ func (d *Dir) AddVirtual(leaf string, size int64, isDir bool) {
+ // from a remote directory listing.
+ func (d *Dir) delObject(leaf string) {
+ 	d.mu.Lock()
+-	delete(d.items, leaf)
++	d._deleteItem(leaf)
+ 	if d.virtual == nil {
+ 		d.virtual = make(map[string]vState)
+ 	}
+@@ -705,7 +711,7 @@ func (mv manageVirtuals) end(d *Dir) {
+ 				// virtually added so leave virtual item
+ 			default:
+ 				// otherwise delete it
+-				delete(d.items, name)
++				d._deleteItem(name)
+ 			}
+ 		}
+ 	}
+@@ -777,7 +783,7 @@ func (d *Dir) _readDirFromEntries(entries fs.DirEntries, dirTree dirtree.DirTree
+ 			fs.Errorf(d, "readDir error: %v", err)
+ 			return err
+ 		}
+-		d.items[name] = node
++		d._setItem(name, node)
+ 	}
+ 	mv.end(d)
+ 	return nil
+@@ -860,6 +866,49 @@ func (d *Dir) statMetadata(leaf, baseLeaf string) (metaNode Node, err error) {
+ 	return f, nil
+ }
+ 
++// toNormal returns the form of a leaf name which is compared if there is
++// no entry with exactly that name
++func (d *Dir) toNormal(leaf string) string {
++	ci := fs.GetConfig(d.vfs.ctx)
++	return operations.ToNormal(leaf, !ci.NoUnicodeNormalization, ci.IgnoreCaseSync || d.vfs.Opt.CaseInsensitive)
++}
++
++// _setItem puts node in items as leaf - must be called with the lock held
++func (d *Dir) _setItem(leaf string, node Node) {
++	old, found := d.items[leaf]
++	if found && old == node {
++		return
++	}
++	d.items[leaf] = node
++	d.changes.Add(1)
++	if found {
++		return
++	}
++	if normal := d.toNormal(leaf); normal != leaf {
++		if d.unnormal == nil {
++			d.unnormal = make(map[string]string)
++		}
++		d.unnormal[leaf] = normal
++	}
++}
++
++// _deleteItem removes leaf from items - must be called with the lock held
++func (d *Dir) _deleteItem(leaf string) {
++	if _, found := d.items[leaf]; !found {
++		return
++	}
++	delete(d.items, leaf)
++	delete(d.unnormal, leaf)
++	d.changes.Add(1)
++}
++
++// _clearItems removes all items - must be called with the lock held
++func (d *Dir) _clearItems() {
++	d.items = make(map[string]Node)
++	d.unnormal = nil
++	d.changes.Add(1)
++}
++
+ // stat a single item in the directory
+ //
+ // returns ENOENT if not found.
+@@ -888,14 +937,17 @@ func (d *Dir) stat(leaf string) (Node, error) {
+ 		}
+ 	}
+ 
+-	ci := fs.GetConfig(d.vfs.ctx)
+-	normUnicode := !ci.NoUnicodeNormalization
+-	normCase := ci.IgnoreCaseSync || d.vfs.Opt.CaseInsensitive
+-	if !ok && (normUnicode || normCase) {
+-		leafNormalized := operations.ToNormal(leaf, normUnicode, normCase) // this handles both case and unicode normalization
++	if !ok {
++		leafNormalized := d.toNormal(leaf) // this handles both case and unicode normalization
+ 		d.mu.Lock()
+-		for name, node := range d.items {
+-			if operations.ToNormal(name, normUnicode, normCase) == leafNormalized {
++		// A name in normal form can only match by being the normalized
++		// leaf, so only the names which are not need to be looked through.
++		item, ok = d.items[leafNormalized]
++		if _, unnormal := d.unnormal[leafNormalized]; unnormal {
++			ok = false // the loop below finds it
++		}
++		for name, normal := range d.unnormal {
++			if normal == leafNormalized {
+ 				if ok {
+ 					// duplicate normalized match is an error
+ 					d.mu.Unlock()
+@@ -903,7 +955,7 @@ func (d *Dir) stat(leaf string) (Node, error) {
+ 				}
+ 				// found a normalized match
+ 				ok = true
+-				item = node
++				item = d.items[name]
+ 			}
+ 		}
+ 		d.mu.Unlock()
+@@ -1006,15 +1058,53 @@ func (d *Dir) ReadDirAll() (items Nodes, err error) {
+ 		d.mu.Unlock()
+ 		return nil, err
+ 	}
+-	for _, item := range d.items {
+-		items = append(items, item)
++	// Sort by leaf name: it gives the same order as the path, as all the
++	// entries are in one directory, and needs no path built per comparison.
++	leaves := make([]string, 0, len(d.items))
++	for leaf := range d.items {
++		leaves = append(leaves, leaf)
++	}
++	sort.Strings(leaves)
++	items = make(Nodes, len(leaves))
++	for i, leaf := range leaves {
++		items[i] = d.items[leaf]
+ 	}
+ 	d.mu.Unlock()
+-	sort.Sort(items)
+ 	// fs.Debugf(d.path, "Dir.ReadDirAll OK with %d entries", len(items))
+ 	return items, nil
+ }
+ 
++// EntriesVersion returns a number which is different after an entry has
++// been added to the directory, removed from it, renamed or replaced.
++//
++// It re-reads the directory first if that is due, as ReadDirAll does.
++func (d *Dir) EntriesVersion() (version uint64, err error) {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	if err = d._readDir(); err != nil {
++		return 0, err
++	}
++	return d.changes.Load(), nil
++}
++
++// EntriesVersionOf returns the EntriesVersion a listing of the directory
++// belongs to. ok is false if the directory has changed since the listing
++// was made.
++func (d *Dir) EntriesVersionOf(listing []os.FileInfo) (version uint64, ok bool) {
++	d.mu.RLock()
++	defer d.mu.RUnlock()
++	version = d.changes.Load()
++	if len(listing) != len(d.items) {
++		return 0, false
++	}
++	for _, fi := range listing {
++		if node, found := d.items[fi.Name()]; !found || os.FileInfo(node) != fi {
++			return 0, false
++		}
++	}
++	return version, true
++}
++
+ // accessModeMask masks off the read modes from the flags
+ const accessModeMask = (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+ 
+diff --git a/vfs/dir_test.go b/vfs/dir_test.go
+index 12fcc5d..a093782 100644
+--- a/vfs/dir_test.go
++++ b/vfs/dir_test.go
+@@ -902,3 +902,106 @@ func TestDirRenameParentEntries(t *testing.T) {
+ 
+ 	assert.Equal(t, before, slices.Sorted(maps.Keys(root.items)))
+ }
++
++func TestDirReadDirAllSorted(t *testing.T) {
++	r, vfs := newTestVFS(t)
++	ctx := context.Background()
++	want := []string{"a", "a b", "a-b", "a.b", "ab", "b", "z"}
++	for _, leaf := range []string{"z", "a.b", "ab", "a b", "b", "a-b"} {
++		r.WriteObject(ctx, "dir/"+leaf, leaf, t1)
++	}
++	r.WriteObject(ctx, "dir/a/file", "x", t1)
++	node, err := vfs.Stat("dir")
++	require.NoError(t, err)
++	items, err := node.(*Dir).ReadDirAll()
++	require.NoError(t, err)
++	var got []string
++	for _, item := range items {
++		got = append(got, item.Name())
++	}
++	assert.Equal(t, want, got)
++	assert.True(t, sort.IsSorted(items), "same order as by path")
++}
++
++// A name that isn't in the directory must not cost a walk over all the
++// entries. macOS asks for a "._name" next to each file it looks at.
++func TestDirStatMissingInLargeDir(t *testing.T) {
++	const lookups = 2000
++	misses := func(entries int) time.Duration {
++		_, _, dir, _ := dirCreate(t)
++		for i := range entries {
++			dir.AddVirtual(fmt.Sprintf("%x", i), 1, false)
++		}
++		start := time.Now()
++		for i := range lookups {
++			_, err := dir.Stat(fmt.Sprintf("._%x", i))
++			require.Equal(t, ENOENT, err)
++		}
++		return time.Since(start)
++	}
++	small, large := misses(20), misses(20000)
++	assert.Less(t, large, 50*small+100*time.Millisecond, "%d misses in 20 entries took %v", lookups, small)
++}
++
++// Names which differ only in unicode normalization or case are still
++// found when the directory changes.
++func TestDirStatNormalized(t *testing.T) {
++	const nfc, nfd = "caf\u00e9", "cafe\u0301"
++	stat := func(dir *Dir, leaf string) string {
++		node, err := dir.Stat(leaf)
++		if err != nil {
++			require.Equal(t, ENOENT, err, leaf)
++			return ""
++		}
++		return node.Name()
++	}
++
++	opt := vfscommon.Opt
++	opt.CaseInsensitive = false // the default depends on the OS
++	r, vfs := newTestVFSOpt(t, &opt)
++	r.WriteObject(context.Background(), "dir/file1", "x", t1)
++	node, err := vfs.Stat("dir")
++	require.NoError(t, err)
++	dir := node.(*Dir)
++	dir.AddVirtual(nfd, 1, false)
++	dir.AddVirtual("Upper", 1, false)
++	assert.Equal(t, nfd, stat(dir, nfd))
++	assert.Equal(t, nfd, stat(dir, nfc))
++	assert.Equal(t, "", stat(dir, "upper"))
++	dir.delObject(nfd)
++	assert.Equal(t, "", stat(dir, nfc))
++	assert.Equal(t, "", stat(dir, nfd))
++	dir.AddVirtual(nfc, 1, false)
++	assert.Equal(t, nfc, stat(dir, nfd))
++
++	// Two different entries for one normalized name are an error, unless
++	// the name asked for is one of them.
++	const third = "\u212b" // ANGSTROM SIGN, normal form U+00C5
++	dir.AddVirtual("\u00c5", 1, false)
++	dir.AddVirtual("A\u030a", 1, false)
++	assert.Equal(t, "\u00c5", stat(dir, "\u00c5"))
++	_, err = dir.Stat(third)
++	assert.ErrorContains(t, err, "duplicate filename")
++
++	// A renamed directory is found by its new name only
++	require.NoError(t, vfs.Mkdir("dir/sub"+nfd, 0777))
++	require.NoError(t, vfs.Rename("dir/sub"+nfd, "dir/new"+nfd))
++	assert.Equal(t, "", stat(dir, "sub"+nfc))
++	assert.Equal(t, "new"+nfd, stat(dir, "new"+nfc))
++
++	optCI := vfscommon.Opt
++	optCI.CaseInsensitive = true
++	r, vfsCI := newTestVFSOpt(t, &optCI)
++	r.WriteObject(context.Background(), "dir/Mixed1", "x", t1)
++	node, err = vfsCI.Stat("dir")
++	require.NoError(t, err)
++	ci := node.(*Dir)
++	assert.Equal(t, "Mixed1", stat(ci, "mixed1"))
++	assert.Equal(t, "Mixed1", stat(ci, "MIXED1"))
++	ci.AddVirtual("OTHER", 1, false)
++	assert.Equal(t, "OTHER", stat(ci, "Other"))
++	ci.delObject("OTHER")
++	assert.Equal(t, "", stat(ci, "Other"))
++	ci.ForgetAll()
++	assert.Equal(t, "Mixed1", stat(ci, "mixed1"))
++}
