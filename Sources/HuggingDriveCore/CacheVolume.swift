@@ -69,7 +69,7 @@ public struct CacheVolume: Codable, Equatable {
     /// the user owns. `exclude` keeps Time Machine off the volume, which needs an administrator.
     public static func make(container: String, root: URL, keychain: Keychain, reserveBytes: Int64?,
                             exclude: Bool = true,
-                            run: ((URL) throws -> String)? = nil) throws -> CacheVolume {
+                            run: ((String) throws -> String)? = nil) throws -> CacheVolume {
         if let begun = read(pendingFile(root: root)), info(begun.uuid) != nil {
             guard begun.ensureMounted(root: root, keychain: keychain) else { throw DriveError.command("The cache volume could not be opened.") }
             return begun
@@ -83,7 +83,7 @@ public struct CacheVolume: Codable, Equatable {
         let folder = manager.temporaryDirectory.appendingPathComponent("hd-\(UUID().uuidString)")
         try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: folder) }
-        let secret = folder.appendingPathComponent("p"), script = folder.appendingPathComponent("make.sh")
+        let secret = folder.appendingPathComponent("p")
         manager.createFile(atPath: secret.path, contents: Data(passphrase.utf8), attributes: [.posixPermissions: 0o600])
         let quoted = TimeMachine.quoted
         // Only a volume this script has just made is ever deleted, by the identifier it was given.
@@ -94,13 +94,18 @@ public struct CacheVolume: Codable, Equatable {
         /bin/rm -f \(quoted(secret.path))
         VOLUME=$(printf '%s\\n' "$OUT" | /usr/bin/sed -n 's/.*Created new APFS Volume \\(disk[0-9]*s[0-9]*\\).*/\\1/p' | /usr/bin/head -1)
         if [ -z "$VOLUME" ]; then printf '%s\\n' "$OUT"; echo "HD-MAKE-FAILED"; exit 0; fi
-        undo() { \(diskutil) apfs deleteVolume "$VOLUME" >/dev/null 2>&1; echo "$1"; exit 0; }
-        /usr/sbin/chown \(getuid()):\(getgid()) \(quoted(place.path)) && /bin/chmod 700 \(quoted(place.path)) || undo HD-MAKE-FAILED
+        undo() { cd /; \(diskutil) apfs deleteVolume "$VOLUME" >/dev/null 2>&1; echo "$1"; exit 0; }
+        # Root changes the owner of the new volume's own top folder and of nothing else: its place is
+        # in the user's folder, where a link could have been put, so look at what was entered.
+        cd \(quoted(place.path)) && [ "$(/bin/df -P . | /usr/bin/awk 'NR==2 {print $1}')" = "/dev/$VOLUME" ] || undo HD-MAKE-FAILED
+        /usr/sbin/chown \(getuid()):\(getgid()) . && /bin/chmod 700 . || undo HD-MAKE-FAILED
+        cd /
         \(exclude ? "/usr/bin/tmutil addexclusion -v \(quoted(place.path)) 2>&1 || undo HD-EXCLUDE-FAILED" : ":")
         echo "HD-VOLUME $VOLUME"
         """
-        try text.write(to: script, atomically: true, encoding: .utf8)
-        let output = try run?(script) ?? TimeMachine.runAsAdministrator("/bin/sh", [script.path])
+        // Handed over as text, not as a file another program could change while macOS asks for the
+        // password; it holds the passphrase's file name, not the passphrase.
+        let output = try run?(text) ?? TimeMachine.runAsAdministrator("/bin/sh", ["-c", text])
         if output.contains("Full Disk Access") { throw DriveError.command(TimeMachine.needsFullDiskAccess) }
         if output.contains("HD-EXCLUDE-FAILED") { throw DriveError.command("Time Machine would not leave out the cache volume, so it was not made.") }
         guard let line = output.split(separator: "\n").first(where: { $0.hasPrefix("HD-VOLUME ") }),

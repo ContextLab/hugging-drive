@@ -60,7 +60,7 @@ final class CacheVolumeTests: XCTestCase {
 
     func make(in container: String, reserve: Int64? = 500_000_000) throws -> CacheVolume {
         try CacheVolume.make(container: container, root: paths.root, keychain: keychain, reserveBytes: reserve, exclude: false) {
-            Shell.run("/bin/sh", [$0.path]).output
+            Shell.run("/bin/sh", ["-c", $0]).output
         }
     }
 
