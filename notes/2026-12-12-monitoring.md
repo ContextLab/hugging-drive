@@ -1932,3 +1932,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Not the cause: /private/var/folders shows 201.9 GB of Chrome code_sign_clone, but those are clones that share blocks (free space did not fall by that much).
 - `ollama serve --help`: "OLLAMA_NOPRUNE  Skip automatic model-blob and KV-cache cleanup", so there is a cleanup; at what size is not known to me. Not mine: not touched. Told the user (also by notification). At ~40 GB/h the app's 20 GB pause would come in about 3 h.
 - Backup 7.45 %, 17.2 GB in this attempt; kernel APFS errors 0.
+
+### 00:30 (2026-12-22): the user's decision on Ollama
+- User: "another session is using ollama and that needs to continue even if it makes this slower". So: do not touch Ollama or its cache, do not ask again. A low-space pause (stopbackup, RESULT 22) is then expected, not an issue, if the backup goes on by itself.
+- What the code does (Model.pace, DiskGuard, thinSnapshotsIfLow): below 20 GB free with something unsent -> stopbackup; under 100 GB with no backup running -> thin local snapshots; at 25 GB free and at most half the limit unsent -> starts the backup again. Each part seen for real on 12-21 (stop, then thinning 25.8 -> 146 GB; a stopped backup went on from its interrupted copy), the whole chain by itself not yet on a backup this long.
+- Free 140.9 GB at 00:28, Ollama's kv-v1 86.7 GB.
