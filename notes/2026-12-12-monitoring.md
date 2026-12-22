@@ -1917,3 +1917,6 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Automatic backups were still off (only because I had asked for it), so I ran `tmutil startbackup --destination 5AE97FEB-...` at 22:44:20; the user's setting is unchanged. While it is off the app does not retry a failed backup by itself (BackupRetry.next needs automatic or asked).
 - Disk open in 102 s (22:46:02). backupd 22:46:31 "Found existing volume store '.../2026-12-21-073846.interrupted/Macintosh HD - Data'", "Catching up on events since first interruption": it continues. At 22:53 still FindingChanges after "Event collection stopped ... Code=306 Retryable=true" at 22:46:40.
 - To watch: 22:46:22 IOCheck "Failed destination write test ... Operation timed out. Wrote 569 KB across 139 files"; the 50 MB write just before ran at 102 MB/s. Time Machine went on.
+
+### 22:59 (2026-12-21)
+- The user turned automatic backups on again (AutoBackup=1), so the app retries by itself. The suspend planned for 12-22 is cancelled (the user works from home). Backup still FindingChanges since 22:46:41, no failure; free 247.3 GB.
