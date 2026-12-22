@@ -1920,3 +1920,9 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 
 ### 22:59 (2026-12-21)
 - The user turned automatic backups on again (AutoBackup=1), so the app retries by itself. The suspend planned for 12-22 is cancelled (the user works from home). Backup still FindingChanges since 22:46:41, no failure; free 247.3 GB.
+
+### 23:43 check (2026-12-21)
+- "ISSUES: bucket RESULT 22" (the 16:22 stop). The resumed backup is Copying since 23:05:53: 7.16 % (6.45 % at 16:18), 10.0 GB in this attempt in 38 min (about 4.4 MB/s). Time Machine's own estimate of 8.7 h is not believable at that pace.
+- App 60373, rclone 60385: 0 errors, queue 917 + 4 uploading (7.7 GB), 15 % CPU; 16 uploads cancelled because the file was written again, 6 of them still to go. Kernel APFS errors 0; "ignore NBT" 2; watcher and log capture up.
+- Free space 247.7 GB at 22:57 -> 202.3 at 23:44. Measured now: our cache evicted 10.4 GB since 22:44 and stays at 52.8 GB on disk; the one local snapshot (22:46:28) keeps what was evicted, so that is our share so far (at most about one cache, ~47 GB, per snapshot). Swap 0. The other ~35 GB not explained: no single large new file; many programs are at work. Steepest 23:01-23:05 (-15 GB) and 23:31-23:36 (-12 GB). App pauses below 20 GB.
+- Clock not started.
