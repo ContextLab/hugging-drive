@@ -1947,3 +1947,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - "ISSUES: bucket RESULT 22" (still the 16:22 stop). Copying, 8.75 %, 44.3 GB in this attempt; 19.4 GB in the hour (5.4 MB/s), about 4 days left at this rate.
 - App 60373, rclone 60385: 0 errors, queue 1028 + 4 uploading (8.66 GB, 6.0 an hour ago). 41 uploads cancelled because the file was written again; the 5 listed without a later upload are all in the queue (looked up in vfs/queue). Kernel APFS errors 0; "ignore NBT" 2; watcher and log capture up.
 - Free 151 GB (131.6 an hour ago); Ollama's kv-v1 down to 28.5 GB from 94.5. No pause. Clock not started.
+
+### 02:43 check (2026-12-22)
+- "ISSUES: bucket RESULT 22" (still the 16:22 stop). Copying, 9.54 %, 71.0 GB in this attempt; 26.7 GB in the hour (7.4 MB/s). The percentage rose only 0.79 points, so by it 4-5 days are left (why it lags the bytes: not known).
+- App 60373, rclone 60385: 0 errors, queue 1048 + 4 uploading (8.82 GB, 8.66 an hour ago: level). The 2 bands listed without a later upload are in the queue. Kernel APFS errors 0; "ignore NBT" 2; watcher and log capture up.
+- Free 148.1 GB; Ollama's kv-v1 unchanged at 28.5 GB. No pause. Clock not started.
