@@ -1911,3 +1911,9 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 21:43 check (2026-12-21)
 - "ISSUES: bucket RESULT 22" (the 16:22 stop). No backup has run since: automatic backups still off (AutoBackup=0); asked the user at 20:50 to set them back to every hour.
 - App 60373 (a6f266b), rclone 60385: 0 errors, queue 0, 1.4 % CPU; NFS up. Kernel APFS errors 0; "ignore NBT" 2; free 254.2 GB; EncryptMe's openvpn not running. Watcher and log capture up. Clock not started.
+
+### 22:43 check (2026-12-21): backup started by hand, it goes on from the interrupted one
+- "ISSUES: bucket RESULT 22" (the 16:22 stop). App 60373, rclone 60385: 0 errors, queue 0. Kernel APFS errors 0; "ignore NBT" 2; free 254.2 GB (248.1 at 22:53).
+- Automatic backups were still off (only because I had asked for it), so I ran `tmutil startbackup --destination 5AE97FEB-...` at 22:44:20; the user's setting is unchanged. While it is off the app does not retry a failed backup by itself (BackupRetry.next needs automatic or asked).
+- Disk open in 102 s (22:46:02). backupd 22:46:31 "Found existing volume store '.../2026-12-21-073846.interrupted/Macintosh HD - Data'", "Catching up on events since first interruption": it continues. At 22:53 still FindingChanges after "Event collection stopped ... Code=306 Retryable=true" at 22:46:40.
+- To watch: 22:46:22 IOCheck "Failed destination write test ... Operation timed out. Wrote 569 KB across 139 files"; the 50 MB write just before ran at 102 MB/s. Time Machine went on.
