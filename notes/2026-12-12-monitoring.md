@@ -2139,3 +2139,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 10:43 check (2026-12-23)
 - "ISSUES: bucket RESULT 26" (still the 12:36 failure). Copying, 34.12 %, "CV:690.65 GB/1.84 TB"; 9.2 GB in the hour, less than before, with many small files (items 4.73 -> 4.97 million). About 1.15 TB left: near 4 days at the mean of the last three hours (13 GB). App 60373, rclone 60385: 0 errors, queue 257 + 4 (2.21 GB); 10 files with a cancelled upload not sent yet, the 5 named are in the queue. Kernel APFS errors 0, no new smbfs timeout, "ignore NBT" 2. Free 54.9-64.2 GB, no pause (macOS gave back 10 GB of swap, total 5 GB again); cache limit 50 GB. Clock not started.
 - No stall capture, but a third slow minute with a high load: 10:42 load 81.9, 6 uploads, PanGPS 13.9 % processor, connects normal (0.10 s). The default route is still the VPN (utun4); the user has been asked to disconnect it for a few hours as a test.
+
+### 11:43 check (2026-12-23)
+- "ISSUES: bucket RESULT 26" (still the 12:36 failure). Copying, 34.84 %, "CV:702.53 GB/1.84 TB"; 11.9 GB in the hour, about 1.14 TB left: about 4 days at that rate. App 60373, rclone 60385: 0 errors, queue 199 + 4 (1.70 GB); 74 files with a cancelled upload sent again, 3 not yet, all in the queue. Kernel APFS errors 0, no new smbfs timeout, "ignore NBT" 2. Free 51.1-61.8 GB, no pause; swap 7 GB; cache limit 50 GB. Clock not started.
+- No stall, no minute under 30 uploads (load >= 30 in one minute only, 64 uploads). The default route is still the VPN.
