@@ -2155,3 +2155,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 14:43 check (2026-12-23)
 - "ISSUES: bucket RESULT 26" (still the 12:36 failure of 12-22). Copying, 38.59 %, "CV:756.99 GB/1.84 TB"; 15.9 GB in the hour, about 1.08 TB left: near 2.5 days at the mean of the last three hours (18 GB). App 60373, rclone 60385: 0 errors; queue 900 + 4 (7.58 GB, 13.12 an hour ago); the one cancelled upload is in the queue. Kernel APFS errors 0, no new smbfs timeout, "ignore NBT" 2. Free 45.6-49.5 GB, no pause. Clock not started.
 - No stall, and no minute at load 30 or more; load 15-30 averaged 39 uploads a minute (6 minutes), below 15 it was 65 (54 minutes). The default route is still the VPN.
+
+### VPN paused for the upload test (2026-12-23, about 15:13)
+- The user paused GlobalProtect for an hour or two. At 15:14:56 the default route and the route to the bucket were en0, rclone's connections left from the Wi-Fi address, and PanGPS used 0 % CPU (75 % at 15:13). The change did not stop the backup: still copying, 50 uploads in the minute of the change, 0 errored files.
+- To compare: minutes from 15:15 at load 15-30 and at 30 or more against the same loads on the VPN (15-30: mean 39 uploads a minute, 13:43-14:43). If loaded minutes stay near 60-70 uploads without the VPN, that supports the idea that the VPN process gets too little processor time; if they slow down just the same, the VPN is not the cause. No load is made on purpose while the backup runs.
