@@ -2055,3 +2055,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - "ISSUES: bucket RESULT 26" (still the 12:36 failure). Copying, 21.08 %, 78.8 GB in this attempt; 14.4 GB in the hour (4.0 MB/s, 10.6 GB the hour before). "CV:465.16 GB/1.87 TB": about 4 days left at that rate.
 - App 60373, rclone 60385: 0 errors, queue 502 + 4 uploading (4.24 GB); uploads 489-655 per 10 min, no stall caught, no slow Samba call. 20 files with a cancelled upload: 15 sent again, 5 still in the queue. Kernel APFS errors 0, no new smbfs timeout; "ignore NBT" 2; watcher and log capture up.
 - Free 25.8 GB, 25.1-27.0 all hour: level. The app has cut the cache limit from 50 to 44 GB (cache now 42.8 GB on rclone's count). No pause. Clock not started.
+
+### 19:43 check (2026-12-22)
+- "ISSUES: bucket RESULT 26" (still the 12:36 failure). Copying, 21.78 %, 98.0 GB in this attempt; 19.2 GB in the hour (5.3 MB/s, the most since the 12:36 failure). "CV:484.6 GB/1.87 TB": about 3 days left at that rate.
+- App 60373, rclone 60385: 0 errors, queue 656 + 4 uploading (5.53 GB); uploads 519-655 per 10 min, no stall caught, no slow Samba call. 6 files with a cancelled upload: 4 sent again, 2 still in the queue. Kernel APFS errors 0, no new smbfs timeout; "ignore NBT" 2; watcher and log capture up.
+- Free 25.9 GB, 25.3-26.9 at the 10-minute marks: level, but because the app keeps cutting the cache: limit 44 -> 40 GB, cache 42.8 -> 39.7 GB. So ~3 GB an hour of space still goes elsewhere (not identified). No pause. Clock not started.
