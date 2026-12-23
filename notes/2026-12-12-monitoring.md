@@ -2095,3 +2095,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 01:43 check (2026-12-23)
 - "ISSUES: bucket RESULT 26" (still the 12:36 failure). Copying, 28.94 %, 171.6 GB in this attempt. "CV:557.69 GB/1.87 TB", items 4.36 of 15.56 million; 15.7 GB in the hour: about 3.5 days left at that rate. App 60373, rclone 60385: 0 errors, queue 497 + 4 (4.20 GB). Kernel APFS errors 0, no new smbfs timeout, "ignore NBT" 2. Free 24.5-27.3 GB, no pause; cache limit 30 GB. Clock not started.
 - No stall. load.log this hour: load never reached 30; 15-30: 4 minutes, 31 uploads per minute; < 15: 56 minutes, 61. Four slow minutes (20-25 uploads) at loads of 14-25, one of them (01:34) with a 1.09 s connect by the VPN and 0.06 s by Wi-Fi. Still unproven.
+
+### 02:43 check (2026-12-23)
+- "ISSUES: bucket RESULT 26" (still the 12:36 failure). Copying, 29.74 %, 188.0 GB in this attempt. "CV:574.12 GB/1.87 TB", items 4.48 of 15.56 million; 16.4 GB in the hour: a little over 3 days left at that rate. App 60373, rclone 60385: 0 errors, queue 801 + 4 (6.74 GB, 4.20 an hour ago); the 5 files with a cancelled upload not sent yet are all in the queue. Kernel APFS errors 0, no new smbfs timeout, "ignore NBT" 2. Free 24.5-26.1 GB, no pause; cache limit 26 GB. Clock not started.
+- No stall; load below 15 all hour, 56 uploads per minute, no minute under 30.
+- New: `scripts/hourly-check.sh DRIVE-ID SHARE-NAME` runs the whole hourly check (read-only); for this drive: `scripts/hourly-check.sh 479184F0-FFD5-4EC0-B457-214B97666658 hd4455`. LAST_CHECK is still set by hand afterwards.
