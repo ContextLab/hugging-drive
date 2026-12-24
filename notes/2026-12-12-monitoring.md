@@ -2240,3 +2240,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-24 04:43 check
 - **The earlier data came over:** "Copied: 230636 (p:29.41 GB) Propagated: 6313024 (p:940.81 GB)", against 938.6 GB in place at 00:43, before the pause. 53 %, "CV:956.81 GB/1.81 TB": about 0.85 TB left, 2 to 2.5 days at 15-18 GB per hour, plus the sleep on 12-25. Taking the data over needed about 3 hours from 01:44.
 - "ISSUES: bucket RESULT 26" (still the 12-22 12:36 failure). App 60373, rclone 60385: 0 errors, queue 307 + 8 (2.65 GB), all 4 cancelled uploads not sent yet are in the queue. APFS errors 0, no new smbfs timeout, "ignore NBT" 2, no stall. Uploads 76 a minute (load under 15, VPN on). Free 121.7 -> 117.1 GB. Clock not started.
+
+### 2026-12-24 05:43 check
+- "ISSUES: bucket RESULT 26" (still the 12-22 12:36 failure). Copying without a break, 55 %, "CV:995.35 GB/1.81 TB" (956.81 an hour ago): 17 GB newly copied (29.41 -> 46.46 GB) and 23 GB more taken over ("Propagated" 964.12 GB). About 0.81 TB left.
+- App 60373, rclone 60385: 0 errors, queue 515 + 8 (4.37 GB). Of 7 cancelled uploads not sent yet, the check lists 5: 4 in the queue; the fifth, bands/25f87, was sent at 05:43:51 ("upload succeeded try #1"). APFS errors 0, no new smbfs timeout, "ignore NBT" 2, no stall. Uploads 77 a minute (load under 15, VPN on). Free 117.1 -> 109.7 GB, nearly level since 05:20. Clock not started.
