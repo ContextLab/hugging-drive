@@ -2269,3 +2269,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-24 11:44 check
 - "ISSUES: bucket RESULT 26" (still the 12-22 12:36 failure). Copying without a break, 61 %, "CV:1.09 TB/1.81 TB", about 0.72 TB left. "Copied" 126.72 -> 146.06 GB: about 19 GB in the hour, in about 346,000 small files.
 - App 60373, rclone 60385: 0 errors, queue 623 + 8 (5.34 GB). Of 24 cancelled uploads not sent yet, the 5 the check lists are in the queue. APFS errors 0, no new smbfs timeout, "ignore NBT" 2, no stall. Uploads 76 a minute (load under 15, VPN on). Free 98.4 -> 97.0 GB. Clock not started.
+
+### 2026-12-24 12:43 check
+- "ISSUES: bucket RESULT 26" (still the 12-22 12:36 failure). Copying without a break, 61 %, "CV:1.11 TB/1.81 TB", about 0.70 TB left. "Copied" 146.06 -> 161.76 GB: about 16 GB in the hour.
+- App 60373, rclone 60385: 0 errors, queue 67 + 8 (0.64 GB), no cancelled upload left unsent. APFS errors 0, no new smbfs timeout, "ignore NBT" 2, no stall. Uploads 80 a minute (load under 15, VPN on). Free 97.0 -> 94.4 GB (low 90.2). Clock not started.
