@@ -102,8 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var model: AppModel?
 
     private var signals: [DispatchSourceSignal] = []
+    /// Opens the app again after a crash; none for demo runs and copies run outside an app bundle.
+    private static let crashWatch: CrashWatch? = {
+        guard Bundle.main.bundleURL.pathExtension == "app", !CommandLine.arguments.contains("--demo") else { return nil }
+        return CrashWatch(folder: DrivePaths.standard.root)
+    }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.crashWatch?.start(pid: getpid(), reopen: CrashWatch.openCommand(bundle: Bundle.main.bundleURL))
         // macOS 26 and later put a gray plate behind an app icon file that is not its
         // rounded-square shape. An icon set by the running app is shown in the Dock as given.
         NSApp.applicationIconImage = DriveArtwork.image(pixels: 1024)
@@ -119,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             // Not NSApp.terminate: that is refused while a sheet is open.
             source.setEventHandler {
+                Self.crashWatch?.quitting()
                 Self.quitEvenIfUnmountingStalls()
                 MainActor.assumeIsolated { Self.model?.finishUpdateOnQuit(); Self.model?.unmountAll() }
                 exit(0)
@@ -149,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Self.crashWatch?.quitting()
         Self.quitEvenIfUnmountingStalls()
         MainActor.assumeIsolated { Self.model?.finishUpdateOnQuit(); Self.model?.unmountAll() }
     }
