@@ -2203,3 +2203,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 22:43 check (2026-12-23), VPN paused, disk throttle off, 8 parallel uploads
 - "ISSUES: bucket RESULT 26" (still the 12:36 failure of 12-22). Copying, 44.06 %, "CV:904.63 GB/1.84 TB"; 12.0 GB in the hour, the slowest since 11:43 (32 thousand files, among them long session logs), about 0.94 TB left: near 1.9 days at the mean of the last three hours (21 GB), 2.2 at 18 GB. App 60373, rclone 60385: 0 errors; queue 26 + 8 (0.32 GB); 99 uploads cancelled and sent again, the one not sent yet is in the queue. Kernel APFS errors 0, no new smbfs timeout, "ignore NBT" 2. Free 35.4-39.9 GB (swap back to 5.7 GB), no stall, no pause. Clock not started.
 - Uploads did not hold the copy back: the queue was nearly empty at the check. Three minutes under 30 uploads (22:25, 22:34, 22:36) at load 2-5, probably for lack of files to send; the queue in those minutes was not recorded.
+
+### VPN back on (2026-12-23, about 23:04)
+- The user turned GlobalProtect on again; default route utun4 at 23:04:31. rclone's open connections stayed on Wi-Fi at first (10 of 10 at 23:04:31) and had moved by 23:07:11 (4 of 5 on the VPN address; PanGPS 38 % CPU from 23:06). Backup went on; no upload error besides the usual "context canceled"; no stall.
+- For the check the other way: count minutes from 23:07 with the VPN, 8 parallel uploads and a non-empty queue, against 88-89 a minute without it (20:47-21:43, at every load).
