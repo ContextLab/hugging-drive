@@ -53,6 +53,11 @@
 #     Asking for a name that is not in the folder (macOS asks for "._name" beside every file)
 #     also went through all its names, to compare their normal forms: now only through the
 #     names that are not in normal form themselves.
+# 11: uploads adapt to the connection. With a busy Mac and a VPN the connection fell to 140 KB/s;
+#     8 uploads shared it with two downloads that Time Machine's reads waited for, the share timed
+#     out and the backup failed (2026-12-24 19:29). A read waiting over 3 s for a download now
+#     puts all uploads but one back in the queue until it has its data. An upload under 100 kB/s
+#     halves how many run at once, one over 400 kB/s allows one more, up to --transfers.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
