@@ -2349,3 +2349,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 01:22 check-in: seventh failure, and a wait before retries
 - "Backup failed: BACKUP_FAILED_DISCONNECTED_DISK_IMAGE (70)" at 01:16:58, 11 min into copying: smbfs timeout 01:15:05, "failed to finish all transactions in sync() - Operation timed out(60)". Load 37-46, 0-2 uploads a minute. App started again 01:18:01; the quick fsck at 01:18:22 "succeeded with termination status: 0"; HealthCheckFsck since. Free 131 GB.
 - **Added to branch `adapt-uploads`:** `BackupRetry.waitsForConnection`: after a failed backup, with 1 GB or more unsent and under 2 MB/s leaving the Mac, the app waits before it starts the next one, at most an hour; the card says so and `backup-pace.log` gets a line. The rule's five cases passed when run on their own; app and core type-check; the XCTests and the suite are NOT run.
+
+### 2026-12-25 01:44 check: eighth failure
+- "Backup failed: BACKUP_FAILED_DISCONNECTED_NETWORK (26)" at 01:44:02, after 25 min in the disk check (never got to copying); app started again 01:46:04 (retry 2), HealthCheckFsck since 01:46:27. The 01:16 failure (70) was noted at 01:22.
+- Load 30-149 in the hour, uploads averaged 2 a minute at load >= 30, queue 2207 (18.51 GB), stopgap 1-3 uploads. rclone 0 errors, 4 smbfs timeouts, APFS lines still 1 (the one of 00:15), "ignore NBT" 2, no app crash. Free 127 GB. Clock not started.
