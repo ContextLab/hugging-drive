@@ -2320,3 +2320,6 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-24 20:46 check
 - "ISSUES: bucket RESULT 26;time machine reported a failure": the failure of 20:27:30, same as 19:29; nothing new since the app's restart at 20:28:03. HealthCheckFsck since 20:28 (not copying yet). 12 smbfs timeouts since 19:45, all APFS errors 0, "ignore NBT" 2, no app crash.
 - Load 45-86; in the 55 minutes at load >= 30: 3 uploads a minute (32 at load 15-30). rclone 0 errors, queue 1608 (13.49 GB; writers wait at about 23-25 GB). The stopgap moves between 1 and 4 uploads. Free 100.5 GB, two local snapshots (17:00, 19:53). The hourly check needs up to a few minutes at this load: run it in the background. Clock not started.
+
+### 2026-12-24 21:21 check-in
+- **Third failure tonight:** share gone 20:49:10 during HealthCheckFsck (record RESULT 26), app started it again 20:51:15 (retry 2). FindingChanges since 21:06. Load 116-167 (12 cores), 0-1 uploads a minute even with the stopgap at 1 upload: adapting uploads alone does not carry the backup through this load. Free 90.1 GB. Stall capture for rclone 28637 stopped (enough captures, each adds load); start it again after the update.
