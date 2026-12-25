@@ -178,6 +178,7 @@ swift test                # 88 integration tests (one needs a person and is skip
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 scripts/slow-connection-test.py "$(scripts/build-rclone.sh)"   # a read must get its data in time while uploads fill a very slow connection
+scripts/stop-backup-and-quit.sh        # before a suspend or tests: stop the backup cleanly, then quit the app
 sudo scripts/verify-backup-volume.sh   # read-only check (fsck_apfs -n) of the Time Machine backup volume; only while no backup runs
 scripts/pending-upload-restart-test.sh "$(scripts/build-rclone.sh)" /tmp/pending-test   # files left unsent by an rclone restart must read whole after upload (also QUIET=1, QUIET=list)
 ```
