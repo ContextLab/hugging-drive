@@ -1,0 +1,21 @@
+diff --git a/fs/fshttp/dialer.go b/fs/fshttp/dialer.go
+index c205ff5..547ce70 100644
+--- a/fs/fshttp/dialer.go
++++ b/fs/fshttp/dialer.go
+@@ -64,6 +64,16 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
+ 		return c, err
+ 	}
+ 
++	// Drop what is not sent yet when the connection is closed. The system
++	// would go on sending it, for a minute or more on a slow connection,
++	// after an upload was cancelled to make way for a download. A request
++	// that has its answer has nothing left to send.
++	if tc, ok := c.(*net.TCPConn); ok {
++		if err := tc.SetLinger(0); err != nil {
++			fs.Debugf(nil, "dialer: failed to set linger: %v", err)
++		}
++	}
++
+ 	if d.tclass != 0 {
+ 		// IPv6 addresses must have two or more ":"
+ 		if strings.Count(c.RemoteAddr().String(), ":") > 1 {

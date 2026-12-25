@@ -58,6 +58,9 @@
 #     out and the backup failed (2026-12-24 19:29). A read waiting over 3 s for a download now
 #     puts all uploads but one back in the queue until it has its data. An upload under 100 kB/s
 #     halves how many run at once, one over 400 kB/s allows one more, up to --transfers.
+# 12: a cancelled upload's connection was closed, but macOS went on sending what its buffer still
+#     held: seven cancelled uploads left 2.9 MB that took the connection from the read they had
+#     been cancelled for (scripts/slow-connection-test.py, 2026-12-25). Closing now drops it.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
@@ -97,7 +100,7 @@ for patch in "$root"/patches/rclone/*.patch; do
   git -C "$src" apply "$patch"
 done
 # The patched code's own tests, and the tests of the cache and the NFS server it changes.
-(cd "$src" && go test ./vfs/ ./vfs/vfscache/... ./cmd/serve/nfs/ >&2)
+(cd "$src" && go test ./vfs/ ./vfs/vfscache/... ./cmd/serve/nfs/ ./fs/fshttp/ >&2)
 (cd "$src" && go build -trimpath -ldflags "-s -X github.com/rclone/rclone/fs.Version=$release-hd" -o "$binary" .)
 echo "$want" > "$stamp"
 echo "$binary"

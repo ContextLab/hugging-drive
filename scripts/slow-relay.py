@@ -49,13 +49,16 @@ def accept(server, port):
     while True:
         a, _ = server.accept()
         b = socket.create_connection(("127.0.0.1", port))
+        # Set on the connection itself, or macOS grows it: 400 KB of each cancelled upload then
+        # still went through the relay's budget after its sender was gone.
+        for x in (a, b):
+            x.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
         for x, y in ((a, b), (b, a)):
             threading.Thread(target=pump, args=(x, y), daemon=True).start()
 
 
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-server.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)     # inherited: little can hide in the buffers
 server.bind(("127.0.0.1", int(sys.argv[1])))
 server.listen(64)
 threading.Thread(target=pace, daemon=True).start()
