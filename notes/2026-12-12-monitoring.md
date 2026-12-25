@@ -2444,3 +2444,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 
 ### 2026-12-25 12:44 check: still paused, not suspended yet
 - App closed, Time Machine idle, nothing mounted, no new failure or disk error; the last record is my stop, "BACKUP_CANCELED (22)". Free 88.0 GB. The "HOW TO RESUME" of 12:32 stands. New `scripts/stop-backup-and-quit.sh` for the next suspend.
+
+### 2026-12-25 13:44 check: still paused, no sleep seen yet
+- App closed on purpose, nothing mounted. Time Machine's own attempts at 13:18, 13:42 and 13:43 found the share closed ("Connection refused"): hd4455 is now RESULT 19, no longer my stop's 22. Expected while the app is closed; nothing was written. Attempts at 13:11 ended with 18 (destination not named in the lines read).
+- The three log watchers write. Free 86.8 GB. "HOW TO RESUME" of 12:32 stands, except that the RESULT on record is 19.
