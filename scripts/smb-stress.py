@@ -118,6 +118,22 @@ def serving():
     return {int(p) for p, c in re.findall(r"p(\d+)\nc(\S+)", out) if "smbd" in c or "samba" in c}
 
 
+def difference(got, want):
+    """How data read differs from the data written there: a short read, zeros or other bytes, and where."""
+    if got == want:
+        return "right"
+    if want.startswith(got):
+        return f"short: {len(got)} of {len(want)} bytes"
+    off = [k for k in range(0, len(want), 4096) if got[k:k + 4096] != want[k:k + 4096]]
+    zeros = sum(not any(got[k:k + 4096]) for k in off)
+    return f"{len(got)} of {len(want)} bytes, {len(off)} pages differ ({zeros} zero), first at +{off[0]}, last at +{off[-1]}"
+
+
+def stored(path, at, n):
+    with open(f"{share}/{os.path.basename(path)}", "rb") as f:
+        return os.pread(f.fileno(), n, at)
+
+
 def writer(i):
     rng = random.Random(i)
     text = base64.b64encode(os.urandom(6 << 20))        # 8 MiB of printable text
@@ -133,8 +149,12 @@ def writer(i):
                     os.pwrite(fd, text[at:at + n], at)
                     done[i] += n
                 os.fsync(fd)
-                if os.pread(fd, n, at) != text[at:at + n]:
+                got = os.pread(fd, n, at)
+                if got != text[at:at + n]:
                     errors.append((time.time(), i, "read back differs"))
+                    say(f"read back differs: {path} at {at}, {difference(got, text[at:at + n])};",
+                        "again, same handle:", difference(os.pread(fd, n, at), text[at:at + n]) + ";",
+                        "in the shared folder:", difference(stored(path, at, n), text[at:at + n]))
             finally:
                 os.close(fd)
         except OSError as e:
