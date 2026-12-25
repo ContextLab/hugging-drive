@@ -206,6 +206,8 @@ final class AppFlowTests: XCTestCase {
     func testTimeMachineCardSaysWhenTheAppWillGoOnByItself() {
         let now = Date()
         XCTAssertNil(DriveDetail.waitingLine(paused: false, retryAt: nil, now: now))
+        XCTAssertEqual(DriveDetail.waitingLine(paused: false, retryAt: now, waitsForConnection: true, now: now),
+                       "The last backup did not finish. The connection is very slow; trying again when it is faster.")
         XCTAssertEqual(DriveDetail.waitingLine(paused: false, retryAt: nil, damaged: true, now: now),
                        "Time Machine checked this backup, found it damaged and will not add to it. It needs a new backup.")
         XCTAssertEqual(DriveDetail.waitingLine(paused: true, retryAt: now.addingTimeInterval(300), now: now),
