@@ -2336,3 +2336,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - "Backup failed: BACKUP_FAILED_DISCONNECTED_NETWORK (26)" at 23:16:08, the share gone at the same moment, after 1 h 45 min of copying (347.43 GB of earlier data back, 7.79 GB new). Load 67-98 from 23:10 (python/Python ~90 processes), 0-3 uploads a minute since 23:00; one rclone download failed 23:13:45 (tcp read). Same pattern as the three before. App started it again 23:20:01; HealthCheckFsck. The stopgap was at 1-2 uploads.
 - The app thinned the 3 local snapshots 23:17:03-23:20:00: free 72.2 -> 163.8 GB, so they held about 92 GB (cache pieces and other programs' deleted or rewritten files; shares not measured).
 - To design with the fix: after repeated RESULT 26 failures with uploads near 0, wait to start the next backup until the connection gives enough again, instead of a new disk check each time.
+
+### 2026-12-24 23:44 check
+- "ISSUES: bucket RESULT 26;time machine reported a failure;rclone errors: 1": the failure of 23:16:08 and the failed download of 23:13:45, both noted at 23:20; nothing new since the app's restart 23:20:01. The disk check took under 3 min, FindingChanges since 23:23 (not copying yet).
+- Load 88-193 since 23:27, 0-2 uploads a minute, queue 2241 files (18.80 GB); stopgap at 1 upload (9 KB/s each at 23:36). APFS errors 0, smbfs timeouts 0, "ignore NBT" 2, no app crash. Free 162 GB. Clock not started.
