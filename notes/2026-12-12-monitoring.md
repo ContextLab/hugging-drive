@@ -2327,3 +2327,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-24 21:44 check
 - "ISSUES: bucket RESULT 26;time machine reported a failure": the third failure (20:49:16, already noted); none since the app's restart at 20:51:15. The disk check took 15 min, FindingChanges 24 min, Copying since 21:31: "CV:184.91 GB/1.87 TB" (10 %), mostly earlier data being taken over (tmutil bytes 0.63 GB).
 - Load fell from 167 (21:16) to 27-36; the stopgap went from 1 to 7 uploads 21:41-21:43 (766 KB/s each), so the speed is coming back; finished uploads still 3-7 a minute, queue 1785 (14.97 GB). rclone 0 errors, 2 smbfs timeouts (before the restart), APFS errors 0, "ignore NBT" 2, no app crash. Free 88.7 GB (lowest 83.7), three local snapshots. Clock not started.
+
+### 2026-12-24 22:44 check
+- "ISSUES: bucket RESULT 26" (record of the 20:49 failure; none since). Copying all hour, "CV:266.7 GB/1.87 TB" (14 %, was 185 GB); "Copied: 54403 (p:6.93 GB) Propagated: 855138 (p:259.77 GB)": about 0.9 TB of the 1.17 TB of earlier data still to come back.
+- Load 20-47; uploads averaged 12 a minute (load 15-30) and 4 (load >= 30), queue 1785 -> 2067 files (17.34 GB; writers wait at about 23 GB). The stopgap went to 8 uploads at 22:39 and down to 1 at 22:45 (15 KB/s each). rclone 0 errors, smbfs timeouts 0, APFS errors 0, "ignore NBT" 2, no app crash. Free 88.7 -> 79.5 GB. Clock not started.
