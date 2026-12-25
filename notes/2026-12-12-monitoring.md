@@ -2363,3 +2363,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - The attempt started 02:21:38 is still running: FindingChanges since 02:26:15 (78 min, against 22 min in the attempt before) and still moving (875,900 at 03:44:00, walking the home folder; backupd busy at 50-65 % CPU). RESULT 26 on record is from an earlier attempt.
 - Load falling (17 at 03:44, but >= 30 in 48 of 61 min), uploads 20-48 a minute since 03:20 with the stopgap at 8. Queue 1057 (8.87 GB, down from 16.04). No smbfs timeouts, rclone 0 errors, APFS lines still 1, "ignore NBT" 2, no new app or backupd crash.
 - Free 117.3 -> 99.9 GB in the hour, cause not looked into (4 local snapshots; rclone's cache 48.8 GB). Thinning by the app waits for no backup running. Clock not started.
+
+### 2026-12-25 04:44 check: copying, no new failure
+- Attempt of 02:21:38 still running: FindingChanges 95 min, Copying since 04:01:05, "CV:185.67 GB/1.86 TB" (10 %): 182.66 GB taken over from earlier attempts, 4.32 GB new. RESULT 26 on record is from an earlier attempt.
+- Load mostly 15-30; uploads up to 65 a minute, but 4-6 since 04:27; stopgap at 6. Queue 1699 (14.25 GB, up from 8.87 with the new copying). 14 uploads cancelled because the file changed; all 14 checked by name and in the queue. rclone 0 errors, no smbfs timeouts, APFS lines still 1, "ignore NBT" 2, no new crash.
+- Free 99.9 -> 96.2 GB. Clock not started.
