@@ -2340,3 +2340,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-24 23:44 check
 - "ISSUES: bucket RESULT 26;time machine reported a failure;rclone errors: 1": the failure of 23:16:08 and the failed download of 23:13:45, both noted at 23:20; nothing new since the app's restart 23:20:01. The disk check took under 3 min, FindingChanges since 23:23 (not copying yet).
 - Load 88-193 since 23:27, 0-2 uploads a minute, queue 2241 files (18.80 GB); stopgap at 1 upload (9 KB/s each at 23:36). APFS errors 0, smbfs timeouts 0, "ignore NBT" 2, no app crash. Free 162 GB. Clock not started.
+
+### 2026-12-25 00:44 check: fifth and sixth failure
+- "Backup failed: BACKUP_FAILED_DISCONNECTED_NETWORK (26)" at 00:04:17 and 00:15:43 (in the disk check), at load 30-90 and 0-3 uploads a minute. App started again 00:04:17 and 00:17:46 (retry 2); HealthCheckFsck 00:20-00:36, FindingChanges since 00:37. rclone 0 errors, 2 smbfs timeouts, "ignore NBT" 2, no app crash.
+- **First APFS line since the captures began:** 00:15:43.142 "spaceman_alloc:7738: disk15s1 Failed to set bits for allocation 229459082:1: 6". Error 6 is "Device not configured": it came in the same instant as the disk image losing its disk ("IO returned an error for command -6"), so it is a write refused because the disk was gone, not a sign of damage by itself. After it "fsck succeeded with termination status: 0" (00:20:34) and Time Machine's own check let the backup go on. A full fsck_apfs of the set is still to be done when idle. The count of APFS errors is 1 from now on.
+- Load down to 25 at 00:45, uploads 16 a minute, stopgap at 6 (1.1 MB/s each); queue 2274 (19.08 GB). Free 149 GB. Clock not started.
