@@ -2415,3 +2415,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 10:17: uploads that make way for reads, tested end to end (branch adapt-uploads, local)
 - New `scripts/slow-connection-test.py` (rclone serve s3 behind `slow-relay.py`, 200 KB/s for everything, 8 uploads, then a 2 MB read; limit 45 s set before the first run). Installed rclone (patches 1-10): 123 s, FAIL. Patch 11 alone: 65-67 s, FAIL: the 7 cancelled uploads' closed connections (FIN_WAIT_1) still held 2,888,493 bytes that macOS went on sending. New patch 12 (SO_LINGER 0 on rclone's connections) + a relay that no longer buffers 400 KB a connection: **36 s, PASS**, all 24 written files whole. (The 65-67 s were with the old relay.)
 - Go tests of vfs, vfscache, downloaders, writeback, serve/nfs and fs/fshttp: all ok with 12 patches. Still to run: XCTests, a real crash of the app, full suite. crash-reopen is merged into adapt-uploads.
+
+### 2026-12-25 10:44 check: app still quit on purpose, full suite running
+- **Samba fix found:** smb-stress at 128 credits, 9 s stalls every 16 s, 90 s, runs alternating: receive buffer 1277120 broke the connection in 3 of 5 runs, 7340032 in 0 of 5, same speed, no wrong data. ShareServer now writes `socket options = TCP_NODELAY SO_RCVBUF=7340032`; testShareLimitsWhatTheMacMaySendUnanswered failed before it. The one "read back differs" was with 64 credits, which is not used; still not explained.
+- Full suite on adapt-uploads (all fixes) since 10:38:39: 37 tests passed so far, none failed. No APFS lines since 09:44, no backup running.
+- Free 101 GB (09:55) -> 46.7 GB (10:43). My leftovers were 2.7 GB (removed) and a few GB of build cache; the rest is not explained. Local snapshots 06:29 and 10:41.
