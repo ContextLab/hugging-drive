@@ -2388,3 +2388,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Attempt of 06:25:46: FindingChanges took 131 min (06:29:15-08:40:30), Copying since: "CV:29.49 GB/1.84 TB" (2 %), 31.47 GB taken over, 0.35 GB new. RESULT 26 on record is the 06:21 failure.
 - Load >= 30 in 52 of 61 min (90 at 08:26), 21 at 08:44; 25-35 uploads a minute since 08:32, stopgap at 8. Queue 960 (8.05 GB, down from 12.60). 7 uploads cancelled because the file changed, all 7 in the queue. No smbfs timeouts or reconnects, "ignore NBT" still 5, rclone 0 errors, APFS lines still 1, no crash.
 - Free 116.2 GB; it dipped to 95.6 at 08:20 and was back at 120.4 by 08:30 (not looked into). Clock not started.
+
+### 2026-12-25 09:38: backup stopped on purpose, test window while the user is still here
+- The user (before 09:37): "I may have a few additional hours if that's useful"; then "Maybe roughly 4 hours from now?" = suspend at about 13:40. So the fixes are tested and installed BEFORE the suspend, not after the wake.
+- 09:38:09 `tmutil stopbackup` (9.36 GB new in this attempt), idle after 2 s; app quit 09:38:44 after 2 s; rclone gone, nothing mounted, no image attached. 8 uploads running and 1537 waiting at 09:37 stay in the cache and go up at the next start. Stopgap `adapt-transfers.sh` stopped.
+- If context is lost: the app is QUIT ON PURPOSE; open it again once tests end (`open -g -a "Hugging Drive"`). Order: smb-stress with a small receive buffer (does it fail with today's limits?), lower credits; patched rclone tests; throttled-connection test; XCTests; merge adapt-uploads + crash-reopen; full suite; install; restart `RCLONE_PID` in the state file and stall capture.
