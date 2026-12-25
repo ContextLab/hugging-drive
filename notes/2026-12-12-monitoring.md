@@ -2397,3 +2397,17 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 09:44 check: app quit on purpose, tests running
 - No failure between 08:43 and the stop at 09:38; no APFS or smbfs timeout lines, "ignore NBT" still 5, rclone 0 errors, no crash. The smbfs reconnect lines at 09:38:16, 09:41:14 and 09:43:26 come with the stop and the ends of test runs. 1590 cache files unsent, kept for the next start. Load down to 4.8, free 94 GiB.
 - smb-stress, 120 s, 9 s stalls every 18 s, today's limits: 5.0 GB written, 0 errors, no NBT line: not reproduced this way. Next run holds the server's receive buffer at 1,277,120 bytes, the size seen on the live share. Suspend now expected about 14:00.
+
+### 2026-12-25 09:39-10:01: Samba tests (smb-stress, one run each)
+|credits, receive buffer|stall|GB, seconds|result|
+|-|-|-|-|
+|128 (today), macOS sizes it|9 s|5.0, 120|no error|
+|128, 1277120 (live size)|9 s|4.2, 120|"ignore NBT[0x4B]", connection replaced, 7 errors|
+|128, 1277120, repeat|9 s|10.3, 120|no error|
+|64 / 32 / 16, 1277120|9 s|1.3 / 1.1 / 0.7, 120|no error|
+|64, 6291456|9 s|1.0, 120|**1 "read back differs"**|
+|64, 6291456|20 s|0.6, 120|no error|
+|128 / 64 / 64 + 6291456|none|2.5 / 0.4 / 0.6, 45|no error; slowest round 6 / 26 / 23 s|
+- The failure is real but not in every run (1 of 2), so one clean run proves nothing. 64 credits is 4-6 times slower without any stall: not a good fix.
+- **"read back differs" is not explained yet.** Each writer has its own files and a byte at one place always has the same value, so it is a short read, zeros or foreign bytes. smb-stress now prints which, and what the shared folder holds. No Samba setting changes before this is known; whether 128 credits can do it too is unknown.
+- Next candidate: 128 credits with a larger fixed receive buffer (what is on the way then fits), several runs each.
