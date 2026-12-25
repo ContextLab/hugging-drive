@@ -2420,3 +2420,10 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - **Samba fix found:** smb-stress at 128 credits, 9 s stalls every 16 s, 90 s, runs alternating: receive buffer 1277120 broke the connection in 3 of 5 runs, 7340032 in 0 of 5, same speed, no wrong data. ShareServer now writes `socket options = TCP_NODELAY SO_RCVBUF=7340032`; testShareLimitsWhatTheMacMaySendUnanswered failed before it. The one "read back differs" was with 64 credits, which is not used; still not explained.
 - Full suite on adapt-uploads (all fixes) since 10:38:39: 37 tests passed so far, none failed. No APFS lines since 09:44, no backup running.
 - Free 101 GB (09:55) -> 46.7 GB (10:43). My leftovers were 2.7 GB (removed) and a few GB of build cache; the rest is not explained. Local snapshots 06:29 and 10:41.
+
+### 2026-12-25 11:02: 14988bf installed, backup running again
+- Merged adapt-uploads (with crash-reopen): suite 88 tests, 1 skipped (administrator password), 0 failures (10:38-10:46). Installed 10:50:04, share up after 332 s. RESULT 19 on record = Time Machine's own attempt at about 10:41 while the app was quit on purpose.
+- Real app: normal quit 10:55:38, still closed 15 s later; `kill -SEGV` 10:56:05, open again within 1 s (pid 85855; report HuggingDrive-2026-12-25-105607.ips is this test), share up again 11:00:16. The cause of the SwiftUI crash of 12-24 is still unknown.
+- App started the backup 11:00:18; quick fsck 11:01:29 status 0; HealthCheckFsck at 11:02. The live connection has the 7,340,032-byte receive buffer. rclone 85875, 8 uploads, queue 972. Free 73 GB.
+- Merged worktrees and branches removed; stopgap `adapt-transfers.sh` and the crash watcher are stopped and not needed. Suspend at about 14:00: stop the backup first (`tmutil stopbackup`, then quit the app or it starts again), and say when it is safe.
+- Left: cause of "read back differs" at 64 credits; full fsck_apfs of the set (user's password); does the backup now live through high load?
