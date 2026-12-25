@@ -2383,3 +2383,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 07:44 check: no new failure
 - Attempt of 06:25:46 still in FindingChanges since 06:29:15 (75 min; the last one took 95 min), 765,368 events at 07:44:13, average 581 a second. RESULT 26 on record is the 06:21 failure.
 - Load >= 30 in 53 of 61 min, peak seen 109, then 0-1 uploads a minute; 34 at 07:44. Queue 1502 (12.60 GB, down from 17.06). No smbfs timeouts or reconnects, "ignore NBT" still 5, rclone 0 errors, APFS lines still 1, no crash. Free 121.5 GB (138.7 an hour ago). Clock not started.
+
+### 2026-12-25 08:44 check: copying again, no new failure
+- Attempt of 06:25:46: FindingChanges took 131 min (06:29:15-08:40:30), Copying since: "CV:29.49 GB/1.84 TB" (2 %), 31.47 GB taken over, 0.35 GB new. RESULT 26 on record is the 06:21 failure.
+- Load >= 30 in 52 of 61 min (90 at 08:26), 21 at 08:44; 25-35 uploads a minute since 08:32, stopgap at 8. Queue 960 (8.05 GB, down from 12.60). 7 uploads cancelled because the file changed, all 7 in the queue. No smbfs timeouts or reconnects, "ignore NBT" still 5, rclone 0 errors, APFS lines still 1, no crash.
+- Free 116.2 GB; it dipped to 95.6 at 08:20 and was back at 120.4 by 08:30 (not looked into). Clock not started.
