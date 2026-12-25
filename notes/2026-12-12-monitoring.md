@@ -2427,3 +2427,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - App started the backup 11:00:18; quick fsck 11:01:29 status 0; HealthCheckFsck at 11:02. The live connection has the 7,340,032-byte receive buffer. rclone 85875, 8 uploads, queue 972. Free 73 GB.
 - Merged worktrees and branches removed; stopgap `adapt-transfers.sh` and the crash watcher are stopped and not needed. Suspend at about 14:00: stop the backup first (`tmutil stopbackup`, then quit the app or it starts again), and say when it is safe.
 - Left: cause of "read back differs" at 64 credits; full fsck_apfs of the set (user's password); does the backup now live through high load?
+
+### 2026-12-25 11:44 check: first hour on 14988bf, clean
+- Backup of 11:00:18: HealthCheckFsck 11 min, FindingChanges 10 min (131 min this morning under load), Copying since 11:23:27: "CV:200.09 GB/1.87 TB" (11 %), 197.9 GB taken over, 2.24 GB new. RESULT 19 on record = the attempt at about 10:41 with the app quit on purpose.
+- No smbfs timeouts or reconnects, "ignore NBT" still 5 (none since the install), APFS lines still 1, rclone 0 errors, no crash but the one made on purpose. Load mostly 8-13, 57 uploads a minute; queue 1209 (10.14 GB). 23 uploads cancelled because the file changed: 20 sent again, 3 in the queue.
+- No "uploads at once" or "a read waits" lines yet: the new adapting has not been needed at this load, so it is NOT tried on the real drive. Free 78.5 GB. Clock not started. Suspend at about 14:00.
