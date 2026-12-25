@@ -38,6 +38,8 @@ final class AppModel: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "lastUpdateCheck") }
     }
     @Published var retryAt: [String: Date] = [:]
+    /// Drives whose failed backup waits for a faster connection (`BackupRetry.waitsForConnection`).
+    @Published var slowConnection: Set<String> = []
     @Published var lastBackup: [String: Date] = [:]        // when Time Machine last finished a backup to the drive
     @Published var damaged: Set<String> = []              // Time Machine found the drive's backup damaged          // when a backup that did not finish goes again
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
@@ -434,6 +436,7 @@ final class AppModel: ObservableObject {
                 if status.phase == "Copying" { retries[id] = 0 }
             }
             retryAt[id] = nil
+            slowConnection.remove(id)
             return
         }
         // A backup stopped by the restart into an update goes on once its disk is served again,
@@ -462,6 +465,16 @@ final class AppModel: ObservableObject {
         // A start takes a moment to show up in Time Machine's record: do not start twice.
         let next = max(at, (lastStart[id] ?? .distantPast).addingTimeInterval(BackupRetry.delays[0]))
         retryAt[id] = next
+        if Date() >= next, let status = uploads[id], let failedAt = seenRunning[id] ?? record.attempts.last,
+           BackupRetry.waitsForConnection(unsentBytes: status.unsentBytes, bytesPerSecond: status.bytesPerSecond,
+                                          failedAt: failedAt) {
+            if slowConnection.insert(id).inserted {
+                PaceLog.write(to: store.paths.logs.appendingPathComponent("backup-pace.log"),
+                              "next backup waits for the connection: \(status.unsentBytes / 1_000_000) MB unsent, \(Int((status.bytesPerSecond ?? 0) / 1000)) kB/s")
+            }
+            return
+        }
+        slowConnection.remove(id)
         if Date() >= next {
             retries[id, default: 0] += 1
             startBackup(drive, reason: "retry \(retries[id] ?? 0)")

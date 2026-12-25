@@ -376,7 +376,8 @@ struct DriveDetail: View {
 
     /// Why no backup runs right now, when the app will start one by itself.
     static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, uploads: UploadStatus? = nil,
-                            resumeBytes: Int64 = 0, freeBytes: Int64? = nil, now: Date = Date()) -> String? {
+                            resumeBytes: Int64 = 0, freeBytes: Int64? = nil,
+                            waitsForConnection: Bool = false, now: Date = Date()) -> String? {
         if damaged {
             return "Time Machine checked this backup, found it damaged and will not add to it. It needs a new backup."
         }
@@ -388,6 +389,9 @@ struct DriveDetail: View {
             return pausedLine(unsentBytes: uploads?.unsentBytes, resumeBytes: resumeBytes, bytesPerSecond: uploads?.bytesPerSecond)
         }
         guard let retryAt else { return nil }
+        if waitsForConnection {
+            return "The last backup did not finish. The connection is very slow; trying again when it is faster."
+        }
         if retryAt <= now.addingTimeInterval(5) { return "The last backup did not finish. Trying again now." }
         return "The last backup did not finish. Trying again at \(retryAt.formatted(date: .omitted, time: .shortened))."
     }
@@ -399,7 +403,8 @@ struct DriveDetail: View {
                                           damaged: model.damaged.contains(drive.id), uploads: model.uploads[drive.id],
                                           resumeBytes: Int64(Double(model.cacheFits[drive.id]?.limitBytes ?? Int64(drive.cacheLimitGB) * 1_000_000_000)
                                                              * DiskGuard.resumeFraction),
-                                          freeBytes: model.freeBytes) {
+                                          freeBytes: model.freeBytes,
+                                          waitsForConnection: model.slowConnection.contains(drive.id)) {
             return waiting
         }
         if drive.backup == nil {

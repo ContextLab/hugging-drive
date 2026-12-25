@@ -78,6 +78,18 @@ public enum BackupRetry {
         return last.addingTimeInterval(delay(afterRetries: retries))
     }
 
+    /// Whether a backup that failed should wait before it is started again because what is left
+    /// to send hardly leaves the Mac. Time Machine reads its disk from the bucket too, and gives
+    /// up when a read takes minutes; each new start then costs a disk check and loses the work in
+    /// progress (seven failures on 2026-12-24, with the Mac busy and a VPN on). While it waits,
+    /// uploads have the connection to themselves. After an hour it is tried all the same.
+    /// `bytesPerSecond` is nil while nothing leaves, or too little time has passed to tell.
+    public static func waitsForConnection(unsentBytes: Int64, bytesPerSecond: Double?, failedAt: Date,
+                                          now: Date = Date()) -> Bool {
+        unsentBytes >= 1_000_000_000 && (bytesPerSecond ?? 0) < 2_000_000
+            && now.timeIntervalSince(failedAt) < 3600
+    }
+
     /// Whether a backup the app stopped itself, to restart into an update, may be started again
     /// now. Time Machine's record is not asked whether that attempt failed: backupd can give a
     /// slow cancel up and exit without writing anything (2026-12-16 23:51), and the record then

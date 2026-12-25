@@ -1,0 +1,310 @@
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index 2520cd9..e938060 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -1554,7 +1554,14 @@ func (item *Item) readAt(b []byte, off int64) (n int, err error) {
+ 	}
+ 	defer item.mu.Unlock()
+ 
+-	err = item._ensure(off, int64(len(b)))
++	// Uploads make way for a read that waits long for its download.
++	if want := (ranges.Range{Pos: off, Size: min(int64(len(b)), item.info.Size-off)}); want.Size > 0 && !item.info.Rs.Present(want) {
++		readDone := item.c.writeback.ReadWaits()
++		err = item._ensure(off, int64(len(b)))
++		readDone()
++	} else {
++		err = item._ensure(off, int64(len(b)))
++	}
+ 	if err != nil {
+ 		return 0, err
+ 	}
+diff --git a/vfs/vfscache/writeback/writeback.go b/vfs/vfscache/writeback/writeback.go
+index d260c0e..a3e9436 100644
+--- a/vfs/vfscache/writeback/writeback.go
++++ b/vfs/vfscache/writeback/writeback.go
+@@ -17,6 +17,11 @@ import (
+ 
+ const (
+ 	maxUploadDelay = 5 * time.Minute // max delay between upload attempts
++
++	readGrace    = 3 * time.Second // a read waiting longer than this for a download makes uploads yield
++	slowRate     = 100_000         // bytes/s; an upload slower than this halves the uploads run at once
++	fastRate     = 400_000         // bytes/s; an upload faster than this allows one more
++	rateMinBytes = 1 << 20         // smaller files say nothing about the speed of the connection
+ )
+ 
+ // PutFn is the interface that item provides to store the data
+@@ -41,6 +46,13 @@ type WriteBack struct {
+ 	backlog int64                     // bytes of the items in lookup: waiting to upload or uploading
+ 	drained *sync.Cond                // signalled (on mu) when backlog falls, limit changes or ctx ends
+ 	limit   int64                     // writers wait while backlog is over this (--vfs-write-backlog); negative: off
++
++	parallel   int           // uploads to run at once by their speed, at most --transfers; 0: --transfers
++	parallelAt time.Time     // when parallel was last lowered
++	readsLate  int           // reads that have waited longer than readGrace for a download
++	readGrace  time.Duration // see the constants of the same names
++	slowRate   float64
++	fastRate   float64
+ }
+ 
+ // New make a new WriteBack
+@@ -52,6 +64,10 @@ func New(ctx context.Context, opt *vfscommon.Options) *WriteBack {
+ 		items:  writeBackItems{},
+ 		lookup: make(map[Handle]*writeBackItem),
+ 		opt:    opt,
++
++		readGrace: readGrace,
++		slowRate:  slowRate,
++		fastRate:  fastRate,
+ 	}
+ 	wb.drained = sync.NewCond(&wb.mu)
+ 	wb.limit = int64(opt.WriteBacklog)
+@@ -64,6 +80,119 @@ func New(ctx context.Context, opt *vfscommon.Options) *WriteBack {
+ 	return wb
+ }
+ 
++// Parallel returns how many uploads may run at once at the speed
++// uploads have had, leaving out reads that wait.
++func (wb *WriteBack) Parallel() int {
++	wb.mu.Lock()
++	defer wb.mu.Unlock()
++	return wb._parallel()
++}
++
++// call with lock held
++func (wb *WriteBack) _parallel() int {
++	transfers := max(fs.GetConfig(wb.ctx).Transfers, 1)
++	if wb.parallel == 0 || wb.parallel > transfers {
++		return transfers
++	}
++	return wb.parallel
++}
++
++// _slots returns how many uploads may run at once now.
++//
++// call with lock held
++func (wb *WriteBack) _slots() int {
++	if wb.readsLate > 0 {
++		return 1
++	}
++	return wb._parallel()
++}
++
++// _adapt sets the uploads to run at once after one of size bytes that
++// began at started.
++//
++// On a connection that gives little, many uploads only take it from each
++// other and from downloads. Uploads that ran beside the one that lowered
++// the number don't lower it again.
++//
++// call with lock held
++func (wb *WriteBack) _adapt(size int64, started time.Time) {
++	if size < rateMinBytes {
++		return
++	}
++	now := wb._parallel()
++	rate := float64(size) / max(time.Since(started).Seconds(), 1e-6)
++	switch {
++	case rate < wb.slowRate && now > 1 && started.After(wb.parallelAt):
++		wb.parallel = now / 2
++		wb.parallelAt = time.Now()
++	case rate > wb.fastRate && now < fs.GetConfig(wb.ctx).Transfers:
++		wb.parallel = now + 1
++	default:
++		return
++	}
++	fs.Infof(nil, "vfs cache: upload went at %.0f kB/s: uploads at once %d -> %d", rate/1000, now, wb.parallel)
++}
++
++// ReadWaits is called when a read starts to wait for a download, and the
++// function it returns when the wait ends.
++//
++// Someone waits for a read; nobody waits for an upload. So when a read
++// has waited longer than readGrace, all uploads but the one started first
++// are cancelled and queued again, and only one runs at a time until no
++// such read is left. That one goes on so that writers waiting for the
++// backlog to fall are never stopped for good.
++func (wb *WriteBack) ReadWaits() (done func()) {
++	var late, ended bool // protected by wb.mu
++	timer := time.AfterFunc(wb.readGrace, func() {
++		wb.mu.Lock()
++		defer wb.mu.Unlock()
++		if ended {
++			return
++		}
++		late = true
++		wb.readsLate++
++		if wb.readsLate == 1 {
++			wb._yield()
++		}
++	})
++	return func() {
++		timer.Stop()
++		wb.mu.Lock()
++		defer wb.mu.Unlock()
++		if ended {
++			return
++		}
++		ended = true
++		if late {
++			wb.readsLate--
++			if wb.readsLate == 0 {
++				wb._resetTimer()
++			}
++		}
++	}
++}
++
++// _yield cancels all uploads but the one started first. upload queues
++// them again.
++//
++// call with lock held
++func (wb *WriteBack) _yield() {
++	var first *writeBackItem
++	for _, wbItem := range wb.lookup {
++		if wbItem.uploading && (first == nil || wbItem.started.Before(first.started)) {
++			first = wbItem
++		}
++	}
++	n := 0
++	for _, wbItem := range wb.lookup {
++		if wbItem.uploading && wbItem != first && wbItem.cancel != nil {
++			wbItem.cancel()
++			n++
++		}
++	}
++	fs.Infof(nil, "vfs cache: a read waits for a download: %d uploads put back in the queue", n)
++}
++
+ // Backlog returns the bytes waiting to upload or uploading.
+ func (wb *WriteBack) Backlog() int64 {
+ 	wb.mu.Lock()
+@@ -183,6 +312,7 @@ type writeBackItem struct {
+ 	putFn     PutFn              // To write the object data
+ 	tries     int                // number of times we have tried to upload
+ 	delay     time.Duration      // delay between upload attempts
++	started   time.Time          // when the upload in progress began
+ }
+ 
+ // A writeBackItems implements a priority queue by implementing
+@@ -496,6 +626,7 @@ func (wb *WriteBack) upload(ctx context.Context, wbItem *writeBackItem) {
+ 		wb.items._update(wbItem, time.Now().Add(wbItem.delay))
+ 	} else {
+ 		fs.Infof(wbItem.name, "vfs cache: upload succeeded try #%d", wbItem.tries)
++		wb._adapt(wbItem.size, wbItem.started)
+ 		// show that we are done with the item
+ 		wb._delItem(wbItem)
+ 	}
+@@ -554,7 +685,7 @@ func (wb *WriteBack) processItems(ctx context.Context) {
+ 	for wbItem := wb._peekItem(); wbItem != nil; wbItem = wb._peekItem() {
+ 		// If reached transfer limit stop the timer - it will be
+ 		// restarted when an upload finishes
+-		if wb.uploads >= fs.GetConfig(wb.ctx).Transfers {
++		if wb.uploads >= wb._slots() {
+ 			fs.Debugf(wbItem.name, "vfs cache: delaying writeback as --transfers exceeded")
+ 			resetTimer = false
+ 			break
+@@ -567,6 +698,7 @@ func (wb *WriteBack) processItems(ctx context.Context) {
+ 		wbItem = wb._popItem()
+ 		//fs.Debugf(wbItem.name, "uploading = true %p item %p", wbItem, wbItem.item)
+ 		wbItem.uploading = true
++		wbItem.started = time.Now()
+ 		wb.uploads++
+ 		newCtx, cancel := context.WithCancel(ctx)
+ 		wbItem.cancel = cancel
+diff --git a/vfs/vfscache/writeback/writeback_test.go b/vfs/vfscache/writeback/writeback_test.go
+index bfa4867..fb5113e 100644
+--- a/vfs/vfscache/writeback/writeback_test.go
++++ b/vfs/vfscache/writeback/writeback_test.go
+@@ -843,3 +843,91 @@ func TestWriteBackWaitBacklog(t *testing.T) {
+ 		t.Fatal("writer still waiting after its context ended")
+ 	}
+ }
++
++// startUploads queues n files of size bytes and waits until all upload.
++func startUploads(t *testing.T, wb *WriteBack, n int, size int64) (pis []*putItem) {
++	for i := range n {
++		pi := newPutItem(t)
++		wb.Add(0, fmt.Sprintf("file%d", i), size, true, pi.put)
++		<-pi.started
++		pis = append(pis, pi)
++	}
++	return pis
++}
++
++// uploadsBecome waits until n uploads are in progress.
++func uploadsBecome(t *testing.T, wb *WriteBack, n int) {
++	t.Helper()
++	require.Eventually(t, func() bool {
++		inProgress, _ := wb.Stats()
++		return inProgress == n
++	}, 5*time.Second, 10*time.Millisecond, "uploads in progress never became %d", n)
++}
++
++// While a read waits long for a download, one upload goes on (the one
++// started first) and the others give up their share of the connection.
++// They start again when the read has its data.
++func TestWriteBackYieldsToWaitingRead(t *testing.T) {
++	wb, cancel := newTestWriteBack(t)
++	defer cancel()
++	wb.readGrace = 100 * time.Millisecond
++	n := fs.GetConfig(wb.ctx).Transfers
++	require.Greater(t, n, 1)
++	pis := startUploads(t, wb, n, 10)
++
++	// A read that has its data soon changes nothing.
++	wb.ReadWaits()()
++	time.Sleep(200 * time.Millisecond)
++	uploadsBecome(t, wb, n)
++
++	first, second := wb.ReadWaits(), wb.ReadWaits()
++	uploadsBecome(t, wb, 1)
++	time.Sleep(300 * time.Millisecond) // longer than the write back delay
++	uploadsBecome(t, wb, 1)
++	pis[0].mu.Lock()
++	assert.True(t, pis[0].running, "the upload started first was cancelled")
++	pis[0].mu.Unlock()
++
++	// Still one while another read waits.
++	first()
++	time.Sleep(200 * time.Millisecond)
++	uploadsBecome(t, wb, 1)
++	second()
++	second() // a second call does nothing
++	uploadsBecome(t, wb, n)
++}
++
++// Slow uploads make fewer run at once, never under one; fast ones bring
++// the number back up to --transfers.
++func TestWriteBackAdaptsToSpeed(t *testing.T) {
++	wb, cancel := newTestWriteBack(t)
++	defer cancel()
++	n := fs.GetConfig(wb.ctx).Transfers
++	require.Equal(t, n, wb.Parallel())
++	const size = 2 << 20
++
++	wb.slowRate, wb.fastRate = 1<<40, 1<<41 // whatever the speed, slow
++	pis := startUploads(t, wb, n, size)
++	for _, pi := range pis {
++		pi.finish(nil)
++	}
++	uploadsBecome(t, wb, 0)
++	assert.Equal(t, n/2, wb.Parallel(), "uploads that ran together count once")
++	for range 4 {
++		startUploads(t, wb, 1, size)[0].finish(nil)
++		uploadsBecome(t, wb, 0)
++	}
++	assert.Equal(t, 1, wb.Parallel())
++
++	// Small files say nothing about the speed.
++	wb.slowRate, wb.fastRate = 0, 1
++	startUploads(t, wb, 1, 100)[0].finish(nil)
++	uploadsBecome(t, wb, 0)
++	assert.Equal(t, 1, wb.Parallel())
++
++	for range n + 2 {
++		startUploads(t, wb, 1, size)[0].finish(nil)
++		uploadsBecome(t, wb, 0)
++	}
++	assert.Equal(t, n, wb.Parallel())
++}

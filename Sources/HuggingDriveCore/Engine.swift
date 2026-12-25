@@ -442,6 +442,9 @@ public final class DriveEngine {
             // across an rclone restart.
             "--nfs-cache-type", "disk",
             "--vfs-write-back", "\(writeBackSeconds)s",
+            // The most uploads at once; rclone runs fewer on a slow connection or while a read
+            // waits for a download (patches/rclone/11-vfs-uploads-adapt.patch).
+            "--transfers", "8",
             "--cache-dir", paths.cache(for: drive).path,
             "--log-file", paths.log(for: drive).path, "--log-level", "INFO",
             // At INFO rclone logs every write it queues: 1 GB in the first day of a backup.

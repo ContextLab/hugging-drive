@@ -119,6 +119,22 @@ final class SupervisorTests: XCTestCase {
         XCTAssertFalse(BackupRetry.resumesAfterRestart(record: damaged, running: false, pausedByApp: false, thinning: false))
     }
 
+    /// Seven backups failed in one evening (2026-12-24) because each was started into a connection
+    /// that gave 0-3 uploads a minute. The next one waits for the connection, but not for ever.
+    func testAFailedBackupWaitsForTheConnection() {
+        let failed = Self.lastAttempt, soon = failed.addingTimeInterval(120)
+        let gb: Int64 = 1_000_000_000
+        // 19 GB waiting: at 30 KB/s, or with nothing leaving at all, wait; at 10 MB/s go on.
+        XCTAssertTrue(BackupRetry.waitsForConnection(unsentBytes: 19 * gb, bytesPerSecond: 30_000, failedAt: failed, now: soon))
+        XCTAssertTrue(BackupRetry.waitsForConnection(unsentBytes: 19 * gb, bytesPerSecond: nil, failedAt: failed, now: soon))
+        XCTAssertFalse(BackupRetry.waitsForConnection(unsentBytes: 19 * gb, bytesPerSecond: 10_000_000, failedAt: failed, now: soon))
+        // Little is waiting: the connection keeps up, whatever its speed.
+        XCTAssertFalse(BackupRetry.waitsForConnection(unsentBytes: gb / 2, bytesPerSecond: nil, failedAt: failed, now: soon))
+        // After an hour the backup is tried all the same.
+        XCTAssertFalse(BackupRetry.waitsForConnection(unsentBytes: 19 * gb, bytesPerSecond: nil, failedAt: failed,
+                                                      now: failed.addingTimeInterval(3600)))
+    }
+
     func testAFailedBackupIsTriedAgainLaterEachTime() {
         let failed = DestinationRecord(lastResult: 26, attempts: [Self.lastAttempt.addingTimeInterval(-60), Self.lastAttempt],
                                        completed: [], automatic: true)

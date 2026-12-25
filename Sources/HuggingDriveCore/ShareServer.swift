@@ -80,6 +80,11 @@ public final class ShareServer {
     /// alone was not enough there.
     public static let maxCredits = 128
     public static let maxWriteBytes = 1_048_576
+    /// The receive buffer of a connection to the share. Left to itself, macOS sizes it by the speed
+    /// (1.3 MB on the live share, 4 MB at most), so the 8 MB above did not fit and the fault came
+    /// back on 2026-12-25 (05:39, 06:20). In smb-stress.py with 9 s stalls the connection broke in
+    /// 4 of 7 runs at 1.3 MB and in none of 5 at 7 MB (macOS allows 8 MB, its own share included).
+    public static let receiveBufferBytes = 7_340_032
 
     var configuration: String {
         let d = directory.path
@@ -106,6 +111,7 @@ public final class ShareServer {
           server min protocol = SMB3
           smb2 max credits = \(Self.maxCredits)
           smb2 max write = \(Self.maxWriteBytes)
+          socket options = TCP_NODELAY SO_RCVBUF=\(Self.receiveBufferBytes)
           vfs objects = catia fruit streams_xattr time_audit
           time_audit:timeout = \(slowOperationMilliseconds)
           fruit:metadata = stream
