@@ -2358,3 +2358,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - 02:20:35, 5 min into copying (since 02:15:33): smbfs timeouts 02:19:25 and 02:19:57, "failed to finish all transactions in sync() - Device not configured(6)", backup disk disconnected. In the same second backupd crashed (`backupd-2026-12-25-022047.ips`: SIGTRAP, "dispatch_sync called on queue already owned by current thread", in `_VolumeObserverInvalidate`), the same fault in Apple's code as on 2026-12-14 16:20. So this attempt wrote no "Backup failed" line; the RESULT 26 on record is from an earlier attempt.
 - The app started the backup again by itself at 02:21:38; quick fsck 02:23:10 "succeeded with termination status: 0"; FindingChanges since 02:26:15.
 - Load >= 30 for 52 of 60 minutes (peak seen 145), then 2 uploads a minute against 27 at load 15-30. Queue 1912 (16.04 GB, down from 18.51). rclone 0 errors, APFS lines still 1, "ignore NBT" 2, app not crashed. Free 116.6 GB. Clock not started.
+
+### 2026-12-25 03:44 check: no new failure
+- The attempt started 02:21:38 is still running: FindingChanges since 02:26:15 (78 min, against 22 min in the attempt before) and still moving (875,900 at 03:44:00, walking the home folder; backupd busy at 50-65 % CPU). RESULT 26 on record is from an earlier attempt.
+- Load falling (17 at 03:44, but >= 30 in 48 of 61 min), uploads 20-48 a minute since 03:20 with the stopgap at 8. Queue 1057 (8.87 GB, down from 16.04). No smbfs timeouts, rclone 0 errors, APFS lines still 1, "ignore NBT" 2, no new app or backupd crash.
+- Free 117.3 -> 99.9 GB in the hour, cause not looked into (4 local snapshots; rclone's cache 48.8 GB). Thinning by the app waits for no backup running. Clock not started.
