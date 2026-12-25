@@ -2353,3 +2353,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 01:44 check: eighth failure
 - "Backup failed: BACKUP_FAILED_DISCONNECTED_NETWORK (26)" at 01:44:02, after 25 min in the disk check (never got to copying); app started again 01:46:04 (retry 2), HealthCheckFsck since 01:46:27. The 01:16 failure (70) was noted at 01:22.
 - Load 30-149 in the hour, uploads averaged 2 a minute at load >= 30, queue 2207 (18.51 GB), stopgap 1-3 uploads. rclone 0 errors, 4 smbfs timeouts, APFS lines still 1 (the one of 00:15), "ignore NBT" 2, no app crash. Free 127 GB. Clock not started.
+
+### 2026-12-25 02:44 check: ninth failure, and backupd crashed
+- 02:20:35, 5 min into copying (since 02:15:33): smbfs timeouts 02:19:25 and 02:19:57, "failed to finish all transactions in sync() - Device not configured(6)", backup disk disconnected. In the same second backupd crashed (`backupd-2026-12-25-022047.ips`: SIGTRAP, "dispatch_sync called on queue already owned by current thread", in `_VolumeObserverInvalidate`), the same fault in Apple's code as on 2026-12-14 16:20. So this attempt wrote no "Backup failed" line; the RESULT 26 on record is from an earlier attempt.
+- The app started the backup again by itself at 02:21:38; quick fsck 02:23:10 "succeeded with termination status: 0"; FindingChanges since 02:26:15.
+- Load >= 30 for 52 of 60 minutes (peak seen 145), then 2 uploads a minute against 27 at load 15-30. Queue 1912 (16.04 GB, down from 18.51). rclone 0 errors, APFS lines still 1, "ignore NBT" 2, app not crashed. Free 116.6 GB. Clock not started.
