@@ -382,7 +382,8 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(server.isRunning)
         let testparm = try XCTUnwrap(Shell.find("testparm"), "Samba's testparm is not installed")
         let conf = server.directory.appendingPathComponent("smb.conf").path
-        for (name, value) in [("smb2 max credits", "128"), ("smb2 max write", "1048576")] {
+        for (name, value) in [("smb2 max credits", "128"), ("smb2 max write", "1048576"),
+                              ("socket options", "TCP_NODELAY SO_RCVBUF=7340032")] {
             let out = Pipe()
             let run = Process()
             run.executableURL = URL(fileURLWithPath: testparm)

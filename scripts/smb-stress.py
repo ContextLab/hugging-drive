@@ -11,6 +11,9 @@ see whether the Mac's connection to it breaks as in the backup failures of 2026-
 The share has the app's limits (128 credits, 1 MB writes), with which stalls of 6.5, 9 and 20 s gave
 no error on 2026-12-20; for the failure add --option 'smb2 max credits = 8192' --option 'smb2 max write = 8388608'
 (6.5 s stalls every 12 s: "ignore NBT" and a replaced connection in each of three runs).
+The share also has the app's receive buffer of 7 MB (9 s stalls every 16 s, 90 s: no error in 5 runs on
+2026-12-25); for the failure of that day add --option 'socket options = TCP_NODELAY SO_RCVBUF=1277120'
+(the size macOS gave the live share; the connection broke in 3 of 5 runs).
 Uses its own port (4555), a temporary folder (about 0.6 GB) and a throwaway password; removes all of it.
 """
 import argparse
@@ -74,6 +77,7 @@ with open(f"{d}/smb.conf", "w") as f:
   server min protocol = SMB3
   smb2 max credits = 128
   smb2 max write = 1048576
+  socket options = TCP_NODELAY SO_RCVBUF=7340032
   vfs objects = catia fruit streams_xattr
   fruit:metadata = stream
   fruit:model = MacSamba
