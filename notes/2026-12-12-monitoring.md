@@ -2368,3 +2368,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Attempt of 02:21:38 still running: FindingChanges 95 min, Copying since 04:01:05, "CV:185.67 GB/1.86 TB" (10 %): 182.66 GB taken over from earlier attempts, 4.32 GB new. RESULT 26 on record is from an earlier attempt.
 - Load mostly 15-30; uploads up to 65 a minute, but 4-6 since 04:27; stopgap at 6. Queue 1699 (14.25 GB, up from 8.87 with the new copying). 14 uploads cancelled because the file changed; all 14 checked by name and in the queue. rclone 0 errors, no smbfs timeouts, APFS lines still 1, "ignore NBT" 2, no new crash.
 - Free 99.9 -> 96.2 GB. Clock not started.
+
+### 2026-12-25 05:44 check: Samba connection broke once and came back
+- Attempt of 02:21:38 still copying, "CV:265.06 GB/1.86 TB" (14 %): 257.92 GB taken over, 6.52 GB new. RESULT 26 on record is from an earlier attempt.
+- **"ignore NBT[0x6C] msg" at 05:39:13.156 (count 2 -> 3)**, 10 ms after 'VFS call "openat" took unexpectedly long (9.71 seconds)'. macOS dropped the connection 46 s later (05:39:59.191), "Reconnect completed successfully" 05:40:23.087, a new smbd child 05:39:59; the copying went on. Same order as 12-20 00:55:14 (slow call of 8.85 s, NBT line 24 ms later, dropped after 46 s), which ended in RESULT 26. A slow call just before is now seen twice; that it causes the lost place in the stream is NOT proven. To look at when idle, with `scripts/smb-stress.py` and a slowed share.
+- Load >= 30 in 36 of 61 min, 0-1 uploads a minute then. Queue 2030 (17.03 GB, up from 14.25). rclone 0 errors, no smbfs "Timed out" lines, APFS lines still 1, no crash. Free 87.3 GB (96.2 an hour ago). Clock not started.
