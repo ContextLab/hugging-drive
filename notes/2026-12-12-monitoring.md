@@ -2411,3 +2411,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - The failure is real but not in every run (1 of 2), so one clean run proves nothing. 64 credits is 4-6 times slower without any stall: not a good fix.
 - **"read back differs" is not explained yet.** Each writer has its own files and a byte at one place always has the same value, so it is a short read, zeros or foreign bytes. smb-stress now prints which, and what the shared folder holds. No Samba setting changes before this is known; whether 128 credits can do it too is unknown.
 - Next candidate: 128 credits with a larger fixed receive buffer (what is on the way then fits), several runs each.
+
+### 2026-12-25 10:17: uploads that make way for reads, tested end to end (branch adapt-uploads, local)
+- New `scripts/slow-connection-test.py` (rclone serve s3 behind `slow-relay.py`, 200 KB/s for everything, 8 uploads, then a 2 MB read; limit 45 s set before the first run). Installed rclone (patches 1-10): 123 s, FAIL. Patch 11 alone: 65-67 s, FAIL: the 7 cancelled uploads' closed connections (FIN_WAIT_1) still held 2,888,493 bytes that macOS went on sending. New patch 12 (SO_LINGER 0 on rclone's connections) + a relay that no longer buffers 400 KB a connection: **36 s, PASS**, all 24 written files whole. (The 65-67 s were with the old relay.)
+- Go tests of vfs, vfscache, downloaders, writeback, serve/nfs and fs/fshttp: all ok with 12 patches. Still to run: XCTests, a real crash of the app, full suite. crash-reopen is merged into adapt-uploads.
