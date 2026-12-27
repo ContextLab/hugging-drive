@@ -2448,3 +2448,11 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 13:44 check: still paused, no sleep seen yet
 - App closed on purpose, nothing mounted. Time Machine's own attempts at 13:18, 13:42 and 13:43 found the share closed ("Connection refused"): hd4455 is now RESULT 19, no longer my stop's 22. Expected while the app is closed; nothing was written. Attempts at 13:11 ended with 18 (destination not named in the lines read).
 - The three log watchers write. Free 86.8 GB. "HOW TO RESUME" of 12:32 stands, except that the RESULT on record is 19.
+
+### 2026-12-27 15:49: user back; backup running; one failure (RESULT 70) explained
+- The Mac was rebooted 12-25 14:10 (not only put to sleep). The app opened by itself at 14:15 (pid 991, rclone 1028) and started the backup 14:18:59. It lived through two days of mostly sleep and failed 12-27 13:34:55 with DISCONNECTED_DISK_IMAGE (70).
+- Cause: Wi-Fi trouble (log: disconnect reason REASSOC_FAIL), "lookup contextlab.s3.hf.co: no such host" 13:34-13:36. Such errors come at once, so rclone used up its 10 tries per file in moments ("too many errors 11/10" 13:34:44) and gave read errors; SMB reads failed with error 5 at 13:34:52, then the 70. Same as the internet-off test of 12-17. A TARGETVOL_NOT_FOUND (18) followed at 14:01.
+- The app waited for the connection (16 GB unsent, 315 kB/s) and began again 14:34:53; quick fsck status 0; FindingChanges since 15:03:16. Upload queue 0; free 164 GB. "ignore NBT" still 5 in total, none new.
+- 469 "403 Forbidden" upload errors, none after 12-27 12:1x. Perhaps requests signed before a sleep and sent after it; NOT proven.
+- Fix written, NOT built or tested: branch reads-wait (.build/worktrees/reads-wait, local), patch 13: a read waits up to 5 min for the network, tries every 5 s. To do when no backup runs: see the new tests fail on the old code, pass on the new; measure how long the SMB/NFS chain really stands a held read (5 min is a guess); full suite; merge; install.
+- The reboot put debug.lowpri_throttle_enabled back to 1. The three log watchers were started again; their logs have a gap 12-25 14:10 to 12-27 15:43. The cron 0e2e8700 still exists.
