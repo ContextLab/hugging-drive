@@ -2460,3 +2460,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-27 15:50 check: clean (6 minutes after the last)
 - Still FindingChanges (since 15:03:16), 4,172,391 changed items found and rising; logged so far: 614.35 GB taken over from earlier attempts, 11.49 GB newly copied. RESULT 70 on record is the 13:34 failure. No new failure, rclone error, SMB timeout or "ignore NBT" (total 5); APFS lines still 1.
 - Queue 0, load 4, free 173 GB, all three watchers write. Clock not started. Patch 13 (branch reads-wait) waits for a time without a backup.
+
+### 2026-12-27 16:44 check: clean, copying, slow uploads on weak Wi-Fi
+- Copying since about 16:15: 32 % (631.92 GB of 1.8 TB), of it 617.14 GB taken over and 6.60 GB new; now 1.47 %/h, 0.39 MB/s. RESULT 70 on record is the 13:34 failure; no new failure, SMB timeout or "ignore NBT" (total 5), APFS lines still 1.
+- Queue 2449 files, 20.54 GB, close to where rclone makes writers wait. The 5 cancelled uploads listed are all in the queue. Uploads 100-176 per 10 min (about 2.3 MB/s) at load 3, so the load is not the brake now; Wi-Fi signal is -70 dBm (noise -95), 802.11ac. That the weak signal causes the slow uploads and the 13:34 drop is likely, NOT proven.
+- Free 164.0 GB. Clock not started; patch 13 still waits.
