@@ -2470,3 +2470,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-27 17:44 check: clean, held to the speed of the slow Wi-Fi
 - 47 % (956.35 GB of 1.8 TB): 946.41 GB taken over, 10.11 GB new. RESULT 70 on record is the 13:34 failure. Queue at its limit since about 17:19 (2981 files, 25.01 GB); Time Machine is made to wait and stays up: 226 MB more in 60 s at 17:44. Time Machine's own "0.00 MB/s" lines are the present 503 MB file (Android emulator image), not a hang.
 - No new failure, SMB timeout or "ignore NBT" (total 5); APFS lines still 1. Cancelled uploads 42, the 5 listed are all in the queue. Six times a waiting read put 7 uploads back. Uploads 15-20 a minute. Free 156.5 GB. Clock not started; patch 13 still waits.
+
+### 2026-12-27 18:44 check: clean, 7.5 GB in the hour
+- 49 % (1.02 of 1.8 TB): 998.61 GB taken over, 17.63 GB new (10.11 an hour ago); 248 MB more in 60 s at 18:44. Queue at its limit the whole hour (2981 files, 25.01 GB). RESULT 70 on record is the 13:34 failure.
+- The uploads adapted by themselves: 18:08:58 "71 kB/s: uploads at once 8 -> 4", back to 8 at 18:14:58. No new failure, SMB timeout or "ignore NBT" (total 5); APFS lines still 1; the 5 listed cancelled uploads are in the queue.
+- Rough time left: about 1.17 TB was known from earlier attempts, so up to ~600 GB may be new; at 7.5 GB/h that is more than 3 days. Free 148.5 GB. Clock not started; patch 13 still waits.
