@@ -1,0 +1,210 @@
+diff --git a/vfs/vfscache/downloaders/downloaders.go b/vfs/vfscache/downloaders/downloaders.go
+index 6e37adf..1179e97 100644
+--- a/vfs/vfscache/downloaders/downloaders.go
++++ b/vfs/vfscache/downloaders/downloaders.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"net"
+ 	"sync"
+ 	"time"
+ 
+@@ -33,6 +34,25 @@ const (
+ 	minWindow = 1024 * 1024
+ )
+ 
++// How long a read waits for a network that is not there. An attempt without a
++// network fails at once, so maxErrorCount would be used up in an instant.
++var offlineWait = 5 * time.Minute
++
++// An outage ends when nothing has failed for this long: attempts are made
++// every backgroundKickerInterval while a reader waits.
++const offlineGap = 1 * time.Minute
++
++// isOffline returns true if err says that no connection could be made at all:
++// the name was not found, or there was no route or no answer to the dial.
++func isOffline(err error) bool {
++	var dnsErr *net.DNSError
++	if errors.As(err, &dnsErr) {
++		return true
++	}
++	var opErr *net.OpError
++	return errors.As(err, &opErr) && opErr.Op == "dial"
++}
++
+ // Item is the interface that an item to download must obey
+ type Item interface {
+ 	// FindMissing adjusts r returning a new ranges.Range which only
+@@ -72,6 +92,9 @@ type Downloaders struct {
+ 	waiters    []waiter
+ 	errorCount int   // number of consecutive errors
+ 	lastErr    error // last error received
++
++	offlineSince time.Time // first error of the present outage, zero if none
++	offlineLast  time.Time // latest error of the present outage
+ }
+ 
+ // waiter is a range we are waiting for and a channel to signal when
+@@ -149,8 +172,22 @@ func (dls *Downloaders) _countErrors(n int64, err error) {
+ 			dls.errorCount = 0
+ 			dls.lastErr = nil
+ 		}
++		dls.offlineSince = time.Time{}
+ 		return
+ 	}
++	if isOffline(err) {
++		now := time.Now()
++		if dls.offlineSince.IsZero() || now.Sub(dls.offlineLast) > offlineGap {
++			dls.offlineSince = now
++			fs.Infof(dls.src, "vfs cache: downloader: no network, reads wait up to %v: %v", offlineWait, err)
++		}
++		dls.offlineLast = now
++		if now.Sub(dls.offlineSince) < offlineWait {
++			return
++		}
++		// Waited long enough: let the readers have the error
++		dls.errorCount = max(dls.errorCount, maxErrorCount)
++	}
+ 	if err != nil {
+ 		//if err != syscall.ENOSPC {
+ 		dls.errorCount++
+@@ -166,6 +203,13 @@ func (dls *Downloaders) countErrors(n int64, err error) {
+ 	dls.mu.Unlock()
+ }
+ 
++// waitingForNetwork returns true during an outage that readers still wait out
++func (dls *Downloaders) waitingForNetwork() bool {
++	dls.mu.Lock()
++	defer dls.mu.Unlock()
++	return !dls.offlineSince.IsZero() && dls.errorCount <= maxErrorCount
++}
++
+ // Make a new downloader, starting it to download r
+ //
+ // call with lock held
+@@ -196,6 +240,11 @@ func (dls *Downloaders) _newDownloader(r ranges.Range) (dl *downloader, err erro
+ 		if err != nil {
+ 			fs.Errorf(dl.dls.src, "vfs cache: failed to download: %v", err)
+ 		}
++		if isOffline(err) && dl.dls.waitingForNetwork() {
++			// Trying again at once would fail at once: the background
++			// kicker tries again within backgroundKickerInterval.
++			return
++		}
+ 		err = dl.dls.kickWaiters()
+ 		if err != nil {
+ 			fs.Errorf(dl.dls.src, "vfs cache: failed to kick waiters: %v", err)
+diff --git a/vfs/vfscache/downloaders/offline_test.go b/vfs/vfscache/downloaders/offline_test.go
+new file mode 100644
+index 0000000..2605d5e
+--- /dev/null
++++ b/vfs/vfscache/downloaders/offline_test.go
+@@ -0,0 +1,107 @@
++package downloaders
++
++import (
++	"context"
++	"io"
++	"net"
++	"net/http"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	_ "github.com/rclone/rclone/backend/http"
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/lib/ranges"
++	"github.com/rclone/rclone/lib/readers"
++	"github.com/rclone/rclone/vfs/vfscommon"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// A real web server that can be taken away and brought back at one address.
++type outageServer struct {
++	t    *testing.T
++	dir  string
++	addr string
++	srv  *http.Server
++}
++
++func (s *outageServer) start() {
++	listener, err := net.Listen("tcp", s.addr)
++	require.NoError(s.t, err)
++	s.addr = listener.Addr().String()
++	s.srv = &http.Server{Handler: http.FileServer(http.Dir(s.dir))}
++	go func(srv *http.Server) { _ = srv.Serve(listener) }(s.srv)
++}
++
++func (s *outageServer) stop() {
++	require.NoError(s.t, s.srv.Close())
++}
++
++func newOutageTest(t *testing.T) (*outageServer, *testItem, *Downloaders) {
++	const size = 1024 * 1024
++	server := &outageServer{t: t, dir: t.TempDir(), addr: "127.0.0.1:0"}
++	data, err := io.ReadAll(readers.NewPatternReader(size))
++	require.NoError(t, err)
++	require.NoError(t, os.WriteFile(filepath.Join(server.dir, "band"), data, 0o600))
++	server.start()
++
++	ctx := context.Background()
++	f, err := fs.NewFs(ctx, ":http,url='http://"+server.addr+"/':")
++	require.NoError(t, err)
++	src, err := f.NewObject(ctx, "band")
++	require.NoError(t, err)
++	item := &testItem{t: t, size: size}
++	opt := vfscommon.Opt
++	return server, item, New(ctx, item, &opt, "band", src)
++}
++
++// Without a network every attempt fails at once. A read must wait until the
++// network is back, and not fail because it used up its attempts.
++func TestReadWaitsForTheNetwork(t *testing.T) {
++	server, item, dls := newOutageTest(t)
++	defer func() { assert.NoError(t, dls.Close(nil)) }()
++	server.stop()
++
++	r := ranges.Range{Pos: 1000, Size: 5000}
++	done := make(chan error, 1)
++	go func() { done <- dls.Download(r) }()
++	select {
++	case err := <-done:
++		t.Fatalf("the read did not wait for the network: %v", err)
++	case <-time.After(12 * time.Second):
++	}
++
++	server.start()
++	defer server.stop()
++	select {
++	case err := <-done:
++		require.NoError(t, err)
++		assert.True(t, item.HasRange(r))
++	case <-time.After(3 * backgroundKickerInterval):
++		t.Fatal("the read did not go on when the network was back")
++	}
++}
++
++// An outage that does not end must reach the reader as an error.
++func TestReadFailsAfterALongOutage(t *testing.T) {
++	old := offlineWait
++	offlineWait = 8 * time.Second
++	defer func() { offlineWait = old }()
++	server, _, dls := newOutageTest(t)
++	defer func() { assert.NoError(t, dls.Close(nil)) }()
++	server.stop()
++
++	start := time.Now()
++	done := make(chan error, 1)
++	go func() { done <- dls.Download(ranges.Range{Pos: 1000, Size: 5000}) }()
++	select {
++	case err := <-done:
++		require.Error(t, err)
++		assert.True(t, isOffline(err), "got %v", err)
++		assert.GreaterOrEqual(t, time.Since(start), offlineWait)
++	case <-time.After(offlineWait + 4*backgroundKickerInterval):
++		t.Fatal("the read never failed")
++	}
++}
