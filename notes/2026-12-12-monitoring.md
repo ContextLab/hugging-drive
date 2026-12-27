@@ -2456,3 +2456,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - 469 "403 Forbidden" upload errors, none after 12-27 12:1x. Perhaps requests signed before a sleep and sent after it; NOT proven.
 - Fix written, NOT built or tested: branch reads-wait (.build/worktrees/reads-wait, local), patch 13: a read waits up to 5 min for the network, tries every 5 s. To do when no backup runs: see the new tests fail on the old code, pass on the new; measure how long the SMB/NFS chain really stands a held read (5 min is a guess); full suite; merge; install.
 - The reboot put debug.lowpri_throttle_enabled back to 1. The three log watchers were started again; their logs have a gap 12-25 14:10 to 12-27 15:43. The cron 0e2e8700 still exists.
+
+### 2026-12-27 15:50 check: clean (6 minutes after the last)
+- Still FindingChanges (since 15:03:16), 4,172,391 changed items found and rising; logged so far: 614.35 GB taken over from earlier attempts, 11.49 GB newly copied. RESULT 70 on record is the 13:34 failure. No new failure, rclone error, SMB timeout or "ignore NBT" (total 5); APFS lines still 1.
+- Queue 0, load 4, free 173 GB, all three watchers write. Clock not started. Patch 13 (branch reads-wait) waits for a time without a backup.
