@@ -2466,3 +2466,7 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Queue 2449 files, 20.54 GB, close to where rclone makes writers wait. The 5 cancelled uploads listed are all in the queue. Uploads 100-176 per 10 min (about 2.3 MB/s) at load 3, so the load is not the brake now; Wi-Fi signal is -70 dBm (noise -95), 802.11ac. That the weak signal causes the slow uploads and the 13:34 drop is likely, NOT proven.
 - Free 164.0 GB. Clock not started; patch 13 still waits.
 - User, 12-27 after the 16:44 check: "I'm on a slower wifi connection, so i can't make uploads faster. This will test robustness of the approach to different connections at different speeds". So do not suggest a faster connection again; slow uploads are not an issue. What counts: the backup goes on without failures, the queue stays under the limit, no "Timed out" lines.
+
+### 2026-12-27 17:44 check: clean, held to the speed of the slow Wi-Fi
+- 47 % (956.35 GB of 1.8 TB): 946.41 GB taken over, 10.11 GB new. RESULT 70 on record is the 13:34 failure. Queue at its limit since about 17:19 (2981 files, 25.01 GB); Time Machine is made to wait and stays up: 226 MB more in 60 s at 17:44. Time Machine's own "0.00 MB/s" lines are the present 503 MB file (Android emulator image), not a hang.
+- No new failure, SMB timeout or "ignore NBT" (total 5); APFS lines still 1. Cancelled uploads 42, the 5 listed are all in the queue. Six times a waiting read put 7 uploads back. Uploads 15-20 a minute. Free 156.5 GB. Clock not started; patch 13 still waits.
