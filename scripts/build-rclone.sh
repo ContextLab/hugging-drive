@@ -64,6 +64,11 @@
 # 13: a read waits up to 5 minutes for a network that is gone, trying every 5 s. Without a network
 #     each try fails at once, so the 10 tries were over in moments and Time Machine got a disk
 #     error (RESULT 70, 2026-12-27 13:34: "no such host" for two minutes).
+# 14: a power cut lost writes that Time Machine had been told were on the disk, and could make
+#     lost data look present. The NFS server now does what a flush asks for (COMMIT), and data
+#     reaches the disk before the list that says it is there. The server is a library, go-nfs,
+#     so the build uses a copy of it with patches/go-nfs/ applied.
+#     End to end: scripts/kill-integrity-test.sh, mode power (2026-12-28).
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
@@ -74,6 +79,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 release="v1.76.0"
 out="$root/.build/rclone"
 src="$out/src"
+nfs="$out/go-nfs"
+nfs_release="v0.0.4"  # the one rclone's go.mod asks for
 binary="$out/rclone"
 stamp="$out/stamp"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -85,7 +92,7 @@ if ! command -v go >/dev/null 2>&1; then
   brew install go >&2
 fi
 
-want="$release $(cat "$root"/patches/rclone/*.patch | shasum -a 256 | cut -c1-16)"
+want="$release $(cat "$root"/patches/rclone/*.patch "$root"/patches/go-nfs/*.patch | shasum -a 256 | cut -c1-16)"
 if [ -x "$binary" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
   echo "$binary"
   exit 0
@@ -99,11 +106,22 @@ fi
 git -C "$src" fetch --quiet --depth 1 origin tag "$release" 2>/dev/null || true
 git -C "$src" checkout --quiet --force "$release" 2>/dev/null
 git -C "$src" clean --quiet -fd
+grep -q "willscott/go-nfs $nfs_release\$" "$src/go.mod" || { echo "rclone $release does not use go-nfs $nfs_release" >&2; exit 1; }
+# Fetched from rclone's own module file, so checked against its go.sum.
+nfs_module="$(cd "$src" && go mod download github.com/willscott/go-nfs && go list -m -f '{{.Dir}}' github.com/willscott/go-nfs)"
+rm -rf "$out/go-nfs"
+cp -R "$nfs_module" "$nfs"
+chmod -R u+w "$nfs"
+git -C "$nfs" init --quiet  # else git apply takes the paths for the project's and does nothing
+for patch in "$root"/patches/go-nfs/*.patch; do
+  git -C "$nfs" apply "$patch"
+done
 for patch in "$root"/patches/rclone/*.patch; do
   git -C "$src" apply "$patch"
 done
 # The patched code's own tests, and the tests of the cache and the NFS server it changes.
 (cd "$src" && go test ./vfs/ ./vfs/vfscache/... ./cmd/serve/nfs/ ./fs/fshttp/ >&2)
+(cd "$nfs" && go test . >&2)
 (cd "$src" && go build -trimpath -ldflags "-s -X github.com/rclone/rclone/fs.Version=$release-hd" -o "$binary" .)
 echo "$want" > "$stamp"
 echo "$binary"

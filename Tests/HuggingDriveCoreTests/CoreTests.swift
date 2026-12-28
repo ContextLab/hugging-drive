@@ -26,6 +26,12 @@ final class CoreTests: XCTestCase {
             FileManager.default.createFile(atPath: many.appendingPathComponent(String(i, radix: 16)).path,
                                            contents: piece)
         }
+        // For testAnEmptyLeftoverCacheCopyDoesNotHideTheFile, in a bucket of its own for the same reason.
+        let leftover = work.appendingPathComponent("store/leftoverbucket")
+        try! FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        var bytes = [UInt8](repeating: 0, count: 8 * 1_048_576)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        try! Data(bytes).write(to: leftover.appendingPathComponent("leftover.bin"))
         server = Process()
         server.executableURL = URL(fileURLWithPath: Shell.rclone!)
         server.arguments = ["serve", "s3", "--addr", "127.0.0.1:\(port)",
@@ -794,10 +800,9 @@ final class CoreTests: XCTestCase {
     /// such a file as zeros even after a restart: Time Machine found its backup damaged again.
     /// patches/rclone/03-vfs-unfingerprinted-cache-file.patch fixes it.
     func testAnEmptyLeftoverCacheCopyDoesNotHideTheFile() throws {
-        let drive = self.drive("leftover")
-        let piece = randomData(8)
-        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        try piece.write(to: store.appendingPathComponent("leftover.bin"))
+        var drive = self.drive("leftover")
+        drive.bucket = "leftoverbucket"
+        let piece = try Data(contentsOf: Self.work.appendingPathComponent("store/leftoverbucket/leftover.bin"))
 
         let first = try engine("leftover", drive: drive)
         first.start()
@@ -1446,6 +1451,67 @@ final class CoreTests: XCTestCase {
         let seconds = Date().timeIntervalSince(began)
         print("held writes, \(name): \(asked.count) unanswered after \(seconds) s")
         return (asked, seconds, sambaLog())
+    }
+
+    /// When Time Machine is told that its data is on the disk, it must be: a power cut comes without
+    /// warning. Samba answers after `fsync`, which macOS does not carry through to the disk, and the
+    /// flush never got to rclone. The whole chain: after each flush through the share, rclone's NFS
+    /// server must have been asked to store what was written, before the flush was answered.
+    func testAFlushThroughTheShareReachesTheMacsDisk() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("realflush")
+        drive.backup = BackupImage(imageName: "Flush.sparsebundle",
+                                   volumeName: "HDFlush-\(UUID().uuidString.prefix(6))", sizeGB: 2)
+        let paths = self.paths("realflush"), image = paths.imageURL(for: drive)!
+        let key = Keychain.generateRecoveryKey()
+        let engine = try engine("realflush", drive: drive)
+        engine.extraArguments = ["--log-level", "DEBUG"]            // each request to store a file is logged
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        try DiskImage.create(at: image, sizeGB: 2, volumeName: drive.backup!.volumeName, password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+        let port = ShareServer.freePort(from: 14735), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: volume.appendingPathComponent("TimeMachine"), port: port,
+                                     password: password, logs: Self.work.appendingPathComponent("realflush-logs"))
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("realflush-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        /// Pieces of the backup disk written since they were last stored, by rclone's log.
+        func notStored() throws -> [String: Int] {
+            var waiting: [String: Int] = [:], asked: [String: Int] = [:]
+            for line in try String(contentsOf: paths.log(for: drive), encoding: .utf8).components(separatedBy: "\n") {
+                guard let at = line.range(of: "/bands/") else { continue }
+                let band = String(line[at.upperBound...].prefix { $0.isHexDigit })
+                if line.contains(": >_writeAt: ") { waiting[band, default: 0] += 1 }
+                if line.contains(": Commit: ") { asked[band] = waiting[band] ?? 0 }
+                if line.contains(": >Commit: err=<nil>"), let covered = asked[band] {
+                    waiting[band] = max(0, (waiting[band] ?? 0) - covered); asked[band] = nil
+                }
+            }
+            return waiting.filter { $0.value > 0 }
+        }
+        var slowest = 0.0
+        for number in 0..<8 {
+            let file = open(mount.appendingPathComponent("file-\(number)").path, O_RDWR | O_CREAT, 0o600)
+            XCTAssertGreaterThanOrEqual(file, 0)
+            defer { close(file) }
+            let piece = self.randomData(1)
+            XCTAssertEqual(piece.withUnsafeBytes { write(file, $0.baseAddress, piece.count) }, piece.count)
+            let began = Date()
+            XCTAssertEqual(fcntl(file, F_FULLFSYNC), 0)
+            slowest = max(slowest, Date().timeIntervalSince(began))
+            XCTAssertEqual(try notStored(), [:], "flush \(number) was answered with these writes not stored")
+        }
+        print("flush through the share: slowest \(slowest) s")
+        XCTAssertLessThan(slowest, 5)
     }
 
     /// On a slow connection the upload queue fills, and what Time Machine writes must slow down.

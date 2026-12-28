@@ -175,7 +175,8 @@ public final class ShareServer {
             if !launch.isRunning { break }
             if Self.listens(pid: launch.processIdentifier, port: privatePort) {
                 do {
-                    relay = try ShareRelay(port: port, target: privatePort, receiveBuffer: Self.receiveBufferBytes)
+                    relay = try ShareRelay(port: port, target: privatePort, receiveBuffer: Self.receiveBufferBytes,
+                                           flush: { [folder] in Self.flushDisk(of: folder) })
                 } catch { stop(); throw error }
                 return
             }
@@ -183,6 +184,15 @@ public final class ShareServer {
         }
         stop()
         throw DriveError.command("The backup share did not start. See \(logs.path).")
+    }
+
+    /// Put everything already handed to the disk that `folder` is on, on that disk. For the backup disk
+    /// this asks rclone too: its image is on the drive, and the NFS server answers when it is stored.
+    static func flushDisk(of folder: URL) -> Bool {
+        let descriptor = Darwin.open(folder.path, O_RDONLY)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return fcntl(descriptor, F_FULLFSYNC) == 0
     }
 
     /// Slow what the Mac writes to the share to fit what waits to upload, against rclone's write

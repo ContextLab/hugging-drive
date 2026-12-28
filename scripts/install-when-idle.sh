@@ -18,7 +18,7 @@ until [ $((SECONDS - since)) -ge 40 ]; do
 done
 say "Time Machine idle; asking the app to quit"
 old=$(pid)
-osascript -e 'tell application id "'"$(defaults read "$app/Contents/Info" CFBundleIdentifier)"'" to quit' 2>&1
+[ -z "$old" ] || osascript -e 'tell application id "'"$(defaults read "$app/Contents/Info" CFBundleIdentifier)"'" to quit' 2>&1
 began=$SECONDS
 while [ -n "$old" ] && kill -0 "$old" 2>/dev/null; do
   [ $((SECONDS - began)) -gt 900 ] && { say "the app has not quit after 15 min, nothing installed"; exit 1; }

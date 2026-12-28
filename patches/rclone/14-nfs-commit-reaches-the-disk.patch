@@ -1,0 +1,488 @@
+A power cut lost writes that had been called stored, and could make lost data look present.
+
+The NFS server answered every WRITE as on the disk (FILE_SYNC) and did nothing for COMMIT, so
+when a disk image on the drive flushed, nothing was flushed: after a cut, 4 of 34 files written
+with F_FULLFSYNC read back wrong (scripts/kill-integrity-test.sh, mode power, 2026-12-28).
+And the list of which parts of a cache file hold data could reach the disk before the data.
+
+COMMIT now puts the data, then the list, on the disk (Sync is F_FULLFSYNC on macOS) before it
+is answered, with one flush of the drive; every other save hands over the data before the list; a file is
+recorded as changed on the disk before its first change. Needs patches/go-nfs/01.
+
+diff --git a/cmd/serve/nfs/commit_test.go b/cmd/serve/nfs/commit_test.go
+new file mode 100644
+index 0000000..fa22ac7
+--- /dev/null
++++ b/cmd/serve/nfs/commit_test.go
+@@ -0,0 +1,147 @@
++//go:build unix
++
++package nfs
++
++import (
++	"context"
++	"errors"
++	"net"
++	"sync/atomic"
++	"testing"
++
++	billy "github.com/go-git/go-billy/v5"
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/fs/config"
++	"github.com/rclone/rclone/vfs"
++	"github.com/rclone/rclone/vfs/vfscommon"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	nfs "github.com/willscott/go-nfs"
++	nfsc "github.com/willscott/go-nfs-client/nfs"
++	"github.com/willscott/go-nfs-client/nfs/rpc"
++	"github.com/willscott/go-nfs-client/nfs/xdr"
++)
++
++// commitHandler is the real handler, counting the commits that reach its
++// file system, which fail while broken is set.
++type commitHandler struct {
++	*Handler
++	commits atomic.Int32
++	broken  atomic.Bool
++}
++
++type commitFS struct {
++	*FS
++	h *commitHandler
++}
++
++func (f commitFS) Commit(name string) error {
++	f.h.commits.Add(1)
++	if f.h.broken.Load() {
++		return errors.New("disk full")
++	}
++	return f.FS.Commit(name)
++}
++
++func (h *commitHandler) FromHandle(b []byte) (billy.Filesystem, []string, error) {
++	f, p, err := h.Handler.FromHandle(b)
++	if inner, ok := f.(*FS); ok {
++		f = commitFS{inner, h}
++	}
++	return f, p, err
++}
++
++func (h *commitHandler) ToHandle(f billy.Filesystem, p []string) []byte {
++	if c, ok := f.(commitFS); ok {
++		f = c.FS
++	}
++	return h.Handler.ToHandle(f, p)
++}
++
++// A write must not be called stored before it is: macOS then forgets it, and a
++// power cut loses what a disk image on the drive was told is on the disk.
++func TestWriteIsStoredOnlyOnceCommitted(t *testing.T) {
++	ctx := context.Background()
++	old := config.GetCacheDir()
++	require.NoError(t, config.SetCacheDir(t.TempDir()))
++	defer func() { _ = config.SetCacheDir(old) }()
++	f, err := fs.NewFs(ctx, t.TempDir())
++	require.NoError(t, err)
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeFull
++	V := vfs.New(ctx, f, &opt)
++	defer V.Shutdown()
++	inner, err := NewHandler(ctx, V, &Options{HandleLimit: 1000, HandleCache: cacheMemory})
++	require.NoError(t, err)
++	h := &commitHandler{Handler: inner.(*Handler)}
++	require.NoError(t, V.WriteFile("image", []byte("old"), 0644))
++
++	listener, err := net.Listen("tcp", "localhost:0")
++	require.NoError(t, err)
++	defer func() { _ = listener.Close() }()
++	go func() { _ = nfs.Serve(listener, h) }()
++	c, err := rpc.DialTCP("tcp", listener.Addr().String(), false)
++	require.NoError(t, err)
++	defer c.Close()
++	mounter := nfsc.Mount{Client: c}
++	target, err := mounter.Mount("/", rpc.AuthNull)
++	require.NoError(t, err)
++	_, handle, err := target.Lookup("/image")
++	require.NoError(t, err)
++
++	header := func(proc uint32) rpc.Header {
++		return rpc.Header{Rpcvers: 2, Prog: nfsc.Nfs3Prog, Vers: nfsc.Nfs3Vers, Proc: proc, Cred: rpc.AuthNull, Verf: rpc.AuthNull}
++	}
++	write := func(how uint32, data string) (status, answered uint32) {
++		res, err := c.Call(&struct {
++			rpc.Header
++			FH       []byte
++			Offset   uint64
++			Count    uint32
++			How      uint32
++			Contents []byte
++		}{header(nfsc.NFSProc3Write), handle, 0, uint32(len(data)), how, []byte(data)})
++		require.NoError(t, err)
++		require.NoError(t, xdr.Read(res, &status))
++		if status != 0 {
++			return status, 0
++		}
++		var ok struct {
++			Wcc       nfsc.WccData
++			Count     uint32
++			How       uint32
++			WriteVerf uint64
++		}
++		require.NoError(t, xdr.Read(res, &ok))
++		return status, ok.How
++	}
++	commit := func() (status uint32) {
++		res, err := c.Call(&struct {
++			rpc.Header
++			FH     []byte
++			Offset uint64
++			Count  uint32
++		}{header(nfsc.NFSProc3Commit), handle, 0, 0})
++		require.NoError(t, err)
++		require.NoError(t, xdr.Read(res, &status))
++		return status
++	}
++
++	const unstable, fileSync = 0, 2
++	status, how := write(unstable, "one")
++	assert.Equal(t, uint32(0), status)
++	assert.Equal(t, uint32(unstable), how, "not on the disk yet, and must not be called stored")
++	assert.Equal(t, int32(0), h.commits.Load())
++	assert.Equal(t, uint32(0), commit())
++	assert.Equal(t, int32(1), h.commits.Load(), "COMMIT must reach the cache")
++
++	status, how = write(fileSync, "two")
++	assert.Equal(t, uint32(0), status)
++	assert.Equal(t, uint32(fileSync), how)
++	assert.Equal(t, int32(2), h.commits.Load(), "called stored, so it must be")
++
++	h.broken.Store(true)
++	assert.NotEqual(t, uint32(0), commit(), "a failed commit must not be answered as done")
++	status, _ = write(fileSync, "three")
++	assert.NotEqual(t, uint32(0), status)
++}
+diff --git a/cmd/serve/nfs/filesystem.go b/cmd/serve/nfs/filesystem.go
+index 2ee8eca..cb6064d 100644
+--- a/cmd/serve/nfs/filesystem.go
++++ b/cmd/serve/nfs/filesystem.go
+@@ -77,6 +77,21 @@ func (f *FS) ReadDir(p string) (dir []os.FileInfo, err error) {
+ 	return dir, nil
+ }
+ 
++// Commit returns once what was written to filename is on this computer's disk.
++// The NFS server calls it for COMMIT.
++func (f *FS) Commit(filename string) (err error) {
++	filename = f.fullPath(filename)
++	defer log.Trace(filename, "")("err=%v", &err)
++	node, err := f.vfs.Stat(filename)
++	if err != nil {
++		return err
++	}
++	if file, ok := node.(*vfs.File); ok {
++		return file.Commit()
++	}
++	return nil
++}
++
+ // Create implements creating new files
+ func (f *FS) Create(filename string) (node billy.File, err error) {
+ 	filename = f.fullPath(filename)
+diff --git a/go.mod b/go.mod
+index 1196da9..808dd20 100644
+--- a/go.mod
++++ b/go.mod
+@@ -284,3 +284,5 @@ require (
+ 	golang.org/x/mobile v0.0.0-20261011034528-197770444867
+ 	golang.org/x/term v0.47.0
+ )
++
++replace github.com/willscott/go-nfs => ../go-nfs
+diff --git a/vfs/file.go b/vfs/file.go
+index 11d63d8..5bd7919 100644
+--- a/vfs/file.go
++++ b/vfs/file.go
+@@ -980,3 +980,12 @@ func (f *File) Truncate(size int64) (err error) {
+ 	}
+ 	return nil
+ }
++
++// Commit returns once everything written to the file so far is on this
++// computer's disk, whether or not the file is open.
++func (f *File) Commit() error {
++	if f.d.vfs.cache == nil {
++		return nil
++	}
++	return f.d.vfs.cache.Commit(f.CachePath())
++}
+diff --git a/vfs/vfscache/cache.go b/vfs/vfscache/cache.go
+index 44560ae..5e68083 100644
+--- a/vfs/vfscache/cache.go
++++ b/vfs/vfscache/cache.go
+@@ -373,6 +373,19 @@ func (c *Cache) DirtyItem(name string) (item *Item) {
+ 	return item
+ }
+ 
++// Commit returns once what was written to name is on the disk. A name that is
++// not in the cache has nothing to write.
++func (c *Cache) Commit(name string) error {
++	name = clean(name)
++	c.mu.Lock()
++	item := c.item[name]
++	c.mu.Unlock()
++	if item == nil {
++		return nil
++	}
++	return item.Commit()
++}
++
+ // get gets a file name from the cache or creates a new one
+ //
+ // It returns the item and found as to whether this item was found in
+diff --git a/vfs/vfscache/durable_darwin.go b/vfs/vfscache/durable_darwin.go
+new file mode 100644
+index 0000000..f1f0081
+--- /dev/null
++++ b/vfs/vfscache/durable_darwin.go
+@@ -0,0 +1,24 @@
++package vfscache
++
++import (
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++// handOver gives what was written to f to the drive, which may still store it
++// in any order, and lose it in a power cut, until a barrier or a flush
++// (File.Sync, which is F_FULLFSYNC here) of any file on the drive.
++func handOver(f *os.File) error {
++	return unix.Fsync(int(f.Fd()))
++}
++
++// barrier hands f over, and makes the drive store it and everything handed
++// over before ahead of anything that comes later. It does not wait for that.
++func barrier(f *os.File) error {
++	const fBarrierFsync = 85 // F_BARRIERFSYNC in <sys/fcntl.h>
++	if _, err := unix.FcntlInt(f.Fd(), fBarrierFsync, 0); err == nil {
++		return nil
++	}
++	return f.Sync() // not every file system has it
++}
+diff --git a/vfs/vfscache/durable_other.go b/vfs/vfscache/durable_other.go
+new file mode 100644
+index 0000000..e32c868
+--- /dev/null
++++ b/vfs/vfscache/durable_other.go
+@@ -0,0 +1,9 @@
++//go:build !darwin
++
++package vfscache
++
++import "os"
++
++func handOver(f *os.File) error { return f.Sync() }
++
++func barrier(f *os.File) error { return f.Sync() }
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index e938060..2eaab09 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -210,8 +210,32 @@ func (item *Item) load() (exists bool, err error) {
+ // save writes an item to the disk
+ //
+ // call with the lock held
++//
++// The metadata says which parts of the cache file hold data. macOS writes
++// files to the disk in any order, so after a power cut the new metadata could
++// be there without the data: the parts then read as zeros. So the data goes
++// first.
+ func (item *Item) _save() (err error) {
++	return item._saveThen(nil)
++}
++
++// _saveThen is _save, and then calls sync with the new metadata file: barrier
++// to have the disk store data and metadata before anything written later,
++// (*os.File).Sync to return only once they are stored. Either covers the data,
++// which was handed to the drive before.
++//
++// call with the lock held
++func (item *Item) _saveThen(sync func(*os.File) error) (err error) {
+ 	osPathMeta := item.c.toOSPathMeta(item.name) // No locking in Cache
++	if data, openErr := os.OpenFile(item.c.toOSPath(item.name), os.O_RDWR, 0600); openErr == nil {
++		err = handOver(data) // the barrier on the new metadata, below, covers it
++		_ = data.Close()
++		if err != nil {
++			return fmt.Errorf("vfs cache item: failed to sync data: %w", err)
++		}
++	} else if !os.IsNotExist(openErr) {
++		return fmt.Errorf("vfs cache item: failed to sync data: %w", openErr)
++	}
+ 	// Written to a file of its own and renamed over the metadata, so a process killed in
+ 	// the middle leaves the old metadata whole: a half-written one fails to load at the
+ 	// next start, and newItem then removes the item, unsent data included. The file is
+@@ -227,6 +251,9 @@ func (item *Item) _save() (err error) {
+ 	encoder := json.NewEncoder(out)
+ 	encoder.SetIndent("", "\t")
+ 	err = encoder.Encode(item.info)
++	if err == nil {
++		err = barrier(out)
++	}
+ 	if closeErr := out.Close(); err == nil {
+ 		err = closeErr
+ 	}
+@@ -238,9 +265,33 @@ func (item *Item) _save() (err error) {
+ 		_ = os.Remove(osPathTemp)
+ 		return fmt.Errorf("vfs cache item: failed to write metadata: %w", err)
+ 	}
++	if sync != nil {
++		f, err := os.OpenFile(osPathMeta, os.O_RDWR, 0600)
++		if err != nil {
++			return fmt.Errorf("vfs cache item: failed to sync metadata: %w", err)
++		}
++		err = sync(f)
++		_ = f.Close()
++		if err != nil {
++			return fmt.Errorf("vfs cache item: failed to sync metadata: %w", err)
++		}
++	}
+ 	return nil
+ }
+ 
++// Commit returns once everything written to the item so far is on the disk,
++// with the metadata that says so. The item need not be open.
++func (item *Item) Commit() (err error) {
++	item.preAccess()
++	defer item.postAccess()
++	item.mu.Lock()
++	defer item.mu.Unlock()
++	if !item.info.Dirty {
++		return nil // uploaded, or never written
++	}
++	return item._saveThen((*os.File).Sync)
++}
++
+ // truncate the item to the given size, creating it if necessary
+ //
+ // this does not mark the object as dirty
+@@ -358,6 +409,10 @@ func (item *Item) Truncate(size int64) (err error) {
+ 		oldSize = 0
+ 	}
+ 
++	first := size != oldSize && !item.info.Dirty
++	if first {
++		item._dirty() // before the change, see there
++	}
+ 	err = item._truncate(size)
+ 	if err != nil {
+ 		return err
+@@ -378,6 +433,9 @@ func (item *Item) Truncate(size int64) (err error) {
+ 	if changed {
+ 		item._dirty()
+ 	}
++	if first {
++		return item._save()
++	}
+ 
+ 	return nil
+ }
+@@ -464,7 +522,9 @@ func (item *Item) _dirty() {
+ 	}
+ 	if !item.info.Dirty {
+ 		item.info.Dirty = true
+-		err := item._save()
++		// On the disk before the changed data is: a changed file that counts as
++		// clean after a power cut would never be uploaded.
++		err := item._saveThen(barrier)
+ 		if err != nil {
+ 			fs.Errorf(item.name, "vfs cache: failed to save item info: %v", err)
+ 		}
+@@ -1603,6 +1663,10 @@ func (item *Item) WriteAt(b []byte, off int64) (n int, err error) {
+ 	// missing after the data was in the file, and write the remote's
+ 	// old bytes over it (WriteAtNoOverwrite): the write was lost, and
+ 	// uploaded as if it had never been made.
++	first := !item.info.Dirty && len(b) > 0
++	if first {
++		item._dirty() // before the write, see there
++	}
+ 	n, err = item.fd.WriteAt(b, off)
+ 	if err == nil && n != len(b) {
+ 		err = fmt.Errorf("short write: tried to write %d but only %d written", len(b), n)
+@@ -1623,6 +1687,11 @@ func (item *Item) WriteAt(b []byte, off int64) (n int, err error) {
+ 	if end > item.info.Size {
+ 		item.info.Size = end
+ 	}
++	if first {
++		if saveErr := item._save(); saveErr != nil {
++			fs.Errorf(item.name, "vfs cache: failed to save item info: %v", saveErr)
++		}
++	}
+ 	item.mu.Unlock()
+ 	return n, err
+ }
+@@ -1715,7 +1784,7 @@ func (item *Item) Sync() (err error) {
+ 	if err != nil {
+ 		return fmt.Errorf("vfs cache item sync: failed to sync file: %w", err)
+ 	}
+-	err = item._save()
++	err = item._saveThen((*os.File).Sync)
+ 	if err != nil {
+ 		return fmt.Errorf("vfs cache item sync: failed to sync metadata: %w", err)
+ 	}
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index ccc4112..c2918a8 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -697,6 +697,34 @@ func TestItemReloadDirtyBeyondRemote(t *testing.T) {
+ 	checkObject(t, r, "existing", newContents)
+ }
+ 
++// Commit must leave metadata on the disk that knows every write made so far,
++// also while other handles keep the item open.
++func TestItemCommit(t *testing.T) {
++	r, c := newItemTestCache(t)
++	require.NoError(t, c.Commit("never written"))
++	contents, obj, item := newFile(t, r, c, "existing")
++	require.NoError(t, item.Open(obj))
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("AAAAA"), 10)
++	require.NoError(t, err)
++	_, err = item.WriteAt([]byte("BBBBB"), 50)
++	require.NoError(t, err)
++	require.NoError(t, c.Commit("existing"))
++
++	data, err := os.ReadFile(c.toOSPathMeta("existing"))
++	require.NoError(t, err)
++	var info Info
++	require.NoError(t, json.Unmarshal(data, &info))
++	assert.True(t, info.Dirty)
++	assert.True(t, info.Rs.Present(ranges.Range{Pos: 10, Size: 5}))
++	assert.True(t, info.Rs.Present(ranges.Range{Pos: 50, Size: 5}))
++
++	require.NoError(t, item.Close(nil))
++	require.NoError(t, item.Close(nil))
++	require.NoError(t, c.Commit("existing"), "uploaded")
++	checkObject(t, r, "existing", contents[:10]+"AAAAA"+contents[15:50]+"BBBBB"+contents[55:])
++}
++
+ func TestItemReadWrite(t *testing.T) {
+ 	r, c := newItemTestCache(t)
+ 	const (
+@@ -1220,6 +1248,17 @@ func killCheck(t *testing.T, r *fstest.Run, snapDir, name, want string) {
+ 		require.NoError(t, in.Close())
+ 		assert.Equal(t, want, string(got), "object uploaded by the restarted cache")
+ 	}
++
++	// It uploads every other waiting file too: none may be left behind, or
++	// still be on its way when the caller looks at the remote.
++	assert.Eventually(t, func() bool {
++		for _, name := range killItemNames(c3) {
++			if item, found := c3.get(name); !found || item.IsDirty() {
++				return false
++			}
++		}
++		return true
++	}, 30*time.Second, 10*time.Millisecond, "waiting files not uploaded after restart")
+ }
+ 
+ // killOverlay returns base with data written at off, zero filled

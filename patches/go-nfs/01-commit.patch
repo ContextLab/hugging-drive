@@ -1,0 +1,79 @@
+A file system that has Commit is asked to put a file on stable storage: by COMMIT, and by a
+WRITE that asks for it. A WRITE that asks for "unstable" is answered so, which makes the client
+keep the data until COMMIT succeeds and send it again to a restarted server.
+
+diff --git a/committer.go b/committer.go
+new file mode 100644
+index 0000000..9e0d996
+--- /dev/null
++++ b/committer.go
+@@ -0,0 +1,9 @@
++package nfs
++
++// Committer is a file system that can put a file's data on stable storage.
++// With one, a WRITE that asks for "unstable" is answered so, the client keeps
++// the data until a COMMIT has succeeded, and sends it again to a server that
++// was started anew. Without one every WRITE is answered as stored.
++type Committer interface {
++	Commit(filename string) error
++}
+diff --git a/nfs_oncommit.go b/nfs_oncommit.go
+index 0d66837..479afbb 100644
+--- a/nfs_oncommit.go
++++ b/nfs_oncommit.go
+@@ -9,7 +9,7 @@ import (
+ 	"github.com/willscott/go-nfs-client/nfs/xdr"
+ )
+ 
+-// onCommit - note this is a no-op, as we always push writes to the backing store.
++// onCommit puts a file on stable storage, if the file system can (see Committer).
+ func onCommit(ctx context.Context, w *response, userHandle Handler) error {
+ 	w.errorFmt = wccDataErrorFormatter
+ 	handle, err := xdr.ReadOpaque(w.req.Body)
+@@ -26,6 +26,16 @@ func onCommit(ctx context.Context, w *response, userHandle Handler) error {
+ 		return &NFSStatusError{NFSStatusServerFault, os.ErrPermission}
+ 	}
+ 
++	if committer, ok := fs.(Committer); ok {
++		if err := committer.Commit(fs.Join(path...)); err != nil {
++			if os.IsNotExist(err) {
++				return &NFSStatusError{NFSStatusStale, err}
++			}
++			Log.Errorf("error committing: %v", err)
++			return &NFSStatusError{NFSStatusIO, err}
++		}
++	}
++
+ 	writer := bytes.NewBuffer([]byte{})
+ 	if err := xdr.Write(writer, uint32(NFSStatusOk)); err != nil {
+ 		return err
+diff --git a/nfs_onwrite.go b/nfs_onwrite.go
+index 80d4187..0d2e0af 100644
+--- a/nfs_onwrite.go
++++ b/nfs_onwrite.go
+@@ -87,6 +87,16 @@ func onWrite(ctx context.Context, w *response, userHandle Handler) error {
+ 		return &NFSStatusError{statusFromWriteError(err), err}
+ 	}
+ 
++	stability := fileSync
++	if committer, ok := fs.(Committer); ok {
++		if req.How == uint32(unstable) {
++			stability = unstable
++		} else if err := committer.Commit(fullPath); err != nil {
++			Log.Errorf("error committing: %v", err)
++			return &NFSStatusError{NFSStatusIO, err}
++		}
++	}
++
+ 	writer := bytes.NewBuffer([]byte{})
+ 	if err := xdr.Write(writer, uint32(NFSStatusOk)); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+@@ -98,7 +108,7 @@ func onWrite(ctx context.Context, w *response, userHandle Handler) error {
+ 	if err := xdr.Write(writer, uint32(writtenCount)); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+-	if err := xdr.Write(writer, fileSync); err != nil {
++	if err := xdr.Write(writer, stability); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+ 	if err := xdr.Write(writer, w.Server.ID); err != nil {

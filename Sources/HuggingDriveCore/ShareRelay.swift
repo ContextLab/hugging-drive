@@ -43,8 +43,13 @@ public enum WriteBrake {
 /// 1 MB held, all 128 credits, the Mac's next request ended it (2026-12-27 23:20:40). Such a request
 /// waits here until Samba's answers have granted enough (`Credits`). Otherwise the relay always reads what the Mac sends, so the Mac's send
 /// never stops partway through a request (see ShareServer.maxCredits).
+///
+/// It also makes a flush real. Samba answers one after `fsync`, which on macOS leaves the data in the
+/// drive's own memory, or here in the backup disk's: a power cut then loses what Time Machine was told
+/// is stored. The answer is kept back until `flush` has put the backup disk's data on the Mac's disk.
 final class ShareRelay {
     private let target: Int
+    private let flush: () -> Bool
     private let listener: Int32
     private let lock = NSLock()
     private var open: Set<Int32> = []
@@ -64,8 +69,10 @@ final class ShareRelay {
     /// but once: what rclone has queued since then is part of it.
     static let settleSeconds = 30.0
 
-    init(port: Int, target: Int, receiveBuffer: Int) throws {
+    /// `flush` puts all that Samba has synced on the disk; false if it could not.
+    init(port: Int, target: Int, receiveBuffer: Int, flush: @escaping () -> Bool) throws {
         self.target = target
+        self.flush = flush
         listener = socket(AF_INET, SOCK_STREAM, 0)
         guard listener >= 0 else { throw DriveError.command("The backup share could not open a socket.") }
         Self.set(listener, SOL_SOCKET, SO_REUSEADDR, 1)
@@ -167,10 +174,27 @@ final class ShareRelay {
     private func answers(from source: Int32, to sink: Int32, _ credits: Credits) {
         let size = 262_144
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        let flushed = Flushed()
+        let sending = NSLock()                      // one whole message at a time
+        let ended = DispatchSemaphore(value: 0)
+        start {
+            while let answers = flushed.next() {    // one flush serves all that came before it
+                guard self.flush(), sending.withLock({
+                    answers.allSatisfy { $0.withUnsafeBytes { Self.sendAll(sink, $0) } }
+                }) else {
+                    // Not stored: never say it is. Without an answer the Mac takes it as failed.
+                    shutdown(source, SHUT_RDWR); shutdown(sink, SHUT_RDWR)
+                    break
+                }
+            }
+            ended.signal()
+        }
         defer {
             buffer.deallocate()
             credits.end()
             shutdown(source, SHUT_RDWR); shutdown(sink, SHUT_RDWR)
+            flushed.end()
+            ended.wait()                            // it uses `sink`
         }
         func pass(_ count: Int) -> Bool {
             var left = count
@@ -186,6 +210,15 @@ final class ShareRelay {
             var start = [UInt8](repeating: 0, count: 4)
             guard Self.receive(source, &start, from: 0) else { return }
             var left = Int(start[1]) << 16 | Int(start[2]) << 8 | Int(start[3])
+            if left <= Self.smallAnswer {           // every answer to a flush is
+                start.append(contentsOf: repeatElement(0, count: left))
+                guard Self.receive(source, &start, from: 4) else { return }
+                for at in Self.headers(start) { credits.grant(Self.number(start, at + 14, 2)) }
+                if Self.isFlushed(start) { flushed.add(start); continue }
+                guard sending.withLock({ start.withUnsafeBytes { Self.sendAll(sink, $0) } }) else { return }
+                continue
+            }
+            sending.lock(); defer { sending.unlock() }
             guard start.withUnsafeBytes({ Self.sendAll(sink, $0) }) else { return }
             // One message can hold several answers, each with its own header.
             while left >= Self.headerBytes {
@@ -205,6 +238,42 @@ final class ShareRelay {
     }
 
     private static let headerBytes = 64
+    private static let smallAnswer = 4096
+
+    /// Where each header in a message starts.
+    private static func headers(_ message: [UInt8]) -> [Int] {
+        var at = 4, found: [Int] = []
+        while isPlain(message, at: at) {
+            found.append(at)
+            let next = Int(number(message, at + 20, 4))
+            guard next >= headerBytes else { break }
+            at += next
+        }
+        return found
+    }
+
+    /// Samba's answer that a flush (command 7) succeeded, alone or among other answers. Not its note
+    /// that the flush takes longer (status 0x103), nor a failure.
+    static func isFlushed(_ message: [UInt8]) -> Bool {
+        headers(message).contains { number(message, $0 + 12, 2) == 7 && number(message, $0 + 8, 4) == 0 }
+    }
+
+    /// Answers to flushes, kept until the disk has been flushed.
+    private final class Flushed {
+        private let condition = NSCondition()
+        private var answers: [[UInt8]] = []
+        private var over = false
+
+        func add(_ answer: [UInt8]) { condition.lock(); answers.append(answer); condition.signal(); condition.unlock() }
+        func next() -> [[UInt8]]? {
+            condition.lock(); defer { condition.unlock() }
+            while answers.isEmpty && !over { condition.wait() }
+            guard !over else { return nil }
+            defer { answers = [] }
+            return answers
+        }
+        func end() { condition.lock(); over = true; condition.signal(); condition.unlock() }
+    }
 
     /// An SMB2 header that is not encrypted: 0xFE "SMB".
     private static func isPlain(_ bytes: [UInt8], at start: Int) -> Bool {
@@ -219,15 +288,10 @@ final class ShareRelay {
     /// one number for each 64 KB (its credit charge). A cancellation (command 12) uses the number of
     /// the request it cancels, so it needs no credit.
     static func lastNumber(_ message: [UInt8]) -> UInt64? {
-        var at = 4, last: UInt64?
-        while isPlain(message, at: at) {
-            if number(message, at + 12, 2) != 12 {
-                let used = number(message, at + 24, 8).addingReportingOverflow(max(1, number(message, at + 6, 2)) - 1)
-                if !used.overflow { last = max(last ?? 0, used.partialValue) }
-            }
-            let next = Int(number(message, at + 20, 4))
-            guard next >= headerBytes else { break }
-            at += next
+        var last: UInt64?
+        for at in headers(message) where number(message, at + 12, 2) != 12 {
+            let used = number(message, at + 24, 8).addingReportingOverflow(max(1, number(message, at + 6, 2)) - 1)
+            if !used.overflow { last = max(last ?? 0, used.partialValue) }
         }
         return last
     }
