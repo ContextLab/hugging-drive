@@ -309,12 +309,17 @@ final class AppModel: ObservableObject {
             lookForImage(drive)
             reopenBackupIfLost(drive)
             let caches = store.paths.caches
+            let share = shares[drive.id]
             // Each minute the cache limit is fitted again to the space free now (see refitCache).
             let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= 60
             if refit { lastRefit[drive.id] = Date() }
             Task.detached {
                 if refit { engine.refitCache() }
                 let status = engine.uploadStatus()
+                // On a slow connection the share takes data no faster than it uploads (see WriteBrake).
+                if let share, let unsent = status?.unsentBytes, let limitGB = engine.cacheFit?.limitGB {
+                    share.hold(unsentBytes: unsent, limitBytes: engine.writeBacklogBytes ?? DriveEngine.writeBacklog(limitGB: limitGB))
+                }
                 let free = DiskGuard.freeBytes(at: caches)
                 let fit = engine.cacheFit
                 await MainActor.run {

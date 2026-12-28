@@ -61,6 +61,9 @@
 # 12: a cancelled upload's connection was closed, but macOS went on sending what its buffer still
 #     held: seven cancelled uploads left 2.9 MB that took the connection from the read they had
 #     been cancelled for (scripts/slow-connection-test.py, 2026-12-25). Closing now drops it.
+# 13: a read waits up to 5 minutes for a network that is gone, trying every 5 s. Without a network
+#     each try fails at once, so the 10 tries were over in moments and Time Machine got a disk
+#     error (RESULT 70, 2026-12-27 13:34: "no such host" for two minutes).
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.

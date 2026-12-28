@@ -1269,6 +1269,112 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    /// No limit until half of what may wait is waiting; then slower and slower, but never nothing.
+    func testBrakeSlowsTheShareAsTheQueueFills() {
+        func rate(_ part: Double) -> Double? { WriteBrake.bytesPerSecond(waiting: Int64(part * 25e9), limit: 25_000_000_000) }
+        XCTAssertNil(rate(0)); XCTAssertNil(rate(0.5))
+        XCTAssertNil(WriteBrake.bytesPerSecond(waiting: 1, limit: 0))
+        let rates = stride(from: 0.51, through: 0.8, by: 0.01).map { rate($0)! }
+        XCTAssertEqual(rates, rates.sorted(by: >))
+        XCTAssertGreaterThan(rates.first!, 50_000_000)
+        XCTAssertEqual(rate(0.65)!, (WriteBrake.fastest * WriteBrake.slowest).squareRoot(), accuracy: 1000)
+        XCTAssertEqual(rate(0.8)!, WriteBrake.slowest, accuracy: 1); XCTAssertEqual(rate(3)!, WriteBrake.slowest, accuracy: 1)
+    }
+
+    /// On a slow connection the upload queue fills, and what Time Machine writes must slow down.
+    /// Held back inside rclone, a flush of the backup disk stood still until enough had uploaded, and
+    /// with it every call Samba made on that disk: "disk_free" took 178.70 s, the Mac dropped the
+    /// share and the backup failed (RESULT 26, 2026-12-27 19:33). The whole chain, with a real slow
+    /// upload: while a writer fills the queue and flushes, the share must keep answering.
+    func testShareAnswersWhileTheUploadQueueIsFull() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        let mebibyte: Int64 = 1_048_576, limit = 256 * mebibyte   // the app: 2.5 GB or more
+        let braked = ProcessInfo.processInfo.environment["HD_WITHOUT_BRAKE"] != "1"      // to see the failure
+        var drive = self.drive("fullqueue")
+        drive.backup = BackupImage(imageName: "Full.sparsebundle",
+                                   volumeName: "HDFull-\(UUID().uuidString.prefix(6))", sizeGB: 4)
+        let image = self.paths("fullqueue").imageURL(for: drive)!
+        let key = Keychain.generateRecoveryKey()
+        let engine = try engine("fullqueue", drive: drive)
+        engine.writeBacklogBytes = limit
+        engine.extraArguments = ["--bwlimit", "1M:off"]             // uploads only
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        try DiskImage.create(at: image, sizeGB: 4, volumeName: drive.backup!.volumeName, password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+
+        let port = ShareServer.freePort(from: 14495), password = ShareServer.generatePassword()
+        let logs = Self.work.appendingPathComponent("fullqueue-logs")
+        let server = try ShareServer(folder: volume.appendingPathComponent("TimeMachine"), port: port,
+                                     password: password, logs: logs)
+        server.slowOperationMilliseconds = 1000
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("fullqueue-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        let lock = NSLock()
+        var going = true, written: Int64 = 0, failures: [String] = [], most: Int64 = 0
+        var contents: [Int: Data] = [:]
+        let ended = DispatchSemaphore(value: 0)
+        let writer = Thread {                                   // like Time Machine's disk: 8 MB pieces, now and then a flush
+            var number = 0
+            while lock.withLock({ going }) {
+                let path = mount.appendingPathComponent("piece-\(number)").path
+                let piece = self.randomData(8)
+                let file = open(path, O_RDWR | O_CREAT, 0o600)
+                let count = file < 0 ? -1 : piece.withUnsafeBytes { write(file, $0.baseAddress, piece.count) }
+                let flushed = number % 5 == 4 ? fcntl(file, F_FULLFSYNC) : 0
+                if count != piece.count || flushed != 0 {
+                    lock.withLock { failures.append("piece \(number): \(String(cString: strerror(errno)))") }
+                } else { lock.withLock { written += Int64(count); contents[number] = piece } }
+                if file >= 0 { close(file) }
+                number += 1
+            }
+            ended.signal()
+        }
+        writer.start()
+        // The time the server itself needs to answer: a new sign-in is served by its own process, so
+        // ask on the Mac's connection, for names it cannot have cached.
+        var slowest = 0.0, asked = 0, lowest = Double.infinity
+        let end = Date().addingTimeInterval(180)
+        while Date() < end {
+            if let unsent = engine.uploadStatus()?.unsentBytes {
+                most = max(most, unsent)
+                if braked, let rate = server.hold(unsentBytes: unsent, limitBytes: limit) { lowest = min(lowest, rate) }
+            }
+            let began = Date()
+            var info = stat()
+            _ = stat(mount.appendingPathComponent("none-\(asked)").path, &info)
+            slowest = max(slowest, Date().timeIntervalSince(began)); asked += 1
+            usleep(500_000)
+        }
+        lock.withLock { going = false }
+        XCTAssertEqual(ended.wait(timeout: .now() + 240), .success, "the writer never came back")
+        let log = (try? FileManager.default.contentsOfDirectory(at: logs, includingPropertiesForKeys: nil))?
+            .filter { $0.lastPathComponent.hasPrefix("log") }
+            .compactMap { try? String(contentsOf: $0, encoding: .isoLatin1) }.joined() ?? ""
+        let calls = log.matches(of: #/VFS call "(\w+)" took unexpectedly long \(([\d.]+) seconds\)/#)
+            .map { (String($0.1), Double($0.2) ?? 0) }.sorted { $0.1 > $1.1 }
+        print("full queue: \(written / mebibyte) MiB written, most unsent \(most / mebibyte) MiB, lowest speed set \(lowest), slowest answer \(slowest) s of \(asked), slowest calls \(calls.prefix(4)), failures \(failures.prefix(3))")
+        XCTAssertEqual(failures, [])
+        // The relay lets other requests overtake writes: all that was written must still be right,
+        // through the share and on the backup disk under it.
+        for (number, piece) in contents {
+            XCTAssertTrue((try? Data(contentsOf: mount.appendingPathComponent("piece-\(number)"))) == piece, "piece \(number) through the share")
+            XCTAssertTrue((try? Data(contentsOf: volume.appendingPathComponent("TimeMachine/piece-\(number)"))) == piece, "piece \(number) on the disk")
+        }
+        XCTAssertGreaterThan(most, limit / 2, "the queue never filled, so nothing was tested")
+        XCTAssertLessThan(slowest, 20, "the share stood still; the Mac drops it after about 45 s")
+        XCTAssertLessThan(calls.first?.1 ?? 0, 20, "a call on the backup disk stood still")
+    }
+
     func testBackupShareAddressAndPasswordAreSafeInAnAddress() {
         XCTAssertEqual(ShareServer.shareName(port: 4455), "hd4455")
         let password = ShareServer.generatePassword()
