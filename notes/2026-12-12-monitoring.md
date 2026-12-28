@@ -2448,3 +2448,30 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 ### 2026-12-25 13:44 check: still paused, no sleep seen yet
 - App closed on purpose, nothing mounted. Time Machine's own attempts at 13:18, 13:42 and 13:43 found the share closed ("Connection refused"): hd4455 is now RESULT 19, no longer my stop's 22. Expected while the app is closed; nothing was written. Attempts at 13:11 ended with 18 (destination not named in the lines read).
 - The three log watchers write. Free 86.8 GB. "HOW TO RESUME" of 12:32 stands, except that the RESULT on record is 19.
+
+### 2026-12-27 15:49: user back; backup running; one failure (RESULT 70) explained
+- The Mac was rebooted 12-25 14:10 (not only put to sleep). The app opened by itself at 14:15 (pid 991, rclone 1028) and started the backup 14:18:59. It lived through two days of mostly sleep and failed 12-27 13:34:55 with DISCONNECTED_DISK_IMAGE (70).
+- Cause: Wi-Fi trouble (log: disconnect reason REASSOC_FAIL), "lookup contextlab.s3.hf.co: no such host" 13:34-13:36. Such errors come at once, so rclone used up its 10 tries per file in moments ("too many errors 11/10" 13:34:44) and gave read errors; SMB reads failed with error 5 at 13:34:52, then the 70. Same as the internet-off test of 12-17. A TARGETVOL_NOT_FOUND (18) followed at 14:01.
+- The app waited for the connection (16 GB unsent, 315 kB/s) and began again 14:34:53; quick fsck status 0; FindingChanges since 15:03:16. Upload queue 0; free 164 GB. "ignore NBT" still 5 in total, none new.
+- 469 "403 Forbidden" upload errors, none after 12-27 12:1x. Perhaps requests signed before a sleep and sent after it; NOT proven.
+- Fix written, NOT built or tested: branch reads-wait (.build/worktrees/reads-wait, local), patch 13: a read waits up to 5 min for the network, tries every 5 s. To do when no backup runs: see the new tests fail on the old code, pass on the new; measure how long the SMB/NFS chain really stands a held read (5 min is a guess); full suite; merge; install.
+- The reboot put debug.lowpri_throttle_enabled back to 1. The three log watchers were started again; their logs have a gap 12-25 14:10 to 12-27 15:43. The cron 0e2e8700 still exists.
+
+### 2026-12-27 15:50 check: clean (6 minutes after the last)
+- Still FindingChanges (since 15:03:16), 4,172,391 changed items found and rising; logged so far: 614.35 GB taken over from earlier attempts, 11.49 GB newly copied. RESULT 70 on record is the 13:34 failure. No new failure, rclone error, SMB timeout or "ignore NBT" (total 5); APFS lines still 1.
+- Queue 0, load 4, free 173 GB, all three watchers write. Clock not started. Patch 13 (branch reads-wait) waits for a time without a backup.
+
+### 2026-12-27 16:44 check: clean, copying, slow uploads on weak Wi-Fi
+- Copying since about 16:15: 32 % (631.92 GB of 1.8 TB), of it 617.14 GB taken over and 6.60 GB new; now 1.47 %/h, 0.39 MB/s. RESULT 70 on record is the 13:34 failure; no new failure, SMB timeout or "ignore NBT" (total 5), APFS lines still 1.
+- Queue 2449 files, 20.54 GB, close to where rclone makes writers wait. The 5 cancelled uploads listed are all in the queue. Uploads 100-176 per 10 min (about 2.3 MB/s) at load 3, so the load is not the brake now; Wi-Fi signal is -70 dBm (noise -95), 802.11ac. That the weak signal causes the slow uploads and the 13:34 drop is likely, NOT proven.
+- Free 164.0 GB. Clock not started; patch 13 still waits.
+- User, 12-27 after the 16:44 check: "I'm on a slower wifi connection, so i can't make uploads faster. This will test robustness of the approach to different connections at different speeds". So do not suggest a faster connection again; slow uploads are not an issue. What counts: the backup goes on without failures, the queue stays under the limit, no "Timed out" lines.
+
+### 2026-12-27 17:44 check: clean, held to the speed of the slow Wi-Fi
+- 47 % (956.35 GB of 1.8 TB): 946.41 GB taken over, 10.11 GB new. RESULT 70 on record is the 13:34 failure. Queue at its limit since about 17:19 (2981 files, 25.01 GB); Time Machine is made to wait and stays up: 226 MB more in 60 s at 17:44. Time Machine's own "0.00 MB/s" lines are the present 503 MB file (Android emulator image), not a hang.
+- No new failure, SMB timeout or "ignore NBT" (total 5); APFS lines still 1. Cancelled uploads 42, the 5 listed are all in the queue. Six times a waiting read put 7 uploads back. Uploads 15-20 a minute. Free 156.5 GB. Clock not started; patch 13 still waits.
+
+### 2026-12-27 18:44 check: clean, 7.5 GB in the hour
+- 49 % (1.02 of 1.8 TB): 998.61 GB taken over, 17.63 GB new (10.11 an hour ago); 248 MB more in 60 s at 18:44. Queue at its limit the whole hour (2981 files, 25.01 GB). RESULT 70 on record is the 13:34 failure.
+- The uploads adapted by themselves: 18:08:58 "71 kB/s: uploads at once 8 -> 4", back to 8 at 18:14:58. No new failure, SMB timeout or "ignore NBT" (total 5); APFS lines still 1; the 5 listed cancelled uploads are in the queue.
+- Rough time left: about 1.17 TB was known from earlier attempts, so up to ~600 GB may be new; at 7.5 GB/h that is more than 3 days. Free 148.5 GB. Clock not started; patch 13 still waits.
