@@ -38,7 +38,10 @@ public enum WriteBrake {
 /// the Mac's "are you there") overtakes them: behind 8 MB of held writes such a question waited
 /// 46.6 s for its answer in the test of 2026-12-27. SMB numbers its requests, and a server may
 /// take them in any order; Samba already does, since it writes in the background. Writes keep
-/// their order among themselves. The relay always reads what the Mac sends, so the Mac's send
+/// their order among themselves. But Samba takes no number past the credits it has granted, counted
+/// from the oldest number it has not received, and closes the connection instead: with 8 writes of
+/// 1 MB held, all 128 credits, the Mac's next request ended it (2026-12-27 23:20:40). Such a request
+/// waits here until Samba's answers have granted enough (`Credits`). Otherwise the relay always reads what the Mac sends, so the Mac's send
 /// never stops partway through a request (see ShareServer.maxCredits).
 final class ShareRelay {
     private let target: Int
@@ -139,8 +142,9 @@ final class ShareRelay {
         guard accepted else { close(client); close(server); return }
         let pumps = DispatchGroup()
         pumps.enter(); pumps.enter()
-        start { self.requests(from: client, to: server); pumps.leave() }
-        start { self.answers(from: server, to: client); pumps.leave() }
+        let credits = Credits()
+        start { self.requests(from: client, to: server, credits); pumps.leave() }
+        start { self.answers(from: server, to: client, credits); pumps.leave() }
         // Closed only when neither pump uses them, or a new connection could get the same number.
         pumps.notify(queue: .global()) {
             self.lock.withLock { self.open.subtract([client, server]) }
@@ -148,22 +152,101 @@ final class ShareRelay {
         }
     }
 
-    private func answers(from source: Int32, to sink: Int32) {
+    /// Pass on Samba's answers, and note the credits each grants before the Mac can use them.
+    private func answers(from source: Int32, to sink: Int32, _ credits: Credits) {
         let size = 262_144
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
         defer {
             buffer.deallocate()
+            credits.end()
             shutdown(source, SHUT_RDWR); shutdown(sink, SHUT_RDWR)
         }
+        func pass(_ count: Int) -> Bool {
+            var left = count
+            while left > 0 {
+                let n = recv(source, buffer, min(left, size), 0)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0, Self.sendAll(sink, UnsafeRawBufferPointer(start: buffer, count: n)) else { return false }
+                left -= n
+            }
+            return true
+        }
         while true {
-            let count = recv(source, buffer, size, 0)
-            if count < 0 && errno == EINTR { continue }
-            guard count > 0, Self.sendAll(sink, UnsafeRawBufferPointer(start: buffer, count: count)) else { return }
+            var start = [UInt8](repeating: 0, count: 4)
+            guard Self.receive(source, &start, from: 0) else { return }
+            var left = Int(start[1]) << 16 | Int(start[2]) << 8 | Int(start[3])
+            guard start.withUnsafeBytes({ Self.sendAll(sink, $0) }) else { return }
+            // One message can hold several answers, each with its own header.
+            while left >= Self.headerBytes {
+                var header = [UInt8](repeating: 0, count: Self.headerBytes)
+                guard Self.receive(source, &header, from: 0) else { return }
+                left -= header.count
+                let plain = Self.isPlain(header, at: 0)
+                if plain { credits.grant(Self.number(header, 14, 2)) }
+                guard header.withUnsafeBytes({ Self.sendAll(sink, $0) }) else { return }
+                let next = plain ? Int(Self.number(header, 20, 4)) : 0
+                guard next >= Self.headerBytes, next - Self.headerBytes <= left else { break }
+                guard pass(next - Self.headerBytes) else { return }
+                left -= next - Self.headerBytes
+            }
+            guard pass(left) else { return }
+        }
+    }
+
+    private static let headerBytes = 64
+
+    /// An SMB2 header that is not encrypted: 0xFE "SMB".
+    private static func isPlain(_ bytes: [UInt8], at start: Int) -> Bool {
+        bytes.count >= start + headerBytes && bytes[start..<(start + 4)].elementsEqual([0xFE, 0x53, 0x4D, 0x42])
+    }
+
+    private static func number(_ bytes: [UInt8], _ start: Int, _ count: Int) -> UInt64 {
+        bytes[start..<(start + count)].reversed().reduce(0) { $0 << 8 | UInt64($1) }
+    }
+
+    /// The highest number a message uses, over all requests in it. A request of more than 64 KB uses
+    /// one number for each 64 KB (its credit charge). A cancellation (command 12) uses the number of
+    /// the request it cancels, so it needs no credit.
+    static func lastNumber(_ message: [UInt8]) -> UInt64? {
+        var at = 4, last: UInt64?
+        while isPlain(message, at: at) {
+            if number(message, at + 12, 2) != 12 {
+                let used = number(message, at + 24, 8).addingReportingOverflow(max(1, number(message, at + 6, 2)) - 1)
+                if !used.overflow { last = max(last ?? 0, used.partialValue) }
+            }
+            let next = Int(number(message, at + 20, 4))
+            guard next >= headerBytes else { break }
+            at += next
+        }
+        return last
+    }
+
+    /// The numbers Samba takes on one connection: as many as it has granted, from 0. It grants the
+    /// first itself, the others in its answers.
+    private final class Credits {
+        private let condition = NSCondition()
+        private var granted: UInt64 = 1, over = false, trusted = true
+
+        func grant(_ count: UInt64) {
+            condition.lock(); granted &+= count; condition.broadcast(); condition.unlock()
+        }
+        func end() { condition.lock(); over = true; condition.broadcast(); condition.unlock() }
+
+        /// Return once `number` is granted. If nothing is granted for `patience` seconds although no
+        /// write is held, this count is wrong or the Mac's is: then leave it to Samba from now on.
+        func wait(for number: UInt64, patience: TimeInterval = 5, held: () -> Bool) {
+            condition.lock(); defer { condition.unlock() }
+            var deadline = Date().addingTimeInterval(patience), seen = granted
+            while trusted && !over && number >= granted {
+                if held() || granted != seen { deadline = Date().addingTimeInterval(patience); seen = granted }
+                if Date() >= deadline { trusted = false; return }
+                condition.wait(until: Date().addingTimeInterval(0.25))
+            }
         }
     }
 
     /// Read the Mac's requests one by one, each after its length (4 bytes, the first of them 0).
-    private func requests(from source: Int32, to sink: Int32) {
+    private func requests(from source: Int32, to sink: Int32, _ credits: Credits) {
         let held = Held()
         let sending = NSLock()                      // one whole request at a time
         let ended = DispatchSemaphore(value: 0)
@@ -190,6 +273,7 @@ final class ShareRelay {
             guard request[0] == 0 else { return }   // not SMB: end it, as Samba does
             request.append(contentsOf: repeatElement(0, count: length))
             guard Self.receive(source, &request, from: 4) else { return }
+            if let last = Self.lastNumber(request) { credits.wait(for: last) { held.any } }
             if Self.isWrite(request), held.add(request, whenIdle: { self.lock.withLock { self.limitRate != nil } }) { continue }
             lock.withLock { taken += Int64(request.count) }
             guard sending.withLock({ request.withUnsafeBytes { Self.sendAll(sink, $0) } }) else { return }
@@ -224,6 +308,7 @@ final class ShareRelay {
             busy = true
             return writes.removeFirst()
         }
+        var any: Bool { condition.lock(); defer { condition.unlock() }; return busy || !writes.isEmpty }
         func sent() { condition.lock(); busy = false; condition.unlock() }
         func end() { condition.lock(); over = true; condition.signal(); condition.unlock() }
     }

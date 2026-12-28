@@ -1,4 +1,5 @@
 import XCTest
+import CommonCrypto
 import CryptoKit
 @testable import HuggingDriveCore
 
@@ -1281,6 +1282,149 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(rate(0.8)!, WriteBrake.slowest, accuracy: 1); XCTAssertEqual(rate(3)!, WriteBrake.slowest, accuracy: 1)
     }
 
+    /// Samba takes a request only if its number is below what it has granted so far, counted from the
+    /// oldest number it has not received. The relay held 8 writes of 1 MB, all 128 credits, and let the
+    /// Mac's next request overtake them: "bad message_id 331254 (granted = 127, low = 331126, range =
+    /// 128)", and Samba closed the connection (2026-12-27 23:20:40). The same numbers, sent to a real
+    /// Samba through the relay: every request must be answered.
+    @available(macOS, deprecated: 10.15)      // MD4 is what the sign-in is made of
+    func testARequestPastTheCreditsWaitsForTheHeldWrites() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        let port = ShareServer.freePort(from: 14695)
+        let logs = Self.work.appendingPathComponent("overtake-logs")
+        let password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("overtake-folder"), port: port,
+                                     password: password, logs: logs)
+        try server.start()
+        defer { server.stop() }
+
+        func sambaLog() -> String {
+            (try? FileManager.default.contentsOfDirectory(at: logs, includingPropertiesForKeys: nil))?
+                .filter { $0.lastPathComponent.hasPrefix("log") }
+                .compactMap { try? String(contentsOf: $0, encoding: .isoLatin1) }.joined() ?? ""
+        }
+
+        let mac = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(mac) }
+        var patience = timeval(tv_sec: 45, tv_usec: 0)              // as long as the Mac waits
+        setsockopt(mac, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+        var quiet: Int32 = 1
+        setsockopt(mac, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = in_port_t(port).bigEndian
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(mac, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        XCTAssertEqual(connected, 0)
+
+        func little(_ value: UInt64, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * UInt64($0))) } }
+        var session: UInt64 = 0
+        func send(command: UInt64, number: UInt64, charge: UInt64 = 1, body: [UInt8]) -> Bool {
+            let header: [UInt8] = [0xFE, 0x53, 0x4D, 0x42] + little(64, 2) + little(charge, 2) + little(0, 4)
+                + little(command, 2) + little(128, 2) + little(0, 8) + little(number, 8) + little(0, 8) + little(session, 8) + little(0, 16)
+            let length = header.count + body.count
+            let message = [0, UInt8(length >> 16), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)] + header + body
+            var at = 0
+            while at < message.count {
+                let n = message[at...].withUnsafeBytes { Darwin.send(mac, $0.baseAddress, $0.count, 0) }
+                guard n > 0 else { return false }
+                at += n
+            }
+            return true
+        }
+        func receive(_ count: Int) -> [UInt8]? {
+            var bytes = [UInt8](repeating: 0, count: count), at = 0
+            while at < count {
+                let n = bytes.withUnsafeMutableBytes { recv(mac, $0.baseAddress! + at, count - at, 0) }
+                guard n > 0 else { return nil }
+                at += n
+            }
+            return bytes
+        }
+        func value(_ bytes: [UInt8], _ range: Range<Int>) -> UInt64 { bytes[range].reversed().reduce(0) { $0 << 8 | UInt64($1) } }
+        /// One answer: the number it answers, the credits it grants, and all of it.
+        func answer() -> (number: UInt64, credits: UInt64, all: [UInt8])? {
+            guard let size = receive(4), let message = receive(Int(size[1]) << 16 | Int(size[2]) << 8 | Int(size[3])),
+                  message.count >= 64 else { return nil }
+            return (value(message, 24..<32), value(message, 14..<16), message)
+        }
+        let echo = little(4, 2) + little(0, 2)
+        var next: UInt64 = 0, granted: UInt64 = 1
+        let negotiate = little(36, 2) + little(1, 2) + little(1, 2) + little(0, 2) + little(0x40, 4)
+            + [UInt8](repeating: 7, count: 16) + little(104, 4) + little(1, 2) + little(0, 2) + little(0x0311, 2)
+            + little(0, 2) + little(1, 2) + little(38, 2) + little(0, 4)            // from byte 104: how to hash the sign-in
+            + little(1, 2) + little(32, 2) + little(1, 2) + [UInt8](repeating: 5, count: 32)
+        XCTAssertTrue(send(command: 0, number: next, charge: 0, body: negotiate)); next += 1
+        let agreed = try XCTUnwrap(answer(), "no answer to the negotiation: \(sambaLog())")
+        XCTAssertEqual(value(agreed.all, 8..<12), 0, "Samba refused the negotiation")
+        granted += agreed.credits
+
+        // Sign in (NTLMv2): before that, Samba closes the connection on any other request.
+        func signIn(_ token: [UInt8]) throws -> [UInt8] {
+            let body = little(25, 2) + [0, 1] + little(0, 8) + little(88, 2) + little(UInt64(token.count), 2) + little(0, 8) + token
+            XCTAssertTrue(send(command: 1, number: next, body: body)); next += 1
+            let reply = try XCTUnwrap(answer(), "no answer to the sign-in: \(sambaLog())")
+            granted += reply.credits
+            session = value(reply.all, 40..<48)
+            return reply.all
+        }
+        func keyed(_ key: [UInt8], _ bytes: [UInt8]) -> [UInt8] {
+            Array(HMAC<Insecure.MD5>.authenticationCode(for: bytes, using: SymmetricKey(data: key)))
+        }
+        func wide(_ text: String) -> [UInt8] { text.utf16.flatMap { little(UInt64($0), 2) } }
+        let mark = Array("NTLMSSP\0".utf8), flags = little(0x2008_8205, 4)
+        let first = try signIn(mark + little(1, 4) + flags + little(0, 16))
+        let at = Int(value(first, 68..<70))
+        XCTAssertEqual(Array(first[at..<(at + 8)]), mark)
+        let challenge = Array(first[(at + 24)..<(at + 32)])
+        let about = at + Int(value(first, (at + 44)..<(at + 48)))
+        let target = Array(first[about..<(about + Int(value(first, (at + 40)..<(at + 42))))])
+        var hash = [UInt8](repeating: 0, count: 16)
+        let secret = wide(password)
+        CC_MD4(secret, CC_LONG(secret.count), &hash)
+        let key = keyed(hash, wide(server.account.uppercased()))
+        let now = UInt64((Date().timeIntervalSince1970 + 11_644_473_600) * 1e7)
+        let blob = [1, 1] + little(0, 6) + little(now, 8) + [UInt8](repeating: 9, count: 8) + little(0, 4) + target + little(0, 4)
+        let proof = keyed(key, challenge + blob) + blob
+        var fields: [UInt8] = [], payload: [UInt8] = []
+        for part in [[UInt8](repeating: 0, count: 24), proof, [], wide(server.account), [], []] {
+            fields += little(UInt64(part.count), 2) + little(UInt64(part.count), 2) + little(UInt64(64 + payload.count), 4)
+            payload += part
+        }
+        let second = try signIn(mark + little(3, 4) + fields + flags + payload)
+        XCTAssertEqual(value(second, 8..<12), 0, "sign-in refused: \(sambaLog())")
+
+        for _ in 0..<200 where granted - next < UInt64(ShareServer.maxCredits) {
+            XCTAssertTrue(send(command: 13, number: next, body: echo)); next += 1
+            granted += try XCTUnwrap(answer(), "no answer to an echo: \(sambaLog())").credits
+        }
+        XCTAssertEqual(granted - next, UInt64(ShareServer.maxCredits), "Samba grants what the app sets")
+
+        // Slowest speed: one write takes the relay's allowance, so the 8 after it are all held.
+        XCTAssertEqual(server.hold(unsentBytes: 1_000_000, limitBytes: 1_000_000), WriteBrake.slowest)
+        let data = [UInt8](repeating: 1, count: ShareServer.maxWriteBytes)
+        let write = little(49, 2) + little(112, 2) + little(UInt64(data.count), 4) + little(0, 40) + data
+        XCTAssertTrue(send(command: 9, number: next, charge: 16, body: write)); next += 16
+        granted += try XCTUnwrap(answer(), "no answer to a write: \(sambaLog())").credits
+        XCTAssertEqual(granted - next, UInt64(ShareServer.maxCredits))
+        var asked: Set<UInt64> = []
+        for _ in 0..<8 {
+            XCTAssertTrue(send(command: 9, number: next, charge: 16, body: write))
+            asked.insert(next); next += 16
+        }
+        XCTAssertEqual(next, granted, "all credits are used")
+        XCTAssertTrue(send(command: 13, number: next, body: echo))
+        asked.insert(next)
+        let began = Date()
+        while !asked.isEmpty, let one = answer() { asked.remove(one.number) }
+        let log = sambaLog()
+        print("past the credits: \(asked.count) unanswered after \(Date().timeIntervalSince(began)) s")
+        XCTAssertFalse(log.contains("bad message_id"), "Samba refused a request and closed the connection")
+        XCTAssertEqual(asked, [], "requests never answered")
+    }
+
     /// On a slow connection the upload queue fills, and what Time Machine writes must slow down.
     /// Held back inside rclone, a flush of the backup disk stood still until enough had uploaded, and
     /// with it every call Samba made on that disk: "disk_free" took 178.70 s, the Mac dropped the
@@ -1363,6 +1507,7 @@ final class CoreTests: XCTestCase {
         let calls = log.matches(of: #/VFS call "(\w+)" took unexpectedly long \(([\d.]+) seconds\)/#)
             .map { (String($0.1), Double($0.2) ?? 0) }.sorted { $0.1 > $1.1 }
         print("full queue: \(written / mebibyte) MiB written, most unsent \(most / mebibyte) MiB, lowest speed set \(lowest), slowest answer \(slowest) s of \(asked), slowest calls \(calls.prefix(4)), failures \(failures.prefix(3))")
+        XCTAssertFalse(log.contains("bad message_id"), "Samba refused a request and closed the connection")
         XCTAssertEqual(failures, [])
         // The relay lets other requests overtake writes: all that was written must still be right,
         // through the share and on the backup disk under it.
