@@ -53,6 +53,7 @@ final class ShareRelay {
 
     // The brake, under `lock`.
     private var limitRate: Double?
+    private var free = false                        // never slow again: the share is about to stop
     private var balance = 0.0                       // bytes that may pass now; negative: owed
     private var refilled = DispatchTime.now().uptimeNanoseconds
     private var taken: Int64 = 0                    // all bytes ever taken from the Mac
@@ -111,6 +112,7 @@ final class ShareRelay {
     @discardableResult
     func hold(unsent: Int64, limit: Int64) -> Double? {
         lock.withLock {
+            guard !free else { return nil }
             let now = DispatchTime.now().uptimeNanoseconds
             history.append((now, taken, unsent))
             while history.count > 1, Double(now - history[1].time) >= Self.settleSeconds * 1e9 { history.removeFirst() }
@@ -118,6 +120,15 @@ final class ShareRelay {
             refill(now)
             limitRate = WriteBrake.bytesPerSecond(waiting: waiting, limit: limit)
             return limitRate
+        }
+    }
+
+    /// No limit until the next `hold`, or `forGood`.
+    func letPass(forGood: Bool) {
+        lock.withLock {
+            limitRate = nil
+            history = []
+            if forGood { free = true }
         }
     }
 

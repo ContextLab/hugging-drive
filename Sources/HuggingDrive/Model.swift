@@ -219,19 +219,28 @@ final class AppModel: ObservableObject {
         let share = shares.removeValue(forKey: drive.id)
         states[drive.id] = .stopped
         uploads[drive.id] = nil
+        let log = paceLog
         Task.detached {
-            if let share { TimeMachine.letGo(port: share.port, share: share.account) }
+            if let share { Self.letGo(share, log: log) }
             share?.stop()
             if let volume { try? DiskImage.detach(volume) }
             engine?.stop()
         }
     }
 
+    private var paceLog: URL { store.paths.logs.appendingPathComponent("backup-pace.log") }
+
+    /// Have Time Machine close its disk on the share before the share stops, at full speed.
+    nonisolated private static func letGo(_ share: ShareServer, log: URL) {
+        share.letPass(forGood: true)
+        TimeMachine.letGo(port: share.port, share: share.account) { PaceLog.write(to: log, $0) }
+    }
+
     func unmountAll() {
         for drive in drives {
             // Order matters: Time Machine first, then the share, then the disk under it.
             if let share = shares.removeValue(forKey: drive.id) {
-                TimeMachine.letGo(port: share.port, share: share.account)
+                Self.letGo(share, log: paceLog)
                 share.stop()
             }
             if let volume = backupVolumes[drive.id] {
@@ -318,7 +327,11 @@ final class AppModel: ObservableObject {
                 let status = engine.uploadStatus()
                 // On a slow connection the share takes data no faster than it uploads (see WriteBrake).
                 if let share, let unsent = status?.unsentBytes, let limitGB = engine.cacheFit?.limitGB {
-                    share.hold(unsentBytes: unsent, limitBytes: engine.writeBacklogBytes ?? DriveEngine.writeBacklog(limitGB: limitGB))
+                    let limit = engine.writeBacklogBytes ?? DriveEngine.writeBacklog(limitGB: limitGB)
+                    // Not while a backup stops, whoever stopped it: Time Machine has 60 s for that.
+                    if share.hold(unsentBytes: unsent, limitBytes: limit) != nil, TimeMachine.isStopping() {
+                        share.letPass()
+                    }
                 }
                 let free = DiskGuard.freeBytes(at: caches)
                 let fit = engine.cacheFit

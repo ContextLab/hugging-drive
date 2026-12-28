@@ -192,6 +192,11 @@ public final class ShareServer {
         relay?.hold(unsent: unsentBytes, limit: limitBytes)
     }
 
+    /// Stop slowing the Mac: a backup is stopping, and Time Machine has 60 s for its last writes. They
+    /// go to the cache, which has room for them (`WriteBrake.slowestAt`). The next `hold` slows again,
+    /// unless `forGood`: the share is about to be stopped.
+    public func letPass(forGood: Bool = false) { relay?.letPass(forGood: forGood) }
+
     public func stop() {
         relay?.stop()
         relay = nil

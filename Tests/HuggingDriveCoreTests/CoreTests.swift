@@ -1287,13 +1287,36 @@ final class CoreTests: XCTestCase {
     /// Mac's next request overtake them: "bad message_id 331254 (granted = 127, low = 331126, range =
     /// 128)", and Samba closed the connection (2026-12-27 23:20:40). The same numbers, sent to a real
     /// Samba through the relay: every request must be answered.
-    @available(macOS, deprecated: 10.15)      // MD4 is what the sign-in is made of
+    @available(macOS, deprecated: 10.15)
     func testARequestPastTheCreditsWaitsForTheHeldWrites() throws {
+        let result = try heldWrites("overtake", port: 14695) { _ in }
+        XCTAssertFalse(result.log.contains("bad message_id"), "Samba refused a request and closed the connection")
+        XCTAssertEqual(result.unanswered, [], "requests never answered")
+    }
+
+    /// macOS gives Time Machine 60 s to stop. The brake held its last writes, it had not finished by
+    /// then ("Backupd exiting because cancellation took too long", 2026-12-28 06:35:21), and it left
+    /// its disk and the share open. Once a backup stops, held writes must go through at once.
+    @available(macOS, deprecated: 10.15)
+    func testHeldWritesGoThroughAtOnceWhenABackupStops() throws {
+        let result = try heldWrites("stopping", port: 14715) { server in
+            server.letPass(forGood: true)
+            XCTAssertNil(server.hold(unsentBytes: 1_000_000, limitBytes: 1_000_000), "a late status must not slow it again")
+        }
+        XCTAssertEqual(result.unanswered, [])
+        XCTAssertLessThan(result.seconds, 3, "8 MB at the slowest speed takes 20 s")
+    }
+
+    /// Sign in to a real share like the Mac does, have the relay hold 8 writes of 1 MB, ask one thing
+    /// more, call `then`, and wait for the answers.
+    @available(macOS, deprecated: 10.15)      // MD4 is what the sign-in is made of
+    func heldWrites(_ name: String, port first: Int, then: (ShareServer) -> Void) throws
+        -> (unanswered: Set<UInt64>, seconds: Double, log: String) {
         try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
-        let port = ShareServer.freePort(from: 14695)
-        let logs = Self.work.appendingPathComponent("overtake-logs")
+        let port = ShareServer.freePort(from: first)
+        let logs = Self.work.appendingPathComponent("\(name)-logs")
         let password = ShareServer.generatePassword()
-        let server = try ShareServer(folder: Self.work.appendingPathComponent("overtake-folder"), port: port,
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("\(name)-folder"), port: port,
                                      password: password, logs: logs)
         try server.start()
         defer { server.stop() }
@@ -1418,11 +1441,11 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(send(command: 13, number: next, body: echo))
         asked.insert(next)
         let began = Date()
+        then(server)
         while !asked.isEmpty, let one = answer() { asked.remove(one.number) }
-        let log = sambaLog()
-        print("past the credits: \(asked.count) unanswered after \(Date().timeIntervalSince(began)) s")
-        XCTAssertFalse(log.contains("bad message_id"), "Samba refused a request and closed the connection")
-        XCTAssertEqual(asked, [], "requests never answered")
+        let seconds = Date().timeIntervalSince(began)
+        print("held writes, \(name): \(asked.count) unanswered after \(seconds) s")
+        return (asked, seconds, sambaLog())
     }
 
     /// On a slow connection the upload queue fills, and what Time Machine writes must slow down.
@@ -1671,6 +1694,52 @@ final class CoreTests: XCTestCase {
         let began = Date()
         XCTAssertTrue(TimeMachine.letGo(port: 14999, share: "hd14999", patience: 30))
         XCTAssertLessThan(Date().timeIntervalSince(began), 5)
+    }
+
+    /// Time Machine can quit and leave its disk open on the share (see the test of held writes). Then
+    /// nobody will ever close it: quitting waited the whole 120 s, and the share was taken away under
+    /// the open disk. The app must close the disk itself, then the share.
+    func testADiskLeftOpenOnTheShareIsClosed() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        XCTAssertFalse(TimeMachine.progress().running, "a backup is running; this test would stop it")
+        let port = ShareServer.freePort(from: 14735), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("leftopen-folder"), port: port, password: password)
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("leftopen-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+        let image = mount.appendingPathComponent("Left.sparsebundle"), key = Keychain.generateRecoveryKey()
+        try DiskImage.create(at: image, sizeGB: 1, volumeName: "HDLeft-\(UUID().uuidString.prefix(6))", password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+        let data = randomData(20)
+        try data.write(to: volume.appendingPathComponent("last.bin"))
+
+        XCTAssertTrue(TimeMachine.shareIsMounted(port: port, share: server.share))
+        let began = Date()
+        var said: [String] = []
+        XCTAssertTrue(TimeMachine.letGo(port: port, share: server.share) { said.append($0) }, "\(said)")
+        print("left open: closed after \(Date().timeIntervalSince(began)) s, \(said)")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 90)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: volume.path), "the disk is still open")
+        XCTAssertFalse(TimeMachine.shareIsMounted(port: port, share: server.share))
+
+        let again = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(again.succeeded, again.error)
+        let reopened = try DiskImage.attach(image, password: key, hidden: true)
+        XCTAssertEqual(try Data(contentsOf: reopened.appendingPathComponent("last.bin")), data)
+        try DiskImage.detach(reopened)
+    }
+
+    func testStoppingIsReadFromTimeMachinesStatus() {
+        XCTAssertTrue(TimeMachine.isStopping(in: "    BackupPhase = Stopping;\n    Running = 1;"))
+        XCTAssertFalse(TimeMachine.isStopping(in: "    BackupPhase = Copying;\n    Running = 1;"))
+        XCTAssertFalse(TimeMachine.isStopping(in: "    Running = 0;"))
     }
 
     // MARK: - Folders: one drive per folder of a bucket
