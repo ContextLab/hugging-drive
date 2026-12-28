@@ -2489,3 +2489,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - HealthCheckFsck; nothing copied yet, so the new brake is NOT tried on the real drive. No new failure, SMB timeout, rclone error, slow Samba call or "ignore NBT" (total 5); APFS lines still 1. RESULT 19 on record = Time Machine's own attempt while the app was closed for the tests.
 - Queue 2544 files, 21.34 GB and falling (23.56 at 19:43), 21 uploads a minute. Free 139.0 GB. Clock not started.
 - Checks run from the worktree reads-wait for now (this session's folder); it follows main.
+
+### 2026-12-27 21:44 check: clean, copying behind the new brake
+- HealthCheckFsck 20:57-21:24, FindingChanges 21:25-21:34 (9 min; 72 min in the attempt before), Copying since 21:33:46: 1 % (27.38 GB of 1.84 TB), 29.51 GB taken over and 190.5 MB new; 165 MB more in the 60 s to 21:45:05.
+- Queue 2222 files, 18.64 GB = 75 % of rclone's limit, so the brake is working on real data, and the queue is under the limit. No Samba call over 5 s since the start at 20:55, no SMB timeout or "ignore NBT" (total 5), APFS lines still 1. The 5 listed cancelled uploads are in the queue. RESULT 19 on record is from the test window.
+- Free 126.9 GB (139.0 at 20:58; not looked into, a new local snapshot at 21:24). Clock not started.
