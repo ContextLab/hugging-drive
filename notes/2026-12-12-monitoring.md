@@ -2484,3 +2484,8 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Full suite before the commit: 90 tests, 1 skipped (administrator password), 0 failures. A link slower than 400 kB/s for hours would still reach rclone's limit.
 - App 94483, rclone 94556; listing the bucket took 7 min, share up about 20:55, backup started 20:55:02. RESULT 19 on record = Time Machine's own attempt with the app closed for the tests. Branch reads-wait is merged; its worktree can go.
 - To watch: the queue near its limit again on the slow Wi-Fi (starts to slow at 12.5 GB; 22 GB waits now, so the brake is on from the start).
+
+### 2026-12-27 20:59 check: clean, 4 minutes after the start on bb1beee
+- HealthCheckFsck; nothing copied yet, so the new brake is NOT tried on the real drive. No new failure, SMB timeout, rclone error, slow Samba call or "ignore NBT" (total 5); APFS lines still 1. RESULT 19 on record = Time Machine's own attempt while the app was closed for the tests.
+- Queue 2544 files, 21.34 GB and falling (23.56 at 19:43), 21 uploads a minute. Free 139.0 GB. Clock not started.
+- Checks run from the worktree reads-wait for now (this session's folder); it follows main.
