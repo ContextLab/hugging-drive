@@ -36,3 +36,11 @@ Rule: no weakness is answered with an instruction to the user. Each line needs a
 - Final rclone, 07:49-08:11: 3 power cuts, 2 kill, 1 stop, 1 force, all clean, 198 stored files checked, 0 wrong.
 - First full suite 08:21: 2 tests failed, both from the tests. (a) The new flush test sorts before testAnEmptyLeftoverCacheCopyDoesNotHideTheFile, which added a file behind the test server; the server's listing was already cached (3 of 3 in that order). The file is now made before the server starts. (b) The flush test counted commits; now every write before a flush's answer must have a later finished Commit in rclone's log (red without the fix: 7 of 8 flushes; green 5 of 5).
 - Second full suite 08:36: 94 passed, 1 skipped (administrator password), 0 failed. Full-queue test: slowest answer 12.6 s, as before.
+
+## Sleep and long outages: cause and fix (2026-12-29 00:05-00:35, not committed until the suite is read)
+- Cause, from Apple's published SMBClient-538 (kernel/netsmb/smb_iod.c): macOS ends a request after SMB_SEND_WAIT_TIMO = 120 s without an answer, counted in uptime (sleep does not count, dark wakes add up); each STATUS_PENDING starts the count again. So not sleep as such: any outage over 2 min did it, awake too. rclone's own 5 min (patch 13) could never be reached.
+- Shown with `scripts/slow-read-test.py`: read held 200 s, silent: "Operation timed out" after 121.5 s. Held 280 s, told every 30 s: right after 280 s.
+- Fix 1, relay (`Unanswered`): every request that waits is reported as "takes longer" every 15 s. `testAReadThroughTheShareWaitsForMinutes` (rclone frozen 150 s): red 121.6 s "Operation timed out", green 157.6 s, data right.
+- Fix 2, rclone patch 15: `--vfs-offline-wait` (backup drives 168h), and broken/silent/intercepted connections count as a missing network (before: read failed after 11 broken connections); paced, one try every 5 s after three. Fix 2 does not hold up quitting: 0.3 s with a read waiting (`testABackupDriveStopsWhileAReadWaitsForTheNetwork`).
+- Not covered: several requests in one message (compound) are not reported; 403 answers still count as errors of the bucket.
+- STILL OPEN for the user's set: it was mounted at xid 23864 of 23868 and written on. Full check first (`sudo scripts/verify-backup-volume.sh`), app stays closed until then.
