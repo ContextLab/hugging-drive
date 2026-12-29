@@ -265,7 +265,7 @@ final class AppModel: ObservableObject {
             guard changes[id] == change else { return }    // the state moved on meanwhile
             states[id] = .mounted
             giveDriveIcon(to: mountPoint(drive))
-            if drive.backup != nil { attachBackup(drive, readOnly: false) }
+            if drive.backup != nil { attachBackup(drive, readOnly: Self.checkingBackup) }
         }
     }
 
@@ -408,10 +408,15 @@ final class AppModel: ObservableObject {
         update(drive)
     }
 
+    /// Opened with `--check-backup`: the backup disk is opened read-only and not shared, so neither
+    /// Time Machine nor the app can write to it while scripts/verify-backup-volume.sh reads it.
+    private static let checkingBackup = CommandLine.arguments.contains("--check-backup")
+
     /// Start a backup to this drive once it can work: its share must take connections (it starts
     /// only after the backup disk is open; Time Machine was refused at 04:42 on 2026-12-10), and
     /// the image is read through first so a cold cache does not make Time Machine give up on it.
     func startBackup(_ drive: Drive, reason: String) {
+        guard !Self.checkingBackup else { return }
         guard let port = drive.backup?.sharePort, !starting.contains(drive.id) else { return }
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
         // The purge would remove the snapshot the new backup works from (see BackupRetry.next).
@@ -621,6 +626,7 @@ final class AppModel: ObservableObject {
     /// Returns a message when it could not start.
     @discardableResult
     func startShare(_ drive: Drive, on volume: URL) async -> String? {
+        guard !Self.checkingBackup else { return "Backups are off while the backup disk is checked." }
         if shares[drive.id]?.isRunning == true { return nil }
         if shares[drive.id]?.programReplaced == true {
             PaceLog.write(to: store.paths.logs.appendingPathComponent("backup-pace.log"),
@@ -776,7 +782,7 @@ final class AppModel: ObservableObject {
                 self.backupVolumes[id] = nil
                 self.lastReopen[id] = Date()
                 self.reopening.remove(id)
-                self.attachBackup(drive, readOnly: false)
+                self.attachBackup(drive, readOnly: Self.checkingBackup)
             }
         }
     }

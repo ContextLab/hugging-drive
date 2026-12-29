@@ -33,7 +33,10 @@ public enum Shell {
         }
         // Both streams are read as they come, so `onLine` sees each line while the tool runs
         // (a build's progress); lines from the two streams are handed over one at a time.
+        // A last line without an end is handed over when both streams have ended: a stream that ends
+        // says nothing about whole lines of the other that are still on their way.
         let lines = DispatchQueue(label: "Shell.run.lines")
+        var unfinished: [String] = []
         func read(_ handle: FileHandle, into store: @escaping (Data) -> Void) {
             group.enter()
             DispatchQueue.global().async {
@@ -50,9 +53,9 @@ public enum Shell {
                         lines.sync { onLine(line) }
                     }
                 }
-                if let onLine, !pending.isEmpty {
+                if onLine != nil, !pending.isEmpty {
                     let line = String(decoding: pending, as: UTF8.self)
-                    lines.sync { onLine(line) }
+                    lines.sync { unfinished.append(line) }
                 }
                 store(all)
                 group.leave()
@@ -77,6 +80,7 @@ public enum Shell {
         }
         process.waitUntilExit()
         group.wait()
+        if let onLine { lines.sync { unfinished.forEach(onLine) } }
         return ShellResult(status: process.terminationStatus,
                            output: String(decoding: outData, as: UTF8.self),
                            error: String(decoding: errData, as: UTF8.self))

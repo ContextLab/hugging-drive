@@ -1514,6 +1514,105 @@ final class CoreTests: XCTestCase {
         XCTAssertLessThan(slowest, 5)
     }
 
+    /// macOS gives up on a request that a share has not answered after 120 s of being awake, and on a
+    /// share that says nothing for 45 s. While the Mac slept, with the network gone, five reads of the
+    /// backup disk ended that way ("READ failed with an error of 60"), and macOS mounted the disk in an
+    /// older state and wrote on (2026-12-28 09:29 to 2026-12-29 00:02). A read must take as long as it
+    /// takes: here rclone stands still for 150 s.
+    func testAReadThroughTheShareWaitsForMinutes() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("patience")
+        drive.bucket = "leftoverbucket"
+        let want = try Data(contentsOf: Self.work.appendingPathComponent("store/leftoverbucket/leftover.bin"))
+        let engine = try engine("patience", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let port = ShareServer.freePort(from: 14755), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: engine.mountPoint, port: port, password: password,
+                                     logs: Self.work.appendingPathComponent("patience-logs"))
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("patience-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        let file = open(mount.appendingPathComponent("leftover.bin").path, O_RDONLY)
+        XCTAssertGreaterThanOrEqual(file, 0)
+        defer { close(file) }
+        _ = fcntl(file, F_NOCACHE, 1)
+        let rclone = try XCTUnwrap(Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output.split(separator: "\n")
+            .first { $0.contains("nfsmount") && $0.contains(engine.mountPoint.path) }
+            .flatMap { Int32($0.split(separator: " ")[0]) })
+        XCTAssertEqual(kill(rclone, SIGSTOP), 0)
+        let wakes = DispatchTime.now() + 150
+        DispatchQueue.global().asyncAfter(deadline: wakes) { kill(rclone, SIGCONT) }
+        defer { kill(rclone, SIGCONT) }
+
+        let began = Date()
+        var got = Data(), failure: String?
+        var piece = [UInt8](repeating: 0, count: 1_048_576)
+        while got.count < want.count {
+            let count = pread(file, &piece, piece.count, off_t(got.count))
+            guard count > 0 else { failure = count < 0 ? String(cString: strerror(errno)) : "end of file"; break }
+            got.append(contentsOf: piece[0..<count])
+        }
+        let seconds = Date().timeIntervalSince(began)
+        print("a read while rclone stands still: \(seconds) s, \(failure ?? "no error")")
+        XCTAssertNil(failure, "the read failed after \(seconds) s")
+        XCTAssertTrue(got == want, "the file does not read back as it is in the bucket")
+        XCTAssertGreaterThan(seconds, 125, "the read did not wait, so this proves nothing")
+    }
+
+    /// A read of a backup drive waits for the network for as long as it is gone. It must not keep the
+    /// app from quitting meanwhile, and a drive without a backup keeps rclone's shorter wait.
+    func testABackupDriveStopsWhileAReadWaitsForTheNetwork() throws {
+        XCTAssertEqual(DriveEngine.offlineArguments(for: self.drive("plain")), [])
+        let port = ShareServer.freePort(from: 14775)
+        let network = Process()                                     // the way to the bucket, taken away below
+        network.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        network.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/slow-relay.py").path, "\(port)", "\(Self.port)"]
+        network.standardInput = Pipe()
+        try network.run()
+        defer { if network.isRunning { network.terminate() } }
+        sleep(1)
+        var drive = Drive(name: "offline", namespace: "tester", bucket: "leftoverbucket", cacheLimitGB: 1,
+                          endpoint: "http://127.0.0.1:\(port)")
+        drive.backup = BackupImage(imageName: "None.sparsebundle", volumeName: "HDNone", sizeGB: 1)
+        let engine = try engine("offline", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        XCTAssertTrue(Shell.run("/bin/ps", ["-Axo", "command="]).output.split(separator: "\n")
+            .contains { $0.contains(engine.mountPoint.path) && $0.contains("--vfs-offline-wait 168h") })
+        let path = engine.mountPoint.appendingPathComponent("leftover.bin").path
+        network.terminate()
+        network.waitUntilExit()
+
+        let lock = NSLock()
+        var ended = false
+        Thread.detachNewThread {
+            let file = open(path, O_RDONLY)
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            _ = pread(file, &bytes, bytes.count, 0)
+            lock.withLock { ended = true }
+            if file >= 0 { close(file) }
+        }
+        sleep(20)
+        XCTAssertFalse(lock.withLock { ended }, "the read did not wait for the network")
+        let began = Date()
+        engine.stop()
+        let seconds = Date().timeIntervalSince(began)
+        print("a drive with a waiting read stopped after \(seconds) s")
+        XCTAssertLessThan(seconds, 60)
+        XCTAssertFalse(engine.isMounted)
+        wait("the read to end", seconds: 30) { lock.withLock { ended } }
+    }
+
     /// On a slow connection the upload queue fills, and what Time Machine writes must slow down.
     /// Held back inside rclone, a flush of the backup disk stood still until enough had uploaded, and
     /// with it every call Samba made on that disk: "disk_free" took 178.70 s, the Mac dropped the

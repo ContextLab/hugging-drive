@@ -47,6 +47,12 @@ public enum WriteBrake {
 /// It also makes a flush real. Samba answers one after `fsync`, which on macOS leaves the data in the
 /// drive's own memory, or here in the backup disk's: a power cut then loses what Time Machine was told
 /// is stored. The answer is kept back until `flush` has put the backup disk's data on the Mac's disk.
+///
+/// And it keeps the Mac waiting. macOS gives up on a request after 120 s of being awake without an
+/// answer (SMB_SEND_WAIT_TIMO in Apple's SMBClient), and on a share that says nothing for 45 s. With
+/// the network gone a read takes as long as the network does; five that ended that way made macOS
+/// mount the backup disk in an older state and write on (2026-12-29 00:02). So for each request that
+/// waits, the Mac is told every `remindSeconds` that it takes longer (`Unanswered`).
 final class ShareRelay {
     private let target: Int
     private let flush: () -> Bool
@@ -160,9 +166,9 @@ final class ShareRelay {
         guard accepted else { close(client); close(server); return }
         let pumps = DispatchGroup()
         pumps.enter(); pumps.enter()
-        let credits = Credits()
-        start { self.requests(from: client, to: server, credits); pumps.leave() }
-        start { self.answers(from: server, to: client, credits); pumps.leave() }
+        let credits = Credits(), unanswered = Unanswered()
+        start { self.requests(from: client, to: server, credits, unanswered); pumps.leave() }
+        start { self.answers(from: server, to: client, credits, unanswered); pumps.leave() }
         // Closed only when neither pump uses them, or a new connection could get the same number.
         pumps.notify(queue: .global()) {
             self.lock.withLock { self.open.subtract([client, server]) }
@@ -171,7 +177,7 @@ final class ShareRelay {
     }
 
     /// Pass on Samba's answers, and note the credits each grants before the Mac can use them.
-    private func answers(from source: Int32, to sink: Int32, _ credits: Credits) {
+    private func answers(from source: Int32, to sink: Int32, _ credits: Credits, _ unanswered: Unanswered) {
         let size = 262_144
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
         let flushed = Flushed()
@@ -180,7 +186,11 @@ final class ShareRelay {
         start {
             while let answers = flushed.next() {    // one flush serves all that came before it
                 guard self.flush(), sending.withLock({
-                    answers.allSatisfy { $0.withUnsafeBytes { Self.sendAll(sink, $0) } }
+                    answers.allSatisfy { answer in
+                        var answer = answer
+                        unanswered.answered(&answer, at: 4)
+                        return answer.withUnsafeBytes { Self.sendAll(sink, $0) }
+                    }
                 }) else {
                     // Not stored: never say it is. Without an answer the Mac takes it as failed.
                     shutdown(source, SHUT_RDWR); shutdown(sink, SHUT_RDWR)
@@ -189,12 +199,22 @@ final class ShareRelay {
             }
             ended.signal()
         }
+        start {
+            while unanswered.wait(seconds: Self.remindSeconds / 3) {
+                // Under `sending`, so that no reminder follows the answer it is about.
+                guard sending.withLock({
+                    unanswered.reminders(after: Self.remindSeconds).allSatisfy { $0.withUnsafeBytes { Self.sendAll(sink, $0) } }
+                }) else { break }                   // the Mac is gone; the pumps notice too
+            }
+            ended.signal()
+        }
         defer {
             buffer.deallocate()
             credits.end()
             shutdown(source, SHUT_RDWR); shutdown(sink, SHUT_RDWR)
             flushed.end()
-            ended.wait()                            // it uses `sink`
+            unanswered.end()
+            ended.wait(); ended.wait()              // they use `sink`
         }
         func pass(_ count: Int) -> Bool {
             var left = count
@@ -215,7 +235,10 @@ final class ShareRelay {
                 guard Self.receive(source, &start, from: 4) else { return }
                 for at in Self.headers(start) { credits.grant(Self.number(start, at + 14, 2)) }
                 if Self.isFlushed(start) { flushed.add(start); continue }
-                guard sending.withLock({ start.withUnsafeBytes { Self.sendAll(sink, $0) } }) else { return }
+                guard sending.withLock({
+                    unanswered.answered(&start, at: 4)
+                    return start.withUnsafeBytes { Self.sendAll(sink, $0) }
+                }) else { return }
                 continue
             }
             sending.lock(); defer { sending.unlock() }
@@ -226,7 +249,10 @@ final class ShareRelay {
                 guard Self.receive(source, &header, from: 0) else { return }
                 left -= header.count
                 let plain = Self.isPlain(header, at: 0)
-                if plain { credits.grant(Self.number(header, 14, 2)) }
+                if plain {
+                    credits.grant(Self.number(header, 14, 2))
+                    unanswered.answered(&header, at: 0)
+                }
                 guard header.withUnsafeBytes({ Self.sendAll(sink, $0) }) else { return }
                 let next = plain ? Int(Self.number(header, 20, 4)) : 0
                 guard next >= Self.headerBytes, next - Self.headerBytes <= left else { break }
@@ -239,6 +265,8 @@ final class ShareRelay {
 
     private static let headerBytes = 64
     private static let smallAnswer = 4096
+    /// Well under the 45 s of silence after which the Mac drops the share.
+    static let remindSeconds = 15.0
 
     /// Where each header in a message starts.
     private static func headers(_ message: [UInt8]) -> [Int] {
@@ -256,6 +284,84 @@ final class ShareRelay {
     /// that the flush takes longer (status 0x103), nor a failure.
     static func isFlushed(_ message: [UInt8]) -> Bool {
         headers(message).contains { number(message, $0 + 12, 2) == 7 && number(message, $0 + 8, 4) == 0 }
+    }
+
+    /// The Mac's requests that have no answer yet, on one connection, and what it is told meanwhile:
+    /// that the request takes longer (an answer with status STATUS_PENDING, SMB2's own way, at which
+    /// macOS starts its count again). The real answer must then be marked as belonging to that.
+    /// Not for signed requests, whose answers cannot be marked without breaking the signature (this
+    /// share's are not signed), nor for several requests in one message.
+    private final class Unanswered {
+        private struct Request { var header: [UInt8], since: UInt64, told = false, asyncID: UInt64 }
+        private let condition = NSCondition()
+        private var open: [UInt64: Request] = [:]
+        private var over = false
+        /// Create, close, flush, read, write, lock, control, list, and get and set information. Not
+        /// signing in, nor "tell me of changes", which has no answer until there is one.
+        private static let commands: Set<UInt64> = [5, 6, 7, 8, 9, 10, 11, 14, 16, 17]
+        private static let async: UInt64 = 2, signed: UInt64 = 8, pending: UInt64 = 0x103
+
+        func asked(_ request: [UInt8]) {
+            guard isPlain(request, at: 4), number(request, 24, 4) == 0, Self.commands.contains(number(request, 16, 2)),
+                  number(request, 20, 4) & (Self.async | Self.signed) == 0 else { return }
+            let id = number(request, 28, 8)
+            condition.lock(); defer { condition.unlock() }
+            // The high bit keeps clear of the ids Samba gives.
+            open[id] = Request(header: Array(request[4..<(4 + headerBytes)]), since: DispatchTime.now().uptimeNanoseconds,
+                               asyncID: 1 << 62 | id)
+        }
+
+        /// An answer from Samba, header at `at`, about to be passed on: note it, and mark it if needed.
+        func answered(_ message: inout [UInt8], at: Int) {
+            guard isPlain(message, at: at) else { return }
+            condition.lock(); defer { condition.unlock() }
+            let id = number(message, at + 24, 8), flags = number(message, at + 16, 4)
+            guard var request = open[id] else { return }
+            if number(message, at + 8, 4) == Self.pending, flags & Self.async != 0 {
+                // Samba says itself that it takes longer, once: go on in its name.
+                request.asyncID = number(message, at + 32, 8)
+                request.since = DispatchTime.now().uptimeNanoseconds
+                open[id] = request
+                return
+            }
+            open[id] = nil
+            guard request.told, flags & Self.async == 0 else { return }
+            put(flags | Self.async, in: &message, at + 16, 4)
+            put(request.asyncID, in: &message, at + 32, 8)
+        }
+
+        /// What to tell the Mac now: a message for each request that has waited so long since it was
+        /// made, or since the last one. `uptimeNanoseconds` stands still while the Mac sleeps, as the
+        /// Mac's own count does.
+        func reminders(after seconds: Double) -> [[UInt8]] {
+            condition.lock(); defer { condition.unlock() }
+            let now = DispatchTime.now().uptimeNanoseconds
+            return open.filter { Double(now - $0.value.since) >= seconds * 1e9 }.sorted { $0.key < $1.key }.map { id, request in
+                open[id]!.since = now
+                open[id]!.told = true
+                var header = request.header
+                put(Self.pending, in: &header, 8, 4)
+                put(0, in: &header, 14, 2)                  // no credits: they come with the answer
+                put(1 | Self.async, in: &header, 16, 4)     // 1: an answer
+                put(0, in: &header, 20, 4)
+                put(request.asyncID, in: &header, 32, 8)
+                let body: [UInt8] = [9, 0, 0, 0, 0, 0, 0, 0, 0]
+                return [0, 0, 0, UInt8(header.count + body.count)] + header + body
+            }
+        }
+
+        /// Sleep; false once the connection has ended.
+        func wait(seconds: Double) -> Bool {
+            condition.lock(); defer { condition.unlock() }
+            let until = Date().addingTimeInterval(seconds)
+            while !over, condition.wait(until: until) {}
+            return !over
+        }
+        func end() { condition.lock(); over = true; condition.broadcast(); condition.unlock() }
+
+        private func put(_ value: UInt64, in message: inout [UInt8], _ at: Int, _ count: Int) {
+            for i in 0..<count { message[at + i] = UInt8(truncatingIfNeeded: value >> (8 * UInt64(i))) }
+        }
     }
 
     /// Answers to flushes, kept until the disk has been flushed.
@@ -321,7 +427,7 @@ final class ShareRelay {
     }
 
     /// Read the Mac's requests one by one, each after its length (4 bytes, the first of them 0).
-    private func requests(from source: Int32, to sink: Int32, _ credits: Credits) {
+    private func requests(from source: Int32, to sink: Int32, _ credits: Credits, _ unanswered: Unanswered) {
         let held = Held()
         let sending = NSLock()                      // one whole request at a time
         let ended = DispatchSemaphore(value: 0)
@@ -342,12 +448,15 @@ final class ShareRelay {
             ended.wait()                            // it uses `sink`
         }
         while true {
-            var request = [UInt8](repeating: 0, count: 4)
-            guard Self.receive(source, &request, from: 0) else { return }
-            let length = Int(request[1]) << 16 | Int(request[2]) << 8 | Int(request[3])
-            guard request[0] == 0 else { return }   // not SMB: end it, as Samba does
-            request.append(contentsOf: repeatElement(0, count: length))
+            var size = [UInt8](repeating: 0, count: 4)
+            guard Self.receive(source, &size, from: 0) else { return }
+            let length = Int(size[1]) << 16 | Int(size[2]) << 8 | Int(size[3])
+            guard size[0] == 0 else { return }      // not SMB: end it, as Samba does
+            // Made at its full length: growing one by 1 MB of zeros took 170 ms in a debug build.
+            var request = [UInt8](repeating: 0, count: 4 + length)
+            request.replaceSubrange(0..<4, with: size)
             guard Self.receive(source, &request, from: 4) else { return }
+            unanswered.asked(request)               // from here on, however long it is held
             if let last = Self.lastNumber(request) { credits.wait(for: last) { held.any } }
             if Self.isWrite(request), held.add(request, whenIdle: { self.lock.withLock { self.limitRate != nil } }) { continue }
             lock.withLock { taken += Int64(request.count) }

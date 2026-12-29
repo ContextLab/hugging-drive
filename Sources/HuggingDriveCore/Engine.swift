@@ -291,6 +291,14 @@ public final class DriveEngine {
     /// Seconds without a byte after which rclone gives a connection up (`--timeout`).
     static let silentConnectionSeconds = 15
 
+    /// A read of a backup disk waits for the network as long as it takes (a week): one that fails while
+    /// macOS mounts the disk makes it mount an older state and write on, as after a night asleep on
+    /// 2026-12-29. A drive used in Finder gives an error after rclone's 5 minutes instead
+    /// (patches/rclone/13 and 15).
+    static func offlineArguments(for drive: Drive) -> [String] {
+        drive.backup == nil ? [] : ["--vfs-offline-wait", "168h"]
+    }
+
     /// How long rclone trusts its list of a folder's files. By default it lists each folder again
     /// from the bucket every 5 minutes; for a backup drive that is ~100,000 pieces each time, many
     /// requests against Hugging Face's rate limits for nothing, since only this Mac writes to it.
@@ -458,6 +466,7 @@ public final class DriveEngine {
             "--timeout", "\(Self.silentConnectionSeconds)s",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ] + Self.listingArguments(for: drive)
+          + Self.offlineArguments(for: drive)
           + Self.backlogArguments(writeBacklogBytes ?? Self.writeBacklog(limitGB: fit.limitGB))
           + extraArguments
         var environment = Self.environment(for: drive, credentials: credentials)

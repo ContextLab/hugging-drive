@@ -69,6 +69,9 @@
 #     reaches the disk before the list that says it is there. The server is a library, go-nfs,
 #     so the build uses a copy of it with patches/go-nfs/ applied.
 #     End to end: scripts/kill-integrity-test.sh, mode power (2026-12-28).
+# 15: --vfs-offline-wait sets how long a read waits for the network (5 minutes in 13), and broken,
+#     silent or intercepted connections count as a missing network too: a Mac that sleeps gets one
+#     at each short wake, and ten in a row failed the read (2026-12-28).
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
