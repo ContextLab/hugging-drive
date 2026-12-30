@@ -17,7 +17,7 @@ Rule: no weakness is answered with an instruction to the user. Each line needs a
 |App upgrade during a backup|app: stops the backup, starts it again|cut at each point of the update, with a backup copying|
 |Samba upgraded by Homebrew during a backup|share counted as down and started again (test)|with a real backup running|
 |macOS update, which restarts by itself|as a shutdown|as a shutdown|
-|Low disk space|pause at 20 GB, thinning only with no backup running; snapshots held about 97 GB on 12-28|thin during a long backup, or Option A (cache on its own volume)|
+|Low disk space|pause at 20 GB passed on the real set 12-29 22:53 (20 min) and 12-30 09:17 (2 h 8 min, slow rescan). 12-30 12:01 the disk went to 0.1 GB (50 GB of swap): rclone hung for good, only a restart helped. Fixed by patch 16, `scripts/full-disk-test.py` passes|on the real set with patch 16; let the cache go before the pause, not after; Option A (cache on its own volume)|
 |Several backup disks connected|not tried|needs the "array" disk|
 
 ## Power cut: failing test and the design of the fix (2026-12-28 07:26)

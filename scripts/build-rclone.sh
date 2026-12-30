@@ -72,6 +72,10 @@
 # 15: --vfs-offline-wait sets how long a read waits for the network (5 minutes in 13), and broken,
 #     silent or intercepted connections count as a missing network too: a Mac that sleeps gets one
 #     at each short wake, and ten in a row failed the read (2026-12-28).
+# 16: with the Mac's disk full, the uploader could not save a cache entry, removed the file and so
+#     waited for its own upload to end: all uploads hung and the backup disk stood still until a
+#     restart (2026-12-30 12:03). An open by another program would have deleted the unsent changes.
+#     A changed file now stays in the cache, and its upload is tried again.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.
