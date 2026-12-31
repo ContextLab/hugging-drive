@@ -123,7 +123,7 @@ final class ShareRelay {
 
     /// Fit the speed to what waits to upload now. Call every few seconds. Returns the speed set.
     @discardableResult
-    func hold(unsent: Int64, limit: Int64) -> Double? {
+    func hold(unsent: Int64, limit: Int64, lowSpace: Bool = false) -> Double? {
         lock.withLock {
             guard !free else { return nil }
             let now = DispatchTime.now().uptimeNanoseconds
@@ -131,7 +131,7 @@ final class ShareRelay {
             while history.count > 1, Double(now - history[1].time) >= Self.settleSeconds * 1e9 { history.removeFirst() }
             let waiting = max(unsent, history[0].unsent + taken - history[0].taken)
             refill(now)
-            limitRate = WriteBrake.bytesPerSecond(waiting: waiting, limit: limit)
+            limitRate = lowSpace ? WriteBrake.slowest : WriteBrake.bytesPerSecond(waiting: waiting, limit: limit)
             return limitRate
         }
     }

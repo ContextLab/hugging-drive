@@ -240,7 +240,7 @@ struct DriveDetail: View {
                         Divider()
                         HStack {
                             Spacer()
-                            if model.recoveryKey(drive) != nil {
+                            if model.withRecoveryKey.contains(drive.id) {
                                 Button("Show Recovery Key…") { showingKey = true }.buttonStyle(.link)
                             }
                             Button("Restore From This Drive…") { restoring = true }.buttonStyle(.link)
