@@ -309,6 +309,20 @@ final class CoreTests: XCTestCase {
 
     /// The cache limit used at mount fits the disk: the chosen limit, or what leaves 45 GB free
     /// counting what the drive's cache already holds, never under 10 GB.
+    /// Space the cache gives up during a backup does not come back (the local snapshot keeps it), so
+    /// the limit must settle and not follow itself down (2026-12-31: 43 GB to 10 GB in 50 minutes).
+    func testCacheLimitSettlesWhenGivingUpCacheFreesNothing() {
+        let gb: Int64 = 1_000_000_000
+        var cached = 43 * gb
+        for _ in 0..<200 {
+            cached = min(cached, DiskGuard.fitCache(chosenGB: 50, freeBytes: 44 * gb, cachedBytes: cached).limitBytes)
+        }
+        XCTAssertEqual(cached, 25 * gb)
+        // Other programs really take the space: then the cache does shrink, down to the floor.
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 18 * gb, cachedBytes: 25 * gb).limitGB, 18)
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 12 * gb, cachedBytes: 18 * gb).limitGB, 10)
+    }
+
     func testCacheLimitFitsTheFreeSpaceAtMount() {
         let gb: Int64 = 1_000_000_000
         func fit(_ chosen: Int, free: Int64, cached: Int64 = 0) -> CacheFit {
@@ -318,12 +332,14 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(fit(50, free: 500 * gb).limitGB, 50)
         XCTAssertFalse(fit(50, free: 500 * gb).limited)
         XCTAssertEqual(fit(50, free: 95 * gb).limitGB, 50)
-        // Tight: 51 GB free + 12 GB already cached - 45 GB reserve.
-        let tight = fit(50, free: 51 * gb, cached: 12 * gb)
-        XCTAssertEqual(tight, CacheFit(chosenGB: 50, limitGB: 18, freeBytes: 51 * gb, cachedBytes: 12 * gb))
+        // Room for more than 25 GB of cache: 63 GB free + 12 GB already cached - 45 GB reserve.
+        XCTAssertEqual(fit(50, free: 63 * gb, cached: 12 * gb).limitGB, 30)
+        // Tight: up to 25 GB of cache, only 25 GB must stay free: 31 GB free + 12 GB cached - 25 GB.
+        let tight = fit(50, free: 31 * gb, cached: 12 * gb)
+        XCTAssertEqual(tight, CacheFit(chosenGB: 50, limitGB: 18, freeBytes: 31 * gb, cachedBytes: 12 * gb))
         XCTAssertTrue(tight.limited)
         XCTAssertEqual(tight.limitBytes, 18 * gb)
-        XCTAssertEqual(fit(50, free: 51 * gb + 900_000_000, cached: 12 * gb).limitGB, 18)   // whole GB, down
+        XCTAssertEqual(fit(50, free: 31 * gb + 900_000_000, cached: 12 * gb).limitGB, 18)   // whole GB, down
         // Floor: never under 10 GB, however little is free.
         XCTAssertEqual(fit(50, free: 20 * gb).limitGB, 10)
         XCTAssertEqual(fit(50, free: 0).limitGB, 10)
@@ -338,10 +354,10 @@ final class CoreTests: XCTestCase {
                                          countedBytes: 50_100_000_000)
         XCTAssertEqual(counted.limitGB, 40)
         XCTAssertEqual(Double(counted.rcloneLimitBytes), 29_341_000_000, accuracy: 1_000_000)
-        // 63 GB free, 2.45 GB on disk, 1.13 GB counted (as on 2026-12-14 15:38). 20 GB fits; rclone's
+        // 63 GB free, 2.45 GB on disk, 1.13 GB counted (as on 2026-12-14 15:38). 25 GB fits; rclone's
         // limit stays above what it counts, so it empties nothing while the cache is under it.
         let small = DiskGuard.fitCache(chosenGB: 50, freeBytes: 63 * gb, cachedBytes: 2_450_000_000, countedBytes: 1_130_000_000)
-        XCTAssertEqual(small.limitGB, 20)
+        XCTAssertEqual(small.limitGB, 25)
         XCTAssertGreaterThan(small.rcloneLimitBytes, 9 * gb)
         // Counted as on disk, or nothing counted yet: the same number.
         XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 8 * gb).rcloneLimitBytes, 50 * gb)
