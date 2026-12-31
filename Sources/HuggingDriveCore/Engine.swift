@@ -230,12 +230,12 @@ public final class DriveEngine {
     /// other use of the Mac took free space to 16.9 GB with 68 GB cached and a backup paused
     /// (2026-12-14 07:51); rclone's free-space limit instead emptied the whole cache (14:44).
     @discardableResult
-    public func refitCache() -> CacheFit? {
+    public func refitCache(backupRunning: Bool = false) -> CacheFit? {
         guard let counted = uploadStatus()?.cacheBytes else { return nil }
         let folder = paths.cache(for: drive)
         let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: folder),
                                      cachedBytes: DiskGuard.bytesOnDisk(in: Self.cachedFiles(in: folder)),
-                                     countedBytes: counted)
+                                     countedBytes: counted, inUseGB: backupRunning ? cacheFit?.limitGB : nil)
         // rclone reads a byte count slightly inexactly (see cacheLimitArgument), so not compared exactly.
         guard let set = setCacheLimit(bytes: fit.rcloneLimitBytes),
               abs(Double(set - fit.rcloneLimitBytes)) <= Double(fit.rcloneLimitBytes) * 0.001 else { return nil }

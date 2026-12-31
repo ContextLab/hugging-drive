@@ -142,16 +142,22 @@ public enum DiskGuard {
     /// must stay free. Never under `cacheFloorGB` unless chosen
     /// so. In whole GB, rounded down, so the card and rclone use the same number.
     ///
+    /// `inUseGB` is the limit in use while a backup runs, nil when none does. A backup's limit is not
+    /// cut below `cacheWorkingGB`, or below what it is if that is less already: the cuts free nothing
+    /// then, so each led to the next. At 25 GB free the limit went from 25 to 10 GB in minutes, the
+    /// write limit with it to 5 GB with 6.5 GB waiting, and every write stopped (2026-12-31 15:51).
+    /// When space runs out all the same the backup pauses, and the cache can shrink.
+    ///
     /// `countedBytes` is what rclone counts the cache as holding, when known; see
     /// `CacheFit.rcloneLimitBytes`.
     public static func fitCache(chosenGB: Int, freeBytes: Int64, cachedBytes: Int64,
-                                countedBytes: Int64? = nil) -> CacheFit {
+                                countedBytes: Int64? = nil, inUseGB: Int? = nil) -> CacheFit {
         func roomGB(leaving reserve: Int64) -> Int {
             Int(max(0, max(0, freeBytes) + max(0, cachedBytes) - reserve) / 1_000_000_000)
         }
         let room = max(roomGB(leaving: cacheReserveBytes),
                        min(cacheWorkingGB, roomGB(leaving: resumeFreeBytes)))
-        let limit = min(chosenGB, max(room, cacheFloorGB))
+        let limit = min(chosenGB, max(room, cacheFloorGB, min(cacheWorkingGB, inUseGB ?? 0)))
         return CacheFit(chosenGB: chosenGB, limitGB: limit, freeBytes: freeBytes, cachedBytes: cachedBytes,
                         countedBytes: countedBytes)
     }

@@ -15,6 +15,7 @@ final class AppModel: ObservableObject {
     @Published var preparingLeft: [String: TimeInterval] = [:]   // seconds, once there is a rate
     @Published var timeMachine = TimeMachineStatus()       // what Time Machine reports right now
     private var estimates: [String: RateEstimate] = [:]
+    private var stopping: Set<String> = []                // drives whose backup is being stopped for a pause
     private var destinations: [String: String] = [:]      // Time Machine's ID for each drive's share
     private var askingTimeMachine = false
     @Published var notes: [String: String] = [:]          // per-drive status line for trouble
@@ -329,8 +330,9 @@ final class AppModel: ObservableObject {
             let short = (freeBytes ?? .max) < DiskGuard.cacheReserveBytes - 5_000_000_000
             let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= (short ? 15 : 60)
             if refit { lastRefit[drive.id] = Date() }
+            let backupRunning = timeMachine.running
             Task.detached {
-                if refit { engine.refitCache() }
+                if refit { engine.refitCache(backupRunning: backupRunning) }
                 let status = engine.uploadStatus()
                 let free = DiskGuard.freeBytes(at: caches)
                 // On a slow connection the share takes data no faster than it uploads (see WriteBrake).
@@ -583,12 +585,17 @@ final class AppModel: ObservableObject {
         switch decision {
         case .pause:
             let note = freeBytes < DiskGuard.pauseBelowFreeBytes ? Self.lowSpaceNote : Self.pausedNote
+            // One stop at a time: this is decided every 3 s, and with the disk stuck each took a minute.
+            guard !stopping.contains(id) else { return }
+            stopping.insert(id)
+            let known = destinations[id]
             Task.detached {
+                defer { Task { @MainActor in self.stopping.remove(id) } }
                 // Stop only a backup to this drive; other destinations are not ours to hold up.
                 let running = TimeMachine.runningDestinationID()
-                let ours = TimeMachine.destinationID(port: port, share: share)
-                guard let running, running == ours else {
-                    PaceLog.write(to: log, "stop skipped: running \(running ?? "none"), ours \(ours ?? "none")")
+                guard TimeMachine.isOurs(running: running, known: known,
+                                         ask: { TimeMachine.destinationID(port: port, share: share) }) else {
+                    PaceLog.write(to: log, "stop skipped: running \(running ?? "none"), ours \(known ?? "not known")")
                     return
                 }
                 TimeMachine.stopBackup()
