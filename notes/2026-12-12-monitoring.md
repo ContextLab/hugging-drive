@@ -2711,4 +2711,4 @@ Sources: the watcher log (state every 5 s), backup-pace.log, Samba's and rclone'
 - Uploads about 100/min, queue 699 files/5.8 GB. Free 70.3 GB, cache limit set by the app 43.4 GB, swap 2.8 GB. Clock not started.
 - 2026-12-31 09:43 check: no failure. 44.3 % (1.3 % at 08:43); 51 % by size (965 GB of 1.89 TB), 37 % by number (6.58 of 17.58 million). 962 GB taken over in 70 min of copying (900 GB took about 2 h last time); 2.9 GB newly written.
 - Uploads 90-121/min, queue 1,376 files/10.2 GB; 310 uploads restarted because the piece changed again (41 before), 0 rclone errors, no reconnects, checksum 0, "Failed to set bits" 1 (known), "ignore NBT" 5. RESULT 19 old record.
-- Free 70.4 -> 55.0 GB, slowing (8 GB in the first 20 min, 3 GB in the last 40); cache limit 43.6 GB, set by the app. Load up to 39 from another project's Python work. Clock not started.
+- Free 70.4 -> 55.0 GB, slowing (8 GB from 08:43 to 09:00, 4 GB from 09:10 to 09:43); cache limit 43.6 GB, set by the app. Load up to 39 from another project's Python work. Clock not started.
