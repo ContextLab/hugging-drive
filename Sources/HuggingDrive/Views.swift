@@ -240,7 +240,7 @@ struct DriveDetail: View {
                         Divider()
                         HStack {
                             Spacer()
-                            if model.recoveryKey(drive) != nil {
+                            if model.withRecoveryKey.contains(drive.id) {
                                 Button("Show Recovery Key…") { showingKey = true }.buttonStyle(.link)
                             }
                             Button("Restore From This Drive…") { restoring = true }.buttonStyle(.link)
@@ -340,7 +340,7 @@ struct DriveDetail: View {
         return line + ". Cache: \(size(status.cacheBytes)) of \(cacheLimitGB) GB."
     }
 
-    /// "Cache limited to 18 GB of 50 GB: this Mac has only 31 GB free."
+    /// "Cache limited to 18 GB of 50 GB: this Mac has only 51 GB free."
     /// Nothing when the drive runs with the limit chosen for it.
     static func cacheLimitLine(_ fit: CacheFit?) -> String? {
         guard let fit, fit.limited else { return nil }

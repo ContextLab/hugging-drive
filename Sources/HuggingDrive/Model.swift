@@ -20,6 +20,10 @@ final class AppModel: ObservableObject {
     @Published var notes: [String: String] = [:]          // per-drive status line for trouble
     @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
     @Published var images: [String: Bool] = [:]           // drives that hold a backup image
+    /// Drives whose share is in Time Machine, and drives with a saved recovery key. Both answers come from
+    /// running a tool, so they are looked up in the background, never while the window is drawn.
+    @Published var shareDestinations: Set<String> = []
+    @Published var withRecoveryKey: Set<String> = []
     private var looking: Set<String> = []
     private var reopening: Set<String> = []               // drives whose backup disk is being opened again
     private var lastReopen: [String: Date] = [:]
@@ -57,6 +61,7 @@ final class AppModel: ObservableObject {
     private var lastSnapshotLook: Date?                   // listing snapshots runs tmutil: once a minute at most
     private var timer: Timer?
     private var lastRefit: [String: Date] = [:]
+    private var lowSince: Date?                           // when free space fell under the pause level
     private let loginItem: LoginItem
     private let firstSharePort: Int
 
@@ -320,20 +325,23 @@ final class AppModel: ObservableObject {
             let caches = store.paths.caches
             let share = shares[drive.id]
             // Each minute the cache limit is fitted again to the space free now (see refitCache).
-            let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= 60
+            // Sooner while space is short: the cache can give some back.
+            let short = (freeBytes ?? .max) < DiskGuard.cacheReserveBytes - 5_000_000_000
+            let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= (short ? 15 : 60)
             if refit { lastRefit[drive.id] = Date() }
             Task.detached {
                 if refit { engine.refitCache() }
                 let status = engine.uploadStatus()
+                let free = DiskGuard.freeBytes(at: caches)
                 // On a slow connection the share takes data no faster than it uploads (see WriteBrake).
                 if let share, let unsent = status?.unsentBytes, let limitGB = engine.cacheFit?.limitGB {
                     let limit = engine.writeBacklogBytes ?? DriveEngine.writeBacklog(limitGB: limitGB)
                     // Not while a backup stops, whoever stopped it: Time Machine has 60 s for that.
-                    if share.hold(unsentBytes: unsent, limitBytes: limit) != nil, TimeMachine.isStopping() {
+                    if share.hold(unsentBytes: unsent, limitBytes: limit, lowSpace: free < DiskGuard.pauseBelowFreeBytes) != nil,
+                       TimeMachine.isStopping() {
                         share.letPass()
                     }
                 }
-                let free = DiskGuard.freeBytes(at: caches)
                 let fit = engine.cacheFit
                 await MainActor.run {
                     if self.cacheFits[drive.id] != fit { self.cacheFits[drive.id] = fit }
@@ -377,6 +385,8 @@ final class AppModel: ObservableObject {
                 found[id] = TimeMachine.destinationID(port: port, share: ShareServer.shareName(port: port))
             }
             let ids = found
+            let joined = Set(shares.filter { TimeMachine.hasShareDestination(port: $0.1, share: ShareServer.shareName(port: $0.1)) }
+                .map(\.0))
             var records: [String: DestinationRecord] = [:]
             if let data = try? Data(contentsOf: DestinationRecord.preferences) {
                 for (id, destination) in ids {
@@ -385,7 +395,8 @@ final class AppModel: ObservableObject {
             }
             let read = records
             await MainActor.run {
-                self.timeMachine = status
+                if self.timeMachine != status { self.timeMachine = status }
+                if self.shareDestinations != joined { self.shareDestinations = joined }
                 self.lastRecords = read
                 self.destinations = ids
                 self.askingTimeMachine = false
@@ -557,8 +568,10 @@ final class AppModel: ObservableObject {
     private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64, limitBytes: Int64) {
         guard let port = drive.backup?.sharePort else { return }
         let share = ShareServer.shareName(port: port), id = drive.id
+        lowSince = freeBytes < DiskGuard.pauseBelowFreeBytes ? lowSince ?? Date() : nil
+        let lowFor = lowSince.map { Date().timeIntervalSince($0) } ?? 0
         let decision = DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
-                                      freeBytes: freeBytes, paused: pausedForUploads(id))
+                                      freeBytes: freeBytes, paused: pausedForUploads(id), lowFor: lowFor)
         // The pause did not stop backups at 13.8 GB free (2026-12-14 02:27) with nothing to say
         // why: write down each decision near the low-space levels, and what the stop found.
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
@@ -605,10 +618,12 @@ final class AppModel: ObservableObject {
     private func lookForImage(_ drive: Drive) {
         guard !looking.contains(drive.id) else { return }   // one question at a time per drive
         looking.insert(drive.id)
-        let path = imagePath(drive)
+        let path = imagePath(drive), store = store, hasKey = withRecoveryKey.contains(drive.id)
         Task.detached {
             let found = FileManager.default.fileExists(atPath: path)
+            let key = hasKey || store.recoveryKey(for: drive) != nil
             await MainActor.run {
+                if key, !self.withRecoveryKey.contains(drive.id) { self.withRecoveryKey.insert(drive.id) }
                 self.looking.remove(drive.id)
                 if self.images[drive.id] != found { self.images[drive.id] = found }
             }
@@ -616,10 +631,7 @@ final class AppModel: ObservableObject {
     }
 
     func recoveryKey(_ drive: Drive) -> String? { store.recoveryKey(for: drive) }
-    func isTimeMachineDestination(_ drive: Drive) -> Bool {
-        guard let port = drive.backup?.sharePort else { return false }
-        return TimeMachine.hasShareDestination(port: port, share: ShareServer.shareName(port: port))
-    }
+    func isTimeMachineDestination(_ drive: Drive) -> Bool { shareDestinations.contains(drive.id) }
 
     /// Start the share Time Machine backs up to, on the attached backup disk. The port is
     /// chosen once and kept, because it is part of the destination Time Machine remembers.

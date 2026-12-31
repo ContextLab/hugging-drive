@@ -90,9 +90,18 @@ public enum DiskGuard {
     /// 39 min). Pausing at 20 GB stops the drive's cache from taking the Mac down there.
     public static let pauseBelowFreeBytes: Int64 = 20_000_000_000
     /// A backup paused for space goes on only at this much free space, 5 GB above the pause
-    /// level, so it does not stop and start again around one level. It is also the room the
-    /// drive's cache leaves free on the Mac (`fitCache`).
+    /// level, so it does not stop and start again around one level.
     public static let resumeFreeBytes: Int64 = 25_000_000_000
+    /// The room the drive's cache leaves free on the Mac (`fitCache`). Well above the pause level, so
+    /// uploaded files leave the cache before a backup has to pause: at 25 GB there was 5 GB between
+    /// the two, and other programs took 14 GB in minutes (2026-12-30 22:08).
+    public static let cacheReserveBytes: Int64 = 45_000_000_000
+    /// Low space must last this long before a backup pauses for it. Another program's memory took
+    /// 36 GB of swap and gave it back within half a minute (2026-12-31 04:51); a pause costs hours of
+    /// checking. Meanwhile the share takes data at its slowest (`ShareServer.hold`).
+    public static let dipSeconds: TimeInterval = 90
+    /// Below this a backup pauses at once.
+    public static let criticalFreeBytes: Int64 = 5_000_000_000
     /// A cache fitted to the disk is never made smaller than this (unless chosen smaller): less
     /// leaves too little for Time Machine's pieces and the write backlog to work.
     public static let cacheFloorGB = 10
@@ -103,23 +112,25 @@ public enum DiskGuard {
     public static let resumeFraction = 0.5
 
     /// `.pause` whenever the backup must not run (also when Time Machine has started again on
-    /// its own); `.resume` only for a backup this guard paused.
+    /// its own); `.resume` only for a backup this guard paused. `lowFor` is how long free space has
+    /// been under the pause level.
     public static func pace(unsentBytes: Int64, limitBytes: Int64, freeBytes: Int64,
-                            paused: Bool) -> BackupPace {
+                            paused: Bool, lowFor: TimeInterval = .infinity) -> BackupPace {
         let overLimit = Double(unsentBytes) >= Double(limitBytes) * pauseFraction
         // Only while something waits to upload. With nothing unsent, rclone can evict all of
-        // the drive's cache down to its limit, which is fitted to leave 25 GB free at mount, so
+        // the drive's cache down to its limit, which is fitted to leave `cacheReserveBytes` free, so
         // the space went elsewhere and stopping Time Machine gives none of it back. A backup
         // to the drive leaves bytes unsent within seconds of writing, so it is paused at the
         // next look once it adds to the cache.
         let diskLow = unsentBytes > 0 && freeBytes < pauseBelowFreeBytes
+            && (lowFor >= dipSeconds || freeBytes < criticalFreeBytes)
         if overLimit || diskLow { return .pause }
         if paused, Double(unsentBytes) <= Double(limitBytes) * resumeFraction,
            freeBytes >= resumeFreeBytes { return .resume }
         return .keep
     }
 
-    /// The cache limit a drive mounts with: the one chosen, or what leaves `resumeFreeBytes`
+    /// The cache limit a drive mounts with: the one chosen, or what leaves `cacheReserveBytes`
     /// free once the cache is full, whichever is smaller. What the drive's cache already holds
     /// counts as room, since it is within the limit. Never under `cacheFloorGB` unless chosen
     /// so. In whole GB, rounded down, so the card and rclone use the same number.
@@ -128,7 +139,7 @@ public enum DiskGuard {
     /// `CacheFit.rcloneLimitBytes`.
     public static func fitCache(chosenGB: Int, freeBytes: Int64, cachedBytes: Int64,
                                 countedBytes: Int64? = nil) -> CacheFit {
-        let room = max(0, freeBytes) + max(0, cachedBytes) - resumeFreeBytes
+        let room = max(0, freeBytes) + max(0, cachedBytes) - cacheReserveBytes
         let roomGB = room > 0 ? Int(room / 1_000_000_000) : 0
         let limit = min(chosenGB, max(roomGB, cacheFloorGB))
         return CacheFit(chosenGB: chosenGB, limitGB: limit, freeBytes: freeBytes, cachedBytes: cachedBytes,

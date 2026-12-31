@@ -197,9 +197,10 @@ public final class ShareServer {
 
     /// Slow what the Mac writes to the share to fit what waits to upload, against rclone's write
     /// limit. Call every few seconds; returns the bytes a second allowed now, nil for no limit.
+    /// `lowSpace`: this Mac is short of space, so take as little as the connection stands.
     @discardableResult
-    public func hold(unsentBytes: Int64, limitBytes: Int64) -> Double? {
-        relay?.hold(unsent: unsentBytes, limit: limitBytes)
+    public func hold(unsentBytes: Int64, limitBytes: Int64, lowSpace: Bool = false) -> Double? {
+        relay?.hold(unsent: unsentBytes, limit: limitBytes, lowSpace: lowSpace)
     }
 
     /// Stop slowing the Mac: a backup is stopping, and Time Machine has 60 s for its last writes. They

@@ -28,6 +28,11 @@ public enum Shell {
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         var outData = Data(), errData = Data()
         let group = DispatchGroup()
+        // Not `waitUntilExit`: on the main thread it runs the app's other work while it waits. The window
+        // was drawn again in the middle of its own layout, and the app most likely crashed of that
+        // (2026-12-24 16:28 and 2026-12-31 04:52).
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         do { try process.run() } catch {
             return ShellResult(status: -1, output: "", error: "\(error.localizedDescription)")
         }
@@ -78,7 +83,7 @@ public enum Shell {
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
-        process.waitUntilExit()
+        ended.wait()
         group.wait()
         if let onLine { lines.sync { unfinished.forEach(onLine) } }
         return ShellResult(status: process.terminationStatus,

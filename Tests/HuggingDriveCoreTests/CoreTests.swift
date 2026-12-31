@@ -278,7 +278,36 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(pace(26_000_000_000, paused: true, unsent: 0), .resume)
     }
 
-    /// The cache limit used at mount fits the disk: the chosen limit, or what leaves 25 GB free
+    /// 2026-12-31 04:51: another program's swap took free space from 44.8 to 8.4 GB in 25 s and gave it
+    /// back in 20 s more. The app stopped a backup at 84 %, which then had hours of checking to repeat.
+    func testAShortDipInFreeSpaceDoesNotStopTheBackup() {
+        func pace(_ free: Int64, lowFor: TimeInterval) -> BackupPace {
+            DiskGuard.pace(unsentBytes: 10_360_000_000, limitBytes: 34_000_000_000, freeBytes: free, paused: false, lowFor: lowFor)
+        }
+        XCTAssertEqual(pace(17_800_000_000, lowFor: 0), .keep)
+        XCTAssertEqual(pace(8_400_000_000, lowFor: 20), .keep)
+        XCTAssertEqual(pace(8_400_000_000, lowFor: DiskGuard.dipSeconds), .pause)     // it stayed low
+        XCTAssertEqual(pace(4_900_000_000, lowFor: 0), .pause)                        // nearly full: at once
+        // Too much unsent has nothing to do with the dip.
+        XCTAssertEqual(DiskGuard.pace(unsentBytes: 30_000_000_000, limitBytes: 34_000_000_000, freeBytes: 100_000_000_000,
+                                      paused: false, lowFor: 0), .pause)
+    }
+
+    /// Waiting for a tool on the main thread must not run other main-thread work: the window asked
+    /// `tmutil` something while it was drawn, was changed in the middle of its layout, and the app
+    /// crashed in there (2026-12-24 16:28, 2026-12-31 04:52).
+    func testWaitingForAToolRunsNothingElseOnTheMainThread() {
+        XCTAssertTrue(Thread.isMainThread)
+        var ran = false
+        DispatchQueue.main.async { ran = true }
+        XCTAssertTrue(Shell.run("/bin/sleep", ["0.5"]).succeeded)
+        XCTAssertFalse(ran)
+        DispatchQueue.main.async { ran = true }
+        XCTAssertTrue(Shell.run("/bin/sleep", ["0.5"], timeout: 5).succeeded)
+        XCTAssertFalse(ran)
+    }
+
+    /// The cache limit used at mount fits the disk: the chosen limit, or what leaves 45 GB free
     /// counting what the drive's cache already holds, never under 10 GB.
     func testCacheLimitFitsTheFreeSpaceAtMount() {
         let gb: Int64 = 1_000_000_000
@@ -288,13 +317,13 @@ final class CoreTests: XCTestCase {
         // Plenty of space: the chosen limit.
         XCTAssertEqual(fit(50, free: 500 * gb).limitGB, 50)
         XCTAssertFalse(fit(50, free: 500 * gb).limited)
-        XCTAssertEqual(fit(50, free: 75 * gb).limitGB, 50)
-        // Tight: 31 GB free + 12 GB already cached - 25 GB reserve.
-        let tight = fit(50, free: 31 * gb, cached: 12 * gb)
-        XCTAssertEqual(tight, CacheFit(chosenGB: 50, limitGB: 18, freeBytes: 31 * gb, cachedBytes: 12 * gb))
+        XCTAssertEqual(fit(50, free: 95 * gb).limitGB, 50)
+        // Tight: 51 GB free + 12 GB already cached - 45 GB reserve.
+        let tight = fit(50, free: 51 * gb, cached: 12 * gb)
+        XCTAssertEqual(tight, CacheFit(chosenGB: 50, limitGB: 18, freeBytes: 51 * gb, cachedBytes: 12 * gb))
         XCTAssertTrue(tight.limited)
         XCTAssertEqual(tight.limitBytes, 18 * gb)
-        XCTAssertEqual(fit(50, free: 31 * gb + 900_000_000, cached: 12 * gb).limitGB, 18)   // whole GB, down
+        XCTAssertEqual(fit(50, free: 51 * gb + 900_000_000, cached: 12 * gb).limitGB, 18)   // whole GB, down
         // Floor: never under 10 GB, however little is free.
         XCTAssertEqual(fit(50, free: 20 * gb).limitGB, 10)
         XCTAssertEqual(fit(50, free: 0).limitGB, 10)
@@ -304,14 +333,14 @@ final class CoreTests: XCTestCase {
         // rclone counts a partly read 8 MiB band as the range it read, while it takes 8 MiB on
         // disk: 68.3 GB on disk, 50.1 GB counted, 16.9 GB free, and the backup stayed paused
         // (2026-12-14 07:51-08:38). The drive's limit is what the cache takes on disk; rclone is
-        // given the same in its own count: 50 GB on disk is 36.7 GB counted, 35 GB then free.
+        // given the same in its own count: 40 GB on disk is 29.3 GB counted, 45 GB then free.
         let counted = DiskGuard.fitCache(chosenGB: 50, freeBytes: 16_900_000_000, cachedBytes: 68_300_000_000,
                                          countedBytes: 50_100_000_000)
-        XCTAssertEqual(counted.limitGB, 50)
-        XCTAssertEqual(Double(counted.rcloneLimitBytes), 36_676_000_000, accuracy: 1_000_000)
-        // 2026-12-14 15:38: 43 GB free, 2.45 GB on disk, 1.13 GB counted. 20 GB fits; rclone's
+        XCTAssertEqual(counted.limitGB, 40)
+        XCTAssertEqual(Double(counted.rcloneLimitBytes), 29_341_000_000, accuracy: 1_000_000)
+        // 63 GB free, 2.45 GB on disk, 1.13 GB counted (as on 2026-12-14 15:38). 20 GB fits; rclone's
         // limit stays above what it counts, so it empties nothing while the cache is under it.
-        let small = DiskGuard.fitCache(chosenGB: 50, freeBytes: 43 * gb, cachedBytes: 2_450_000_000, countedBytes: 1_130_000_000)
+        let small = DiskGuard.fitCache(chosenGB: 50, freeBytes: 63 * gb, cachedBytes: 2_450_000_000, countedBytes: 1_130_000_000)
         XCTAssertEqual(small.limitGB, 20)
         XCTAssertGreaterThan(small.rcloneLimitBytes, 9 * gb)
         // Counted as on disk, or nothing counted yet: the same number.
@@ -323,8 +352,8 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(floor.limitGB, 10)
         XCTAssertEqual(floor.rcloneLimitBytes, 5 * gb)
         // What the cache holds already counts as room: 2026-12-13, 61 GB cached, ~12 GB free.
-        XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 48)
-        XCTAssertEqual(fit(50, free: 23 * gb, cached: 61 * gb).limitGB, 50)
+        XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 28)
+        XCTAssertEqual(fit(50, free: 34 * gb, cached: 61 * gb).limitGB, 50)
         // The drive's write backlog is half the limit in use.
         XCTAssertEqual(DriveEngine.writeBacklog(limitGB: 18), 9 * gb)
     }

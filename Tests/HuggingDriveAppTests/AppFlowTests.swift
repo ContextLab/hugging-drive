@@ -244,9 +244,9 @@ final class AppFlowTests: XCTestCase {
     /// paused for space says when it goes on (2026-12-13: macOS purged at about 15 GB free).
     func testCardSaysWhenSpaceLimitsTheCacheOrPausesTheBackup() {
         let gb: Int64 = 1_000_000_000
-        let tight = DiskGuard.fitCache(chosenGB: 50, freeBytes: 31 * gb, cachedBytes: 12 * gb)
+        let tight = DiskGuard.fitCache(chosenGB: 50, freeBytes: 51 * gb, cachedBytes: 12 * gb)
         XCTAssertEqual(DriveDetail.cacheLimitLine(tight),
-                       "Cache limited to 18 GB of 50 GB: this Mac has only 31 GB free.")
+                       "Cache limited to 18 GB of 50 GB: this Mac has only 51 GB free.")
         XCTAssertNil(DriveDetail.cacheLimitLine(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 0)))
         XCTAssertNil(DriveDetail.cacheLimitLine(nil))
         let status = UploadStatus(inProgress: 1, queued: 3, cacheBytes: 17_500_000_000, unsentBytes: 2_000_000_000)
