@@ -323,6 +323,37 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 12 * gb, cachedBytes: 18 * gb).limitGB, 10)
     }
 
+    /// During a backup the limit holds at 25 GB also when little is free; before, 25 GB free took it to
+    /// 10 GB and all writes stopped (2026-12-31 15:51). Without a backup it still makes room.
+    func testCacheLimitHoldsDuringABackupWithLittleSpace() {
+        let gb: Int64 = 1_000_000_000
+        func settle(from start: Int, backup: Bool) -> Int {
+            var limit = start, cached = Int64(start) * gb
+            for free in [25, 24, 19, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24] as [Int64] {
+                limit = DiskGuard.fitCache(chosenGB: 50, freeBytes: free * gb, cachedBytes: cached,
+                                           inUseGB: backup ? limit : nil).limitGB
+                cached = min(cached, Int64(limit) * gb)
+            }
+            return limit
+        }
+        XCTAssertEqual(settle(from: 25, backup: true), 25)
+        XCTAssertEqual(settle(from: 40, backup: true), 25)
+        XCTAssertEqual(settle(from: 25, backup: false), 10)
+        // A backup that began with a small cache does not get one the disk has no room for.
+        XCTAssertEqual(settle(from: 12, backup: true), 12)
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 5, freeBytes: 0, cachedBytes: 0, inUseGB: 5).limitGB, 5)
+    }
+
+    func testABackupIsKnownAsOursWithoutAskingTimeMachine() {
+        var asked = 0
+        XCTAssertTrue(TimeMachine.isOurs(running: "A", known: "A") { asked += 1; return nil })
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(TimeMachine.isOurs(running: "B", known: "A") { asked += 1; return "B" })   // set up again
+        XCTAssertFalse(TimeMachine.isOurs(running: "C", known: "A") { asked += 1; return "A" })
+        XCTAssertFalse(TimeMachine.isOurs(running: nil, known: nil) { asked += 1; return nil })
+        XCTAssertEqual(asked, 2)
+    }
+
     func testCacheLimitFitsTheFreeSpaceAtMount() {
         let gb: Int64 = 1_000_000_000
         func fit(_ chosen: Int, free: Int64, cached: Int64 = 0) -> CacheFit {

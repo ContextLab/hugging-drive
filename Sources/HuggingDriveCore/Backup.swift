@@ -255,6 +255,15 @@ public enum TimeMachine {
         destinationID(in: Shell.run(tmutil, ["destinationinfo"], timeout: tmutilTimeout).output, port: port, share: share)
     }
 
+    /// Whether the running backup goes to this app's share. `known` is the share's destination ID as
+    /// found earlier; Time Machine is asked only when that does not settle it. With the backup disk
+    /// stuck `tmutil destinationinfo` did not answer within its minute, so with 14 GB free, falling to
+    /// 7, no pause took hold: "stop skipped: ... ours none" (2026-12-31 15:55-15:57).
+    public static func isOurs(running: String?, known: String?, ask: () -> String?) -> Bool {
+        guard let running else { return false }
+        return running == known || running == ask()
+    }
+
     public static func destinationID(in info: String, port: Int, share: String) -> String? {
         var hit = false
         for line in info.split(separator: "\n") {
