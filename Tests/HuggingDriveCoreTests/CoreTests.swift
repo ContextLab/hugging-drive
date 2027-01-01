@@ -1,4 +1,5 @@
 import XCTest
+import CommonCrypto
 import CryptoKit
 @testable import HuggingDriveCore
 
@@ -25,6 +26,12 @@ final class CoreTests: XCTestCase {
             FileManager.default.createFile(atPath: many.appendingPathComponent(String(i, radix: 16)).path,
                                            contents: piece)
         }
+        // For testAnEmptyLeftoverCacheCopyDoesNotHideTheFile, in a bucket of its own for the same reason.
+        let leftover = work.appendingPathComponent("store/leftoverbucket")
+        try! FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        var bytes = [UInt8](repeating: 0, count: 8 * 1_048_576)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        try! Data(bytes).write(to: leftover.appendingPathComponent("leftover.bin"))
         server = Process()
         server.executableURL = URL(fileURLWithPath: Shell.rclone!)
         server.arguments = ["serve", "s3", "--addr", "127.0.0.1:\(port)",
@@ -271,8 +278,82 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(pace(26_000_000_000, paused: true, unsent: 0), .resume)
     }
 
-    /// The cache limit used at mount fits the disk: the chosen limit, or what leaves 25 GB free
+    /// 2026-12-31 04:51: another program's swap took free space from 44.8 to 8.4 GB in 25 s and gave it
+    /// back in 20 s more. The app stopped a backup at 84 %, which then had hours of checking to repeat.
+    func testAShortDipInFreeSpaceDoesNotStopTheBackup() {
+        func pace(_ free: Int64, lowFor: TimeInterval) -> BackupPace {
+            DiskGuard.pace(unsentBytes: 10_360_000_000, limitBytes: 34_000_000_000, freeBytes: free, paused: false, lowFor: lowFor)
+        }
+        XCTAssertEqual(pace(17_800_000_000, lowFor: 0), .keep)
+        XCTAssertEqual(pace(8_400_000_000, lowFor: 20), .keep)
+        XCTAssertEqual(pace(8_400_000_000, lowFor: DiskGuard.dipSeconds), .pause)     // it stayed low
+        XCTAssertEqual(pace(4_900_000_000, lowFor: 0), .pause)                        // nearly full: at once
+        // Too much unsent has nothing to do with the dip.
+        XCTAssertEqual(DiskGuard.pace(unsentBytes: 30_000_000_000, limitBytes: 34_000_000_000, freeBytes: 100_000_000_000,
+                                      paused: false, lowFor: 0), .pause)
+    }
+
+    /// Waiting for a tool on the main thread must not run other main-thread work: the window asked
+    /// `tmutil` something while it was drawn, was changed in the middle of its layout, and the app
+    /// crashed in there (2026-12-24 16:28, 2026-12-31 04:52).
+    func testWaitingForAToolRunsNothingElseOnTheMainThread() {
+        XCTAssertTrue(Thread.isMainThread)
+        var ran = false
+        DispatchQueue.main.async { ran = true }
+        XCTAssertTrue(Shell.run("/bin/sleep", ["0.5"]).succeeded)
+        XCTAssertFalse(ran)
+        DispatchQueue.main.async { ran = true }
+        XCTAssertTrue(Shell.run("/bin/sleep", ["0.5"], timeout: 5).succeeded)
+        XCTAssertFalse(ran)
+    }
+
+    /// The cache limit used at mount fits the disk: the chosen limit, or what leaves 45 GB free
     /// counting what the drive's cache already holds, never under 10 GB.
+    /// Space the cache gives up during a backup does not come back (the local snapshot keeps it), so
+    /// the limit must settle and not follow itself down (2026-12-31: 43 GB to 10 GB in 50 minutes).
+    func testCacheLimitSettlesWhenGivingUpCacheFreesNothing() {
+        let gb: Int64 = 1_000_000_000
+        var cached = 43 * gb
+        for _ in 0..<200 {
+            cached = min(cached, DiskGuard.fitCache(chosenGB: 50, freeBytes: 44 * gb, cachedBytes: cached).limitBytes)
+        }
+        XCTAssertEqual(cached, 25 * gb)
+        // Other programs really take the space: then the cache does shrink, down to the floor.
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 18 * gb, cachedBytes: 25 * gb).limitGB, 18)
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 12 * gb, cachedBytes: 18 * gb).limitGB, 10)
+    }
+
+    /// During a backup the limit holds at 25 GB also when little is free; before, 25 GB free took it to
+    /// 10 GB and all writes stopped (2026-12-31 15:51). Without a backup it still makes room.
+    func testCacheLimitHoldsDuringABackupWithLittleSpace() {
+        let gb: Int64 = 1_000_000_000
+        func settle(from start: Int, backup: Bool) -> Int {
+            var limit = start, cached = Int64(start) * gb
+            for free in [25, 24, 19, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24] as [Int64] {
+                limit = DiskGuard.fitCache(chosenGB: 50, freeBytes: free * gb, cachedBytes: cached,
+                                           inUseGB: backup ? limit : nil).limitGB
+                cached = min(cached, Int64(limit) * gb)
+            }
+            return limit
+        }
+        XCTAssertEqual(settle(from: 25, backup: true), 25)
+        XCTAssertEqual(settle(from: 40, backup: true), 25)
+        XCTAssertEqual(settle(from: 25, backup: false), 10)
+        // A backup that began with a small cache does not get one the disk has no room for.
+        XCTAssertEqual(settle(from: 12, backup: true), 12)
+        XCTAssertEqual(DiskGuard.fitCache(chosenGB: 5, freeBytes: 0, cachedBytes: 0, inUseGB: 5).limitGB, 5)
+    }
+
+    func testABackupIsKnownAsOursWithoutAskingTimeMachine() {
+        var asked = 0
+        XCTAssertTrue(TimeMachine.isOurs(running: "A", known: "A") { asked += 1; return nil })
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(TimeMachine.isOurs(running: "B", known: "A") { asked += 1; return "B" })   // set up again
+        XCTAssertFalse(TimeMachine.isOurs(running: "C", known: "A") { asked += 1; return "A" })
+        XCTAssertFalse(TimeMachine.isOurs(running: nil, known: nil) { asked += 1; return nil })
+        XCTAssertEqual(asked, 2)
+    }
+
     func testCacheLimitFitsTheFreeSpaceAtMount() {
         let gb: Int64 = 1_000_000_000
         func fit(_ chosen: Int, free: Int64, cached: Int64 = 0) -> CacheFit {
@@ -281,8 +362,10 @@ final class CoreTests: XCTestCase {
         // Plenty of space: the chosen limit.
         XCTAssertEqual(fit(50, free: 500 * gb).limitGB, 50)
         XCTAssertFalse(fit(50, free: 500 * gb).limited)
-        XCTAssertEqual(fit(50, free: 75 * gb).limitGB, 50)
-        // Tight: 31 GB free + 12 GB already cached - 25 GB reserve.
+        XCTAssertEqual(fit(50, free: 95 * gb).limitGB, 50)
+        // Room for more than 25 GB of cache: 63 GB free + 12 GB already cached - 45 GB reserve.
+        XCTAssertEqual(fit(50, free: 63 * gb, cached: 12 * gb).limitGB, 30)
+        // Tight: up to 25 GB of cache, only 25 GB must stay free: 31 GB free + 12 GB cached - 25 GB.
         let tight = fit(50, free: 31 * gb, cached: 12 * gb)
         XCTAssertEqual(tight, CacheFit(chosenGB: 50, limitGB: 18, freeBytes: 31 * gb, cachedBytes: 12 * gb))
         XCTAssertTrue(tight.limited)
@@ -297,15 +380,15 @@ final class CoreTests: XCTestCase {
         // rclone counts a partly read 8 MiB band as the range it read, while it takes 8 MiB on
         // disk: 68.3 GB on disk, 50.1 GB counted, 16.9 GB free, and the backup stayed paused
         // (2026-12-14 07:51-08:38). The drive's limit is what the cache takes on disk; rclone is
-        // given the same in its own count: 50 GB on disk is 36.7 GB counted, 35 GB then free.
+        // given the same in its own count: 40 GB on disk is 29.3 GB counted, 45 GB then free.
         let counted = DiskGuard.fitCache(chosenGB: 50, freeBytes: 16_900_000_000, cachedBytes: 68_300_000_000,
                                          countedBytes: 50_100_000_000)
-        XCTAssertEqual(counted.limitGB, 50)
-        XCTAssertEqual(Double(counted.rcloneLimitBytes), 36_676_000_000, accuracy: 1_000_000)
-        // 2026-12-14 15:38: 43 GB free, 2.45 GB on disk, 1.13 GB counted. 20 GB fits; rclone's
+        XCTAssertEqual(counted.limitGB, 40)
+        XCTAssertEqual(Double(counted.rcloneLimitBytes), 29_341_000_000, accuracy: 1_000_000)
+        // 63 GB free, 2.45 GB on disk, 1.13 GB counted (as on 2026-12-14 15:38). 25 GB fits; rclone's
         // limit stays above what it counts, so it empties nothing while the cache is under it.
-        let small = DiskGuard.fitCache(chosenGB: 50, freeBytes: 43 * gb, cachedBytes: 2_450_000_000, countedBytes: 1_130_000_000)
-        XCTAssertEqual(small.limitGB, 20)
+        let small = DiskGuard.fitCache(chosenGB: 50, freeBytes: 63 * gb, cachedBytes: 2_450_000_000, countedBytes: 1_130_000_000)
+        XCTAssertEqual(small.limitGB, 25)
         XCTAssertGreaterThan(small.rcloneLimitBytes, 9 * gb)
         // Counted as on disk, or nothing counted yet: the same number.
         XCTAssertEqual(DiskGuard.fitCache(chosenGB: 50, freeBytes: 500 * gb, cachedBytes: 8 * gb, countedBytes: 8 * gb).rcloneLimitBytes, 50 * gb)
@@ -316,8 +399,8 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(floor.limitGB, 10)
         XCTAssertEqual(floor.rcloneLimitBytes, 5 * gb)
         // What the cache holds already counts as room: 2026-12-13, 61 GB cached, ~12 GB free.
-        XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 48)
-        XCTAssertEqual(fit(50, free: 23 * gb, cached: 61 * gb).limitGB, 50)
+        XCTAssertEqual(fit(50, free: 12 * gb, cached: 61 * gb).limitGB, 28)
+        XCTAssertEqual(fit(50, free: 34 * gb, cached: 61 * gb).limitGB, 50)
         // The drive's write backlog is half the limit in use.
         XCTAssertEqual(DriveEngine.writeBacklog(limitGB: 18), 9 * gb)
     }
@@ -382,7 +465,8 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(server.isRunning)
         let testparm = try XCTUnwrap(Shell.find("testparm"), "Samba's testparm is not installed")
         let conf = server.directory.appendingPathComponent("smb.conf").path
-        for (name, value) in [("smb2 max credits", "128"), ("smb2 max write", "1048576")] {
+        for (name, value) in [("smb2 max credits", "128"), ("smb2 max write", "1048576"),
+                              ("socket options", "TCP_NODELAY SO_RCVBUF=7340032")] {
             let out = Pipe()
             let run = Process()
             run.executableURL = URL(fileURLWithPath: testparm)
@@ -792,10 +876,9 @@ final class CoreTests: XCTestCase {
     /// such a file as zeros even after a restart: Time Machine found its backup damaged again.
     /// patches/rclone/03-vfs-unfingerprinted-cache-file.patch fixes it.
     func testAnEmptyLeftoverCacheCopyDoesNotHideTheFile() throws {
-        let drive = self.drive("leftover")
-        let piece = randomData(8)
-        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        try piece.write(to: store.appendingPathComponent("leftover.bin"))
+        var drive = self.drive("leftover")
+        drive.bucket = "leftoverbucket"
+        let piece = try Data(contentsOf: Self.work.appendingPathComponent("store/leftoverbucket/leftover.bin"))
 
         let first = try engine("leftover", drive: drive)
         first.start()
@@ -1268,6 +1351,483 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    /// No limit until half of what may wait is waiting; then slower and slower, but never nothing.
+    func testBrakeSlowsTheShareAsTheQueueFills() {
+        func rate(_ part: Double) -> Double? { WriteBrake.bytesPerSecond(waiting: Int64(part * 25e9), limit: 25_000_000_000) }
+        XCTAssertNil(rate(0)); XCTAssertNil(rate(0.5))
+        XCTAssertNil(WriteBrake.bytesPerSecond(waiting: 1, limit: 0))
+        let rates = stride(from: 0.51, through: 0.8, by: 0.01).map { rate($0)! }
+        XCTAssertEqual(rates, rates.sorted(by: >))
+        XCTAssertGreaterThan(rates.first!, 50_000_000)
+        XCTAssertEqual(rate(0.65)!, (WriteBrake.fastest * WriteBrake.slowest).squareRoot(), accuracy: 1000)
+        XCTAssertEqual(rate(0.8)!, WriteBrake.slowest, accuracy: 1); XCTAssertEqual(rate(3)!, WriteBrake.slowest, accuracy: 1)
+    }
+
+    /// Samba takes a request only if its number is below what it has granted so far, counted from the
+    /// oldest number it has not received. The relay held 8 writes of 1 MB, all 128 credits, and let the
+    /// Mac's next request overtake them: "bad message_id 331254 (granted = 127, low = 331126, range =
+    /// 128)", and Samba closed the connection (2026-12-27 23:20:40). The same numbers, sent to a real
+    /// Samba through the relay: every request must be answered.
+    @available(macOS, deprecated: 10.15)
+    func testARequestPastTheCreditsWaitsForTheHeldWrites() throws {
+        let result = try heldWrites("overtake", port: 14695) { _ in }
+        XCTAssertFalse(result.log.contains("bad message_id"), "Samba refused a request and closed the connection")
+        XCTAssertEqual(result.unanswered, [], "requests never answered")
+    }
+
+    /// macOS gives Time Machine 60 s to stop. The brake held its last writes, it had not finished by
+    /// then ("Backupd exiting because cancellation took too long", 2026-12-28 06:35:21), and it left
+    /// its disk and the share open. Once a backup stops, held writes must go through at once.
+    @available(macOS, deprecated: 10.15)
+    func testHeldWritesGoThroughAtOnceWhenABackupStops() throws {
+        let result = try heldWrites("stopping", port: 14715) { server in
+            server.letPass(forGood: true)
+            XCTAssertNil(server.hold(unsentBytes: 1_000_000, limitBytes: 1_000_000), "a late status must not slow it again")
+        }
+        XCTAssertEqual(result.unanswered, [])
+        XCTAssertLessThan(result.seconds, 3, "8 MB at the slowest speed takes 20 s")
+    }
+
+    /// Sign in to a real share like the Mac does, have the relay hold 8 writes of 1 MB, ask one thing
+    /// more, call `then`, and wait for the answers.
+    @available(macOS, deprecated: 10.15)      // MD4 is what the sign-in is made of
+    func heldWrites(_ name: String, port first: Int, then: (ShareServer) -> Void) throws
+        -> (unanswered: Set<UInt64>, seconds: Double, log: String) {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        let port = ShareServer.freePort(from: first)
+        let logs = Self.work.appendingPathComponent("\(name)-logs")
+        let password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("\(name)-folder"), port: port,
+                                     password: password, logs: logs)
+        try server.start()
+        defer { server.stop() }
+
+        func sambaLog() -> String {
+            (try? FileManager.default.contentsOfDirectory(at: logs, includingPropertiesForKeys: nil))?
+                .filter { $0.lastPathComponent.hasPrefix("log") }
+                .compactMap { try? String(contentsOf: $0, encoding: .isoLatin1) }.joined() ?? ""
+        }
+
+        let mac = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(mac) }
+        var patience = timeval(tv_sec: 45, tv_usec: 0)              // as long as the Mac waits
+        setsockopt(mac, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+        var quiet: Int32 = 1
+        setsockopt(mac, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = in_port_t(port).bigEndian
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(mac, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        XCTAssertEqual(connected, 0)
+
+        func little(_ value: UInt64, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * UInt64($0))) } }
+        var session: UInt64 = 0
+        func send(command: UInt64, number: UInt64, charge: UInt64 = 1, body: [UInt8]) -> Bool {
+            let header: [UInt8] = [0xFE, 0x53, 0x4D, 0x42] + little(64, 2) + little(charge, 2) + little(0, 4)
+                + little(command, 2) + little(128, 2) + little(0, 8) + little(number, 8) + little(0, 8) + little(session, 8) + little(0, 16)
+            let length = header.count + body.count
+            let message = [0, UInt8(length >> 16), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)] + header + body
+            var at = 0
+            while at < message.count {
+                let n = message[at...].withUnsafeBytes { Darwin.send(mac, $0.baseAddress, $0.count, 0) }
+                guard n > 0 else { return false }
+                at += n
+            }
+            return true
+        }
+        func receive(_ count: Int) -> [UInt8]? {
+            var bytes = [UInt8](repeating: 0, count: count), at = 0
+            while at < count {
+                let n = bytes.withUnsafeMutableBytes { recv(mac, $0.baseAddress! + at, count - at, 0) }
+                guard n > 0 else { return nil }
+                at += n
+            }
+            return bytes
+        }
+        func value(_ bytes: [UInt8], _ range: Range<Int>) -> UInt64 { bytes[range].reversed().reduce(0) { $0 << 8 | UInt64($1) } }
+        /// One answer: the number it answers, the credits it grants, and all of it.
+        func answer() -> (number: UInt64, credits: UInt64, all: [UInt8])? {
+            guard let size = receive(4), let message = receive(Int(size[1]) << 16 | Int(size[2]) << 8 | Int(size[3])),
+                  message.count >= 64 else { return nil }
+            return (value(message, 24..<32), value(message, 14..<16), message)
+        }
+        let echo = little(4, 2) + little(0, 2)
+        var next: UInt64 = 0, granted: UInt64 = 1
+        let negotiate = little(36, 2) + little(1, 2) + little(1, 2) + little(0, 2) + little(0x40, 4)
+            + [UInt8](repeating: 7, count: 16) + little(104, 4) + little(1, 2) + little(0, 2) + little(0x0311, 2)
+            + little(0, 2) + little(1, 2) + little(38, 2) + little(0, 4)            // from byte 104: how to hash the sign-in
+            + little(1, 2) + little(32, 2) + little(1, 2) + [UInt8](repeating: 5, count: 32)
+        XCTAssertTrue(send(command: 0, number: next, charge: 0, body: negotiate)); next += 1
+        let agreed = try XCTUnwrap(answer(), "no answer to the negotiation: \(sambaLog())")
+        XCTAssertEqual(value(agreed.all, 8..<12), 0, "Samba refused the negotiation")
+        granted += agreed.credits
+
+        // Sign in (NTLMv2): before that, Samba closes the connection on any other request.
+        func signIn(_ token: [UInt8]) throws -> [UInt8] {
+            let body = little(25, 2) + [0, 1] + little(0, 8) + little(88, 2) + little(UInt64(token.count), 2) + little(0, 8) + token
+            XCTAssertTrue(send(command: 1, number: next, body: body)); next += 1
+            let reply = try XCTUnwrap(answer(), "no answer to the sign-in: \(sambaLog())")
+            granted += reply.credits
+            session = value(reply.all, 40..<48)
+            return reply.all
+        }
+        func keyed(_ key: [UInt8], _ bytes: [UInt8]) -> [UInt8] {
+            Array(HMAC<Insecure.MD5>.authenticationCode(for: bytes, using: SymmetricKey(data: key)))
+        }
+        func wide(_ text: String) -> [UInt8] { text.utf16.flatMap { little(UInt64($0), 2) } }
+        let mark = Array("NTLMSSP\0".utf8), flags = little(0x2008_8205, 4)
+        let first = try signIn(mark + little(1, 4) + flags + little(0, 16))
+        let at = Int(value(first, 68..<70))
+        XCTAssertEqual(Array(first[at..<(at + 8)]), mark)
+        let challenge = Array(first[(at + 24)..<(at + 32)])
+        let about = at + Int(value(first, (at + 44)..<(at + 48)))
+        let target = Array(first[about..<(about + Int(value(first, (at + 40)..<(at + 42))))])
+        var hash = [UInt8](repeating: 0, count: 16)
+        let secret = wide(password)
+        CC_MD4(secret, CC_LONG(secret.count), &hash)
+        let key = keyed(hash, wide(server.account.uppercased()))
+        let now = UInt64((Date().timeIntervalSince1970 + 11_644_473_600) * 1e7)
+        let blob = [1, 1] + little(0, 6) + little(now, 8) + [UInt8](repeating: 9, count: 8) + little(0, 4) + target + little(0, 4)
+        let proof = keyed(key, challenge + blob) + blob
+        var fields: [UInt8] = [], payload: [UInt8] = []
+        for part in [[UInt8](repeating: 0, count: 24), proof, [], wide(server.account), [], []] {
+            fields += little(UInt64(part.count), 2) + little(UInt64(part.count), 2) + little(UInt64(64 + payload.count), 4)
+            payload += part
+        }
+        let second = try signIn(mark + little(3, 4) + fields + flags + payload)
+        XCTAssertEqual(value(second, 8..<12), 0, "sign-in refused: \(sambaLog())")
+
+        for _ in 0..<200 where granted - next < UInt64(ShareServer.maxCredits) {
+            XCTAssertTrue(send(command: 13, number: next, body: echo)); next += 1
+            granted += try XCTUnwrap(answer(), "no answer to an echo: \(sambaLog())").credits
+        }
+        XCTAssertEqual(granted - next, UInt64(ShareServer.maxCredits), "Samba grants what the app sets")
+
+        // Slowest speed: one write takes the relay's allowance, so the 8 after it are all held.
+        XCTAssertEqual(server.hold(unsentBytes: 1_000_000, limitBytes: 1_000_000), WriteBrake.slowest)
+        let data = [UInt8](repeating: 1, count: ShareServer.maxWriteBytes)
+        let write = little(49, 2) + little(112, 2) + little(UInt64(data.count), 4) + little(0, 40) + data
+        XCTAssertTrue(send(command: 9, number: next, charge: 16, body: write)); next += 16
+        granted += try XCTUnwrap(answer(), "no answer to a write: \(sambaLog())").credits
+        XCTAssertEqual(granted - next, UInt64(ShareServer.maxCredits))
+        var asked: Set<UInt64> = []
+        for _ in 0..<8 {
+            XCTAssertTrue(send(command: 9, number: next, charge: 16, body: write))
+            asked.insert(next); next += 16
+        }
+        XCTAssertEqual(next, granted, "all credits are used")
+        XCTAssertTrue(send(command: 13, number: next, body: echo))
+        asked.insert(next)
+        let began = Date()
+        then(server)
+        while !asked.isEmpty, let one = answer() { asked.remove(one.number) }
+        let seconds = Date().timeIntervalSince(began)
+        print("held writes, \(name): \(asked.count) unanswered after \(seconds) s")
+        return (asked, seconds, sambaLog())
+    }
+
+    /// When Time Machine is told that its data is on the disk, it must be: a power cut comes without
+    /// warning. Samba answers after `fsync`, which macOS does not carry through to the disk, and the
+    /// flush never got to rclone. The whole chain: after each flush through the share, rclone's NFS
+    /// server must have been asked to store what was written, before the flush was answered.
+    func testAFlushThroughTheShareReachesTheMacsDisk() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("realflush")
+        drive.backup = BackupImage(imageName: "Flush.sparsebundle",
+                                   volumeName: "HDFlush-\(UUID().uuidString.prefix(6))", sizeGB: 2)
+        let paths = self.paths("realflush"), image = paths.imageURL(for: drive)!
+        let key = Keychain.generateRecoveryKey()
+        let engine = try engine("realflush", drive: drive)
+        engine.extraArguments = ["--log-level", "DEBUG"]            // each request to store a file is logged
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        try DiskImage.create(at: image, sizeGB: 2, volumeName: drive.backup!.volumeName, password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+        let port = ShareServer.freePort(from: 14735), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: volume.appendingPathComponent("TimeMachine"), port: port,
+                                     password: password, logs: Self.work.appendingPathComponent("realflush-logs"))
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("realflush-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        /// Pieces of the backup disk written since they were last stored, by rclone's log.
+        func notStored() throws -> [String: Int] {
+            var waiting: [String: Int] = [:], asked: [String: Int] = [:]
+            for line in try String(contentsOf: paths.log(for: drive), encoding: .utf8).components(separatedBy: "\n") {
+                guard let at = line.range(of: "/bands/") else { continue }
+                let band = String(line[at.upperBound...].prefix { $0.isHexDigit })
+                if line.contains(": >_writeAt: ") { waiting[band, default: 0] += 1 }
+                if line.contains(": Commit: ") { asked[band] = waiting[band] ?? 0 }
+                if line.contains(": >Commit: err=<nil>"), let covered = asked[band] {
+                    waiting[band] = max(0, (waiting[band] ?? 0) - covered); asked[band] = nil
+                }
+            }
+            return waiting.filter { $0.value > 0 }
+        }
+        var slowest = 0.0
+        for number in 0..<8 {
+            let file = open(mount.appendingPathComponent("file-\(number)").path, O_RDWR | O_CREAT, 0o600)
+            XCTAssertGreaterThanOrEqual(file, 0)
+            defer { close(file) }
+            let piece = self.randomData(1)
+            XCTAssertEqual(piece.withUnsafeBytes { write(file, $0.baseAddress, piece.count) }, piece.count)
+            let began = Date()
+            XCTAssertEqual(fcntl(file, F_FULLFSYNC), 0)
+            slowest = max(slowest, Date().timeIntervalSince(began))
+            XCTAssertEqual(try notStored(), [:], "flush \(number) was answered with these writes not stored")
+        }
+        print("flush through the share: slowest \(slowest) s")
+        XCTAssertLessThan(slowest, 5)
+    }
+
+    /// macOS gives up on a request that a share has not answered after 120 s of being awake, and on a
+    /// share that says nothing for 45 s. While the Mac slept, with the network gone, five reads of the
+    /// backup disk ended that way ("READ failed with an error of 60"), and macOS mounted the disk in an
+    /// older state and wrote on (2026-12-28 09:29 to 2026-12-29 00:02). A read must take as long as it
+    /// takes: here rclone stands still for 150 s.
+    func testAReadThroughTheShareWaitsForMinutes() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("patience")
+        drive.bucket = "leftoverbucket"
+        let want = try Data(contentsOf: Self.work.appendingPathComponent("store/leftoverbucket/leftover.bin"))
+        let engine = try engine("patience", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let port = ShareServer.freePort(from: 14755), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: engine.mountPoint, port: port, password: password,
+                                     logs: Self.work.appendingPathComponent("patience-logs"))
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("patience-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        let file = open(mount.appendingPathComponent("leftover.bin").path, O_RDONLY)
+        XCTAssertGreaterThanOrEqual(file, 0)
+        defer { close(file) }
+        _ = fcntl(file, F_NOCACHE, 1)
+        let rclone = try XCTUnwrap(Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output.split(separator: "\n")
+            .first { $0.contains("nfsmount") && $0.contains(engine.mountPoint.path) }
+            .flatMap { Int32($0.split(separator: " ")[0]) })
+        XCTAssertEqual(kill(rclone, SIGSTOP), 0)
+        let wakes = DispatchTime.now() + 150
+        DispatchQueue.global().asyncAfter(deadline: wakes) { kill(rclone, SIGCONT) }
+        defer { kill(rclone, SIGCONT) }
+
+        let began = Date()
+        var got = Data(), failure: String?
+        var piece = [UInt8](repeating: 0, count: 1_048_576)
+        while got.count < want.count {
+            let count = pread(file, &piece, piece.count, off_t(got.count))
+            guard count > 0 else { failure = count < 0 ? String(cString: strerror(errno)) : "end of file"; break }
+            got.append(contentsOf: piece[0..<count])
+        }
+        let seconds = Date().timeIntervalSince(began)
+        print("a read while rclone stands still: \(seconds) s, \(failure ?? "no error")")
+        XCTAssertNil(failure, "the read failed after \(seconds) s")
+        XCTAssertTrue(got == want, "the file does not read back as it is in the bucket")
+        XCTAssertGreaterThan(seconds, 125, "the read did not wait, so this proves nothing")
+    }
+
+    /// Opening a file, or asking about one, is several requests in one message, and Samba answers
+    /// nothing else while its own open waits. With the network slow one such open took 73 s, the Mac
+    /// heard nothing for 45 s, dropped the share, and the first full backup was lost in its last step
+    /// (RESULT 26, 2027-01-01 11:33:03). Here rclone stands still for 150 s before the file is opened.
+    func testAnOpenThroughTheShareWaitsForMinutes() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("slowopen")
+        drive.bucket = "leftoverbucket"
+        let want = try Data(contentsOf: Self.work.appendingPathComponent("store/leftoverbucket/leftover.bin"))
+        let engine = try engine("slowopen", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let port = ShareServer.freePort(from: 14775), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: engine.mountPoint, port: port, password: password,
+                                     logs: Self.work.appendingPathComponent("slowopen-logs"))
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("slowopen-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        let rclone = try XCTUnwrap(Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output.split(separator: "\n")
+            .first { $0.contains("nfsmount") && $0.contains(engine.mountPoint.path) }
+            .flatMap { Int32($0.split(separator: " ")[0]) })
+        XCTAssertEqual(kill(rclone, SIGSTOP), 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 150) { kill(rclone, SIGCONT) }
+        defer { kill(rclone, SIGCONT) }
+
+        let began = Date()
+        let file = open(mount.appendingPathComponent("leftover.bin").path, O_RDONLY)
+        let failure = file < 0 ? String(cString: strerror(errno)) : nil
+        let seconds = Date().timeIntervalSince(began)
+        print("an open while rclone stands still: \(seconds) s, \(failure ?? "no error")")
+        XCTAssertNil(failure, "the open failed after \(seconds) s")
+        guard file >= 0 else { return }
+        XCTAssertGreaterThan(seconds, 125, "the open did not wait, so this proves nothing")
+        let got = FileHandle(fileDescriptor: file, closeOnDealloc: true).readDataToEndOfFile()
+        XCTAssertTrue(got == want, "the file does not read back as it is in the bucket")
+    }
+
+    /// A read of a backup drive waits for the network for as long as it is gone. It must not keep the
+    /// app from quitting meanwhile, and a drive without a backup keeps rclone's shorter wait.
+    func testABackupDriveStopsWhileAReadWaitsForTheNetwork() throws {
+        XCTAssertEqual(DriveEngine.offlineArguments(for: self.drive("plain")), [])
+        let port = ShareServer.freePort(from: 14775)
+        let network = Process()                                     // the way to the bucket, taken away below
+        network.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        network.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/slow-relay.py").path, "\(port)", "\(Self.port)"]
+        network.standardInput = Pipe()
+        try network.run()
+        defer { if network.isRunning { network.terminate() } }
+        sleep(1)
+        var drive = Drive(name: "offline", namespace: "tester", bucket: "leftoverbucket", cacheLimitGB: 1,
+                          endpoint: "http://127.0.0.1:\(port)")
+        drive.backup = BackupImage(imageName: "None.sparsebundle", volumeName: "HDNone", sizeGB: 1)
+        let engine = try engine("offline", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        XCTAssertTrue(Shell.run("/bin/ps", ["-Axo", "command="]).output.split(separator: "\n")
+            .contains { $0.contains(engine.mountPoint.path) && $0.contains("--vfs-offline-wait 168h") })
+        let path = engine.mountPoint.appendingPathComponent("leftover.bin").path
+        network.terminate()
+        network.waitUntilExit()
+
+        let lock = NSLock()
+        var ended = false
+        Thread.detachNewThread {
+            let file = open(path, O_RDONLY)
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            _ = pread(file, &bytes, bytes.count, 0)
+            lock.withLock { ended = true }
+            if file >= 0 { close(file) }
+        }
+        sleep(20)
+        XCTAssertFalse(lock.withLock { ended }, "the read did not wait for the network")
+        let began = Date()
+        engine.stop()
+        let seconds = Date().timeIntervalSince(began)
+        print("a drive with a waiting read stopped after \(seconds) s")
+        XCTAssertLessThan(seconds, 60)
+        XCTAssertFalse(engine.isMounted)
+        wait("the read to end", seconds: 30) { lock.withLock { ended } }
+    }
+
+    /// On a slow connection the upload queue fills, and what Time Machine writes must slow down.
+    /// Held back inside rclone, a flush of the backup disk stood still until enough had uploaded, and
+    /// with it every call Samba made on that disk: "disk_free" took 178.70 s, the Mac dropped the
+    /// share and the backup failed (RESULT 26, 2026-12-27 19:33). The whole chain, with a real slow
+    /// upload: while a writer fills the queue and flushes, the share must keep answering.
+    func testShareAnswersWhileTheUploadQueueIsFull() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        let mebibyte: Int64 = 1_048_576, limit = 256 * mebibyte   // the app: 2.5 GB or more
+        let braked = ProcessInfo.processInfo.environment["HD_WITHOUT_BRAKE"] != "1"      // to see the failure
+        var drive = self.drive("fullqueue")
+        drive.backup = BackupImage(imageName: "Full.sparsebundle",
+                                   volumeName: "HDFull-\(UUID().uuidString.prefix(6))", sizeGB: 4)
+        let image = self.paths("fullqueue").imageURL(for: drive)!
+        let key = Keychain.generateRecoveryKey()
+        let engine = try engine("fullqueue", drive: drive)
+        engine.writeBacklogBytes = limit
+        engine.extraArguments = ["--bwlimit", "1M:off"]             // uploads only
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        try DiskImage.create(at: image, sizeGB: 4, volumeName: drive.backup!.volumeName, password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+
+        let port = ShareServer.freePort(from: 14495), password = ShareServer.generatePassword()
+        let logs = Self.work.appendingPathComponent("fullqueue-logs")
+        let server = try ShareServer(folder: volume.appendingPathComponent("TimeMachine"), port: port,
+                                     password: password, logs: logs)
+        server.slowOperationMilliseconds = 1000
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("fullqueue-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        let lock = NSLock()
+        var going = true, written: Int64 = 0, failures: [String] = [], most: Int64 = 0
+        var contents: [Int: Data] = [:]
+        let ended = DispatchSemaphore(value: 0)
+        let writer = Thread {                                   // like Time Machine's disk: 8 MB pieces, now and then a flush
+            var number = 0
+            while lock.withLock({ going }) {
+                let path = mount.appendingPathComponent("piece-\(number)").path
+                let piece = self.randomData(8)
+                let file = open(path, O_RDWR | O_CREAT, 0o600)
+                let count = file < 0 ? -1 : piece.withUnsafeBytes { write(file, $0.baseAddress, piece.count) }
+                let flushed = number % 5 == 4 ? fcntl(file, F_FULLFSYNC) : 0
+                if count != piece.count || flushed != 0 {
+                    lock.withLock { failures.append("piece \(number): \(String(cString: strerror(errno)))") }
+                } else { lock.withLock { written += Int64(count); contents[number] = piece } }
+                if file >= 0 { close(file) }
+                number += 1
+            }
+            ended.signal()
+        }
+        writer.start()
+        // The time the server itself needs to answer: a new sign-in is served by its own process, so
+        // ask on the Mac's connection, for names it cannot have cached.
+        var slowest = 0.0, asked = 0, lowest = Double.infinity
+        let end = Date().addingTimeInterval(180)
+        while Date() < end {
+            if let unsent = engine.uploadStatus()?.unsentBytes {
+                most = max(most, unsent)
+                if braked, let rate = server.hold(unsentBytes: unsent, limitBytes: limit) { lowest = min(lowest, rate) }
+            }
+            let began = Date()
+            var info = stat()
+            _ = stat(mount.appendingPathComponent("none-\(asked)").path, &info)
+            slowest = max(slowest, Date().timeIntervalSince(began)); asked += 1
+            usleep(500_000)
+        }
+        lock.withLock { going = false }
+        XCTAssertEqual(ended.wait(timeout: .now() + 240), .success, "the writer never came back")
+        let log = (try? FileManager.default.contentsOfDirectory(at: logs, includingPropertiesForKeys: nil))?
+            .filter { $0.lastPathComponent.hasPrefix("log") }
+            .compactMap { try? String(contentsOf: $0, encoding: .isoLatin1) }.joined() ?? ""
+        let calls = log.matches(of: #/VFS call "(\w+)" took unexpectedly long \(([\d.]+) seconds\)/#)
+            .map { (String($0.1), Double($0.2) ?? 0) }.sorted { $0.1 > $1.1 }
+        print("full queue: \(written / mebibyte) MiB written, most unsent \(most / mebibyte) MiB, lowest speed set \(lowest), slowest answer \(slowest) s of \(asked), slowest calls \(calls.prefix(4)), failures \(failures.prefix(3))")
+        XCTAssertFalse(log.contains("bad message_id"), "Samba refused a request and closed the connection")
+        XCTAssertEqual(failures, [])
+        // The relay lets other requests overtake writes: all that was written must still be right,
+        // through the share and on the backup disk under it.
+        for (number, piece) in contents {
+            XCTAssertTrue((try? Data(contentsOf: mount.appendingPathComponent("piece-\(number)"))) == piece, "piece \(number) through the share")
+            XCTAssertTrue((try? Data(contentsOf: volume.appendingPathComponent("TimeMachine/piece-\(number)"))) == piece, "piece \(number) on the disk")
+        }
+        XCTAssertGreaterThan(most, limit / 2, "the queue never filled, so nothing was tested")
+        XCTAssertLessThan(slowest, 20, "the share stood still; the Mac drops it after about 45 s")
+        XCTAssertLessThan(calls.first?.1 ?? 0, 20, "a call on the backup disk stood still")
+    }
+
     func testBackupShareAddressAndPasswordAreSafeInAnAddress() {
         XCTAssertEqual(ShareServer.shareName(port: 4455), "hd4455")
         let password = ShareServer.generatePassword()
@@ -1419,6 +1979,52 @@ final class CoreTests: XCTestCase {
         let began = Date()
         XCTAssertTrue(TimeMachine.letGo(port: 14999, share: "hd14999", patience: 30))
         XCTAssertLessThan(Date().timeIntervalSince(began), 5)
+    }
+
+    /// Time Machine can quit and leave its disk open on the share (see the test of held writes). Then
+    /// nobody will ever close it: quitting waited the whole 120 s, and the share was taken away under
+    /// the open disk. The app must close the disk itself, then the share.
+    func testADiskLeftOpenOnTheShareIsClosed() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        XCTAssertFalse(TimeMachine.progress().running, "a backup is running; this test would stop it")
+        let port = ShareServer.freePort(from: 14735), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: Self.work.appendingPathComponent("leftopen-folder"), port: port, password: password)
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("leftopen-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+        let image = mount.appendingPathComponent("Left.sparsebundle"), key = Keychain.generateRecoveryKey()
+        try DiskImage.create(at: image, sizeGB: 1, volumeName: "HDLeft-\(UUID().uuidString.prefix(6))", password: key)
+        let volume = try DiskImage.attach(image, password: key, hidden: true)
+        defer { try? DiskImage.detach(volume, force: true) }
+        let data = randomData(20)
+        try data.write(to: volume.appendingPathComponent("last.bin"))
+
+        XCTAssertTrue(TimeMachine.shareIsMounted(port: port, share: server.share))
+        let began = Date()
+        var said: [String] = []
+        XCTAssertTrue(TimeMachine.letGo(port: port, share: server.share) { said.append($0) }, "\(said)")
+        print("left open: closed after \(Date().timeIntervalSince(began)) s, \(said)")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 90)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: volume.path), "the disk is still open")
+        XCTAssertFalse(TimeMachine.shareIsMounted(port: port, share: server.share))
+
+        let again = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(again.succeeded, again.error)
+        let reopened = try DiskImage.attach(image, password: key, hidden: true)
+        XCTAssertEqual(try Data(contentsOf: reopened.appendingPathComponent("last.bin")), data)
+        try DiskImage.detach(reopened)
+    }
+
+    func testStoppingIsReadFromTimeMachinesStatus() {
+        XCTAssertTrue(TimeMachine.isStopping(in: "    BackupPhase = Stopping;\n    Running = 1;"))
+        XCTAssertFalse(TimeMachine.isStopping(in: "    BackupPhase = Copying;\n    Running = 1;"))
+        XCTAssertFalse(TimeMachine.isStopping(in: "    Running = 0;"))
     }
 
     // MARK: - Folders: one drive per folder of a bucket

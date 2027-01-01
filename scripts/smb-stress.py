@@ -11,6 +11,9 @@ see whether the Mac's connection to it breaks as in the backup failures of 2026-
 The share has the app's limits (128 credits, 1 MB writes), with which stalls of 6.5, 9 and 20 s gave
 no error on 2026-12-20; for the failure add --option 'smb2 max credits = 8192' --option 'smb2 max write = 8388608'
 (6.5 s stalls every 12 s: "ignore NBT" and a replaced connection in each of three runs).
+The share also has the app's receive buffer of 7 MB (9 s stalls every 16 s, 90 s: no error in 5 runs on
+2026-12-25); for the failure of that day add --option 'socket options = TCP_NODELAY SO_RCVBUF=1277120'
+(the size macOS gave the live share; the connection broke in 3 of 5 runs).
 Uses its own port (4555), a temporary folder (about 0.6 GB) and a throwaway password; removes all of it.
 """
 import argparse
@@ -74,6 +77,7 @@ with open(f"{d}/smb.conf", "w") as f:
   server min protocol = SMB3
   smb2 max credits = 128
   smb2 max write = 1048576
+  socket options = TCP_NODELAY SO_RCVBUF=7340032
   vfs objects = catia fruit streams_xattr
   fruit:metadata = stream
   fruit:model = MacSamba
@@ -118,6 +122,22 @@ def serving():
     return {int(p) for p, c in re.findall(r"p(\d+)\nc(\S+)", out) if "smbd" in c or "samba" in c}
 
 
+def difference(got, want):
+    """How data read differs from the data written there: a short read, zeros or other bytes, and where."""
+    if got == want:
+        return "right"
+    if want.startswith(got):
+        return f"short: {len(got)} of {len(want)} bytes"
+    off = [k for k in range(0, len(want), 4096) if got[k:k + 4096] != want[k:k + 4096]]
+    zeros = sum(not any(got[k:k + 4096]) for k in off)
+    return f"{len(got)} of {len(want)} bytes, {len(off)} pages differ ({zeros} zero), first at +{off[0]}, last at +{off[-1]}"
+
+
+def stored(path, at, n):
+    with open(f"{share}/{os.path.basename(path)}", "rb") as f:
+        return os.pread(f.fileno(), n, at)
+
+
 def writer(i):
     rng = random.Random(i)
     text = base64.b64encode(os.urandom(6 << 20))        # 8 MiB of printable text
@@ -133,8 +153,12 @@ def writer(i):
                     os.pwrite(fd, text[at:at + n], at)
                     done[i] += n
                 os.fsync(fd)
-                if os.pread(fd, n, at) != text[at:at + n]:
+                got = os.pread(fd, n, at)
+                if got != text[at:at + n]:
                     errors.append((time.time(), i, "read back differs"))
+                    say(f"read back differs: {path} at {at}, {difference(got, text[at:at + n])};",
+                        "again, same handle:", difference(os.pread(fd, n, at), text[at:at + n]) + ";",
+                        "in the shared folder:", difference(stored(path, at, n), text[at:at + n]))
             finally:
                 os.close(fd)
         except OSError as e:

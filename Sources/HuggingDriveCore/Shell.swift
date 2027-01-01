@@ -28,12 +28,20 @@ public enum Shell {
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         var outData = Data(), errData = Data()
         let group = DispatchGroup()
+        // Not `waitUntilExit`: on the main thread it runs the app's other work while it waits. The window
+        // was drawn again in the middle of its own layout, and the app most likely crashed of that
+        // (2026-12-24 16:28 and 2026-12-31 04:52).
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         do { try process.run() } catch {
             return ShellResult(status: -1, output: "", error: "\(error.localizedDescription)")
         }
         // Both streams are read as they come, so `onLine` sees each line while the tool runs
         // (a build's progress); lines from the two streams are handed over one at a time.
+        // A last line without an end is handed over when both streams have ended: a stream that ends
+        // says nothing about whole lines of the other that are still on their way.
         let lines = DispatchQueue(label: "Shell.run.lines")
+        var unfinished: [String] = []
         func read(_ handle: FileHandle, into store: @escaping (Data) -> Void) {
             group.enter()
             DispatchQueue.global().async {
@@ -50,9 +58,9 @@ public enum Shell {
                         lines.sync { onLine(line) }
                     }
                 }
-                if let onLine, !pending.isEmpty {
+                if onLine != nil, !pending.isEmpty {
                     let line = String(decoding: pending, as: UTF8.self)
-                    lines.sync { onLine(line) }
+                    lines.sync { unfinished.append(line) }
                 }
                 store(all)
                 group.leave()
@@ -75,8 +83,9 @@ public enum Shell {
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
-        process.waitUntilExit()
+        ended.wait()
         group.wait()
+        if let onLine { lines.sync { unfinished.forEach(onLine) } }
         return ShellResult(status: process.terminationStatus,
                            output: String(decoding: outData, as: UTF8.self),
                            error: String(decoding: errData, as: UTF8.self))

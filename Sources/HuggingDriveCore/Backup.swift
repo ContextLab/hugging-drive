@@ -49,6 +49,21 @@ public enum DiskImage {
         }
     }
 
+    /// The whole-disk devices of all images attached from under `folder`.
+    static func devices(ofImagesUnder folder: String) -> [String] {
+        let result = Shell.run(hdiutil, ["info", "-plist"])
+        guard let plist = try? PropertyListSerialization.propertyList(
+                from: Data(result.output.utf8), format: nil) as? [String: Any],
+              let images = plist["images"] as? [[String: Any]] else { return [] }
+        let folder = URL(fileURLWithPath: folder).resolvingSymlinksInPath().path + "/"
+        return images.compactMap { image in
+            guard let path = image["image-path"] as? String,
+                  URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix(folder),
+                  let entities = image["system-entities"] as? [[String: Any]] else { return nil }
+            return entities.compactMap { $0["dev-entry"] as? String }.min { ($0.count, $0) < ($1.count, $1) }
+        }
+    }
+
     /// Detach what is left of the image at `url` when its volume is gone: an image whose
     /// storage vanished under it (rclone killed, 2026-12-15 08:36) loses its volume but stays
     /// listed as attached. Returns how many were detached.
@@ -235,6 +250,15 @@ public enum TimeMachine {
         destinationID(in: Shell.run(tmutil, ["destinationinfo"], timeout: tmutilTimeout).output, port: port, share: share)
     }
 
+    /// Whether the running backup goes to this app's share. `known` is the share's destination ID as
+    /// found earlier; Time Machine is asked only when that does not settle it. With the backup disk
+    /// stuck `tmutil destinationinfo` did not answer within its minute, so with 14 GB free, falling to
+    /// 7, no pause took hold: "stop skipped: ... ours none" (2026-12-31 15:55-15:57).
+    public static func isOurs(running: String?, known: String?, ask: () -> String?) -> Bool {
+        guard let running else { return false }
+        return running == known || running == ask()
+    }
+
     public static func destinationID(in info: String, port: Int, share: String) -> String? {
         var hit = false
         for line in info.split(separator: "\n") {
@@ -272,26 +296,77 @@ public enum TimeMachine {
     public static func startBackup() { Shell.run(tmutil, ["startbackup", "--auto"], timeout: tmutilTimeout) }
     public static func stopBackup() { Shell.run(tmutil, ["stopbackup"], timeout: tmutilTimeout) }
 
+    /// Whether a backup is being stopped.
+    public static func isStopping() -> Bool { isStopping(in: Shell.run(tmutil, ["status"], timeout: tmutilTimeout).output) }
+    static func isStopping(in status: String) -> Bool { status.contains("BackupPhase = Stopping;") }
+
     /// Whether macOS has this app's share mounted, which it does only while Time Machine is
     /// using it.
     public static func shareIsMounted(port: Int, share: String) -> Bool {
         Shell.run("/sbin/mount", [], timeout: 10).output.contains("@127.0.0.1:\(port)/\(share) on ")
     }
 
+    /// Where macOS has this app's share mounted.
+    static func mountPoint(port: Int, share: String) -> String? {
+        for line in Shell.run("/sbin/mount", [], timeout: 10).output.split(separator: "\n") {
+            guard let start = line.range(of: "@127.0.0.1:\(port)/\(share) on "),
+                  let end = line.range(of: " (", options: .backwards) else { continue }
+            return String(line[start.upperBound..<end.lowerBound])
+        }
+        return nil
+    }
+
     /// Before the share or the disk under it is taken away: stop a backup that is using it
     /// and wait for Time Machine to close its image and unmount the share. Taking them away
     /// while Time Machine is writing damages its backup beyond repair (seen 2026-12-08).
-    /// Returns whether Time Machine has let go.
+    /// macOS gives Time Machine 60 s to stop; when that is not enough it quits and leaves both open
+    /// (2026-12-28 06:35:21), and nobody else closes them. Then they are closed here.
+    /// `say` is told what was found, for the log. Returns whether the share is free.
     @discardableResult
-    public static func letGo(port: Int, share: String, patience: TimeInterval = 120) -> Bool {
+    public static func letGo(port: Int, share: String, patience: TimeInterval = 120,
+                             say: (String) -> Void = { _ in }) -> Bool {
         guard shareIsMounted(port: port, share: share) else { return true }
+        let before = processID()
         stopBackup()
-        let deadline = Date().addingTimeInterval(patience)
-        while Date() < deadline {
+        let began = Date()
+        var idleSince: Date?
+        while Date().timeIntervalSince(began) < patience {
             if !shareIsMounted(port: port, share: share) { return true }
+            if progress().running { idleSince = nil } else {
+                let since = idleSince ?? Date()
+                idleSince = since
+                // After a stop it needs up to about 30 s more to close its disk, if it is still there.
+                let quit = before != nil && processID() != before
+                if Date().timeIntervalSince(since) >= (quit ? 5 : 45) {
+                    let waited = Int(Date().timeIntervalSince(began))
+                    say("Time Machine \(quit ? "quit" : "is idle") and left its disk open; closing it after \(waited) s")
+                    let closed = closeLeftOpen(port: port, share: share, say: say)
+                    say(closed ? "closed" : "could not close it")
+                    return closed
+                }
+            }
             usleep(500_000)
         }
+        say("Time Machine did not let go within \(Int(patience)) s")
         return false
+    }
+
+    private static func processID() -> String? {
+        let found = Shell.run("/usr/bin/pgrep", ["-x", "backupd"], timeout: 10).output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return found.isEmpty ? nil : found
+    }
+
+    /// Eject the disks opened from images on the share, which writes out what is left, then unmount
+    /// the share. Never by force: an open file means somebody still uses it.
+    private static func closeLeftOpen(port: Int, share: String, say: (String) -> Void) -> Bool {
+        guard let mount = mountPoint(port: port, share: share) else { return true }
+        for device in DiskImage.devices(ofImagesUnder: mount) {
+            let result = Shell.run("/usr/bin/hdiutil", ["detach", device], timeout: 60)
+            if !result.succeeded { say("\(device): \(result.error.trimmingCharacters(in: .whitespacesAndNewlines))"); return false }
+        }
+        let result = Shell.run("/usr/sbin/diskutil", ["unmount", mount], timeout: 30)
+        if !result.succeeded { say("share: \((result.error + result.output).trimmingCharacters(in: .whitespacesAndNewlines))") }
+        return !shareIsMounted(port: port, share: share)
     }
 
     /// Run one tool as root and return what it printed. Uses Authorization Services, which

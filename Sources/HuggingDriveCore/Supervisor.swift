@@ -78,6 +78,18 @@ public enum BackupRetry {
         return last.addingTimeInterval(delay(afterRetries: retries))
     }
 
+    /// Whether a backup that failed should wait before it is started again because what is left
+    /// to send hardly leaves the Mac. Time Machine reads its disk from the bucket too, and gives
+    /// up when a read takes minutes; each new start then costs a disk check and loses the work in
+    /// progress (seven failures on 2026-12-24, with the Mac busy and a VPN on). While it waits,
+    /// uploads have the connection to themselves. After an hour it is tried all the same.
+    /// `bytesPerSecond` is nil while nothing leaves, or too little time has passed to tell.
+    public static func waitsForConnection(unsentBytes: Int64, bytesPerSecond: Double?, failedAt: Date,
+                                          now: Date = Date()) -> Bool {
+        unsentBytes >= 1_000_000_000 && (bytesPerSecond ?? 0) < 2_000_000
+            && now.timeIntervalSince(failedAt) < 3600
+    }
+
     /// Whether a backup the app stopped itself, to restart into an update, may be started again
     /// now. Time Machine's record is not asked whether that attempt failed: backupd can give a
     /// slow cancel up and exit without writing anything (2026-12-16 23:51), and the record then
@@ -133,6 +145,28 @@ public enum LocalSnapshots {
                                   backupRunning: Bool = false, backupStarting: Bool = false) -> Bool {
         guard !backupRunning, !backupStarting, freeBytes < thinBelowBytes, snapshots > 0 else { return false }
         return lastThinned.map { now.timeIntervalSince($0) >= thinInterval } ?? true
+    }
+
+    /// Whether the app must look at the snapshots before it asks for a backup. On 2026-12-31 21:01
+    /// a pause for low space ended as soon as 25 GB were free, before the look that comes once a
+    /// minute: the old snapshot stayed, and the next backup began with 25 GB instead of 60.
+    public static func looksBeforeStart(freeBytes: Int64, looked: Bool) -> Bool {
+        !looked && freeBytes < thinBelowBytes
+    }
+
+    /// Look once, and thin if that is right (`shouldThin`). True when it thinned. A backup that is
+    /// stopping still counts as running for some seconds: `waitForIdle` is how long to wait for its end.
+    public static func clear(freeBytes: Int64, cacheLimitBytes: Int64, lastThinned: Date?, now: Date = Date(),
+                             waitForIdle: TimeInterval = 0, running: () -> Bool, count: () -> Int,
+                             thin: (_ snapshots: Int, _ bytes: Int64) -> Void) -> Bool {
+        let deadline = Date().addingTimeInterval(waitForIdle)
+        var busy = running()
+        while busy && Date() < deadline { usleep(500_000); busy = running() }
+        let snapshots = busy ? 0 : count()
+        guard shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: lastThinned, now: now,
+                         backupRunning: busy) else { return false }
+        thin(snapshots, thinAmount(freeBytes: freeBytes, cacheLimitBytes: cacheLimitBytes))
+        return true
     }
 
     /// Ask macOS to free `bytes` by removing local snapshots, oldest first; no password needed.

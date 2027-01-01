@@ -15,11 +15,16 @@ final class AppModel: ObservableObject {
     @Published var preparingLeft: [String: TimeInterval] = [:]   // seconds, once there is a rate
     @Published var timeMachine = TimeMachineStatus()       // what Time Machine reports right now
     private var estimates: [String: RateEstimate] = [:]
+    private var stopping: Set<String> = []                // drives whose backup is being stopped for a pause
     private var destinations: [String: String] = [:]      // Time Machine's ID for each drive's share
     private var askingTimeMachine = false
     @Published var notes: [String: String] = [:]          // per-drive status line for trouble
     @Published var backupVolumes: [String: URL] = [:]     // attached backup disks
     @Published var images: [String: Bool] = [:]           // drives that hold a backup image
+    /// Drives whose share is in Time Machine, and drives with a saved recovery key. Both answers come from
+    /// running a tool, so they are looked up in the background, never while the window is drawn.
+    @Published var shareDestinations: Set<String> = []
+    @Published var withRecoveryKey: Set<String> = []
     private var looking: Set<String> = []
     private var reopening: Set<String> = []               // drives whose backup disk is being opened again
     private var lastReopen: [String: Date] = [:]
@@ -41,6 +46,8 @@ final class AppModel: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "lastUpdateCheck") }
     }
     @Published var retryAt: [String: Date] = [:]
+    /// Drives whose failed backup waits for a faster connection (`BackupRetry.waitsForConnection`).
+    @Published var slowConnection: Set<String> = []
     @Published var lastBackup: [String: Date] = [:]        // when Time Machine last finished a backup to the drive
     @Published var damaged: Set<String> = []              // Time Machine found the drive's backup damaged          // when a backup that did not finish goes again
     private var asked: Set<String> = []                   // drives someone (or the app) wants backed up now
@@ -58,6 +65,7 @@ final class AppModel: ObservableObject {
     private var lastSnapshotLook: Date?                   // listing snapshots runs tmutil: once a minute at most
     private var timer: Timer?
     private var lastRefit: [String: Date] = [:]
+    private var lowSince: Date?                           // when free space fell under the pause level
     private let loginItem: LoginItem
     private let firstSharePort: Int
 
@@ -221,8 +229,9 @@ final class AppModel: ObservableObject {
         let share = shares.removeValue(forKey: drive.id)
         states[drive.id] = .stopped
         uploads[drive.id] = nil
+        let log = paceLog
         Task.detached {
-            if let share { TimeMachine.letGo(port: share.port, share: share.account) }
+            if let share { Self.letGo(share, log: log) }
             share?.stop()
             if let volume { try? DiskImage.detach(volume) }
             engine?.stop()
@@ -250,7 +259,7 @@ final class AppModel: ObservableObject {
         movingCache = true
         cacheNote = nil
         defer { movingCache = false }
-        let paths = store.paths, keychain = store.keychain, all = drives
+        let paths = store.paths, keychain = store.keychain, all = drives, log = paceLog
         let pending = uploads.values.reduce(0) { $0 + $1.pending }
         let cached = uploads.values.reduce(Int64(0)) { $0 + $1.cacheBytes }
         let look = await Task.detached { (TimeMachine.progress().running, DiskGuard.freeBytes(at: paths.caches)) }.value
@@ -270,7 +279,7 @@ final class AppModel: ObservableObject {
                 // for drives that then cannot be stopped.
                 for part in parts {
                     if let share = part.share {
-                        guard TimeMachine.letGo(port: share.port, share: share.account) else {
+                        guard Self.letGo(share, log: log) else {
                             throw DriveError.command("Time Machine is still using the backup disk. Try again in a few minutes.")
                         }
                         share.stop()
@@ -292,11 +301,20 @@ final class AppModel: ObservableObject {
         for drive in running { mount(drive) }
     }
 
+    private var paceLog: URL { store.paths.logs.appendingPathComponent("backup-pace.log") }
+
+    /// Have Time Machine close its disk on the share before the share stops, at full speed.
+    @discardableResult
+    nonisolated private static func letGo(_ share: ShareServer, log: URL) -> Bool {
+        share.letPass(forGood: true)
+        return TimeMachine.letGo(port: share.port, share: share.account) { PaceLog.write(to: log, $0) }
+    }
+
     func unmountAll() {
         for drive in drives {
             // Order matters: Time Machine first, then the share, then the disk under it.
             if let share = shares.removeValue(forKey: drive.id) {
-                TimeMachine.letGo(port: share.port, share: share.account)
+                Self.letGo(share, log: paceLog)
                 share.stop()
             }
             if let volume = backupVolumes[drive.id] {
@@ -321,7 +339,7 @@ final class AppModel: ObservableObject {
             guard changes[id] == change else { return }    // the state moved on meanwhile
             states[id] = .mounted
             giveDriveIcon(to: mountPoint(drive))
-            if drive.backup != nil { attachBackup(drive, readOnly: false) }
+            if drive.backup != nil { attachBackup(drive, readOnly: Self.checkingBackup) }
         }
     }
 
@@ -374,13 +392,26 @@ final class AppModel: ObservableObject {
             lookForImage(drive)
             reopenBackupIfLost(drive)
             let caches = store.paths.caches
+            let share = shares[drive.id]
             // Each minute the cache limit is fitted again to the space free now (see refitCache).
-            let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= 60
+            // Sooner while space is short: the cache can give some back.
+            let short = (freeBytes ?? .max) < DiskGuard.cacheReserveBytes - 5_000_000_000
+            let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= (short ? 15 : 60)
             if refit { lastRefit[drive.id] = Date() }
+            let backupRunning = timeMachine.running
             Task.detached {
-                if refit { engine.refitCache() }
+                if refit { engine.refitCache(backupRunning: backupRunning) }
                 let status = engine.uploadStatus()
                 let free = DiskGuard.freeBytes(at: caches)
+                // On a slow connection the share takes data no faster than it uploads (see WriteBrake).
+                if let share, let unsent = status?.unsentBytes, let limitGB = engine.cacheFit?.limitGB {
+                    let limit = engine.writeBacklogBytes ?? DriveEngine.writeBacklog(limitGB: limitGB)
+                    // Not while a backup stops, whoever stopped it: Time Machine has 60 s for that.
+                    if share.hold(unsentBytes: unsent, limitBytes: limit, lowSpace: free < DiskGuard.pauseBelowFreeBytes) != nil,
+                       TimeMachine.isStopping() {
+                        share.letPass()
+                    }
+                }
                 let fit = engine.cacheFit
                 await MainActor.run {
                     if self.cacheFits[drive.id] != fit { self.cacheFits[drive.id] = fit }
@@ -424,6 +455,8 @@ final class AppModel: ObservableObject {
                 found[id] = TimeMachine.destinationID(port: port, share: ShareServer.shareName(port: port))
             }
             let ids = found
+            let joined = Set(shares.filter { TimeMachine.hasShareDestination(port: $0.1, share: ShareServer.shareName(port: $0.1)) }
+                .map(\.0))
             var records: [String: DestinationRecord] = [:]
             if let data = try? Data(contentsOf: DestinationRecord.preferences) {
                 for (id, destination) in ids {
@@ -432,7 +465,8 @@ final class AppModel: ObservableObject {
             }
             let read = records
             await MainActor.run {
-                self.timeMachine = status
+                if self.timeMachine != status { self.timeMachine = status }
+                if self.shareDestinations != joined { self.shareDestinations = joined }
                 self.lastRecords = read
                 self.destinations = ids
                 self.askingTimeMachine = false
@@ -455,16 +489,28 @@ final class AppModel: ObservableObject {
         update(drive)
     }
 
+    /// Opened with `--check-backup`: the backup disk is opened read-only and not shared, so neither
+    /// Time Machine nor the app can write to it while scripts/verify-backup-volume.sh reads it.
+    private static let checkingBackup = CommandLine.arguments.contains("--check-backup")
+
     /// Start a backup to this drive once it can work: its share must take connections (it starts
     /// only after the backup disk is open; Time Machine was refused at 04:42 on 2026-12-10), and
     /// the image is read through first so a cold cache does not make Time Machine give up on it.
-    func startBackup(_ drive: Drive, reason: String) {
+    func startBackup(_ drive: Drive, reason: String, looked: Bool = false) {
+        guard !Self.checkingBackup else { return }
         guard let port = drive.backup?.sharePort, !starting.contains(drive.id) else { return }
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
         // The purge would remove the snapshot the new backup works from (see BackupRetry.next).
         if thinning {
             startAfterThinning[drive.id] = reason
             PaceLog.write(to: log, "start backup (\(reason)) waits: local snapshots are being thinned")
+            return
+        }
+        // Each backup begins with the room back that the last one's snapshot held.
+        if LocalSnapshots.looksBeforeStart(freeBytes: DiskGuard.freeBytes(at: store.paths.caches), looked: looked) {
+            startAfterThinning[drive.id] = reason
+            PaceLog.write(to: log, "start backup (\(reason)) waits: looking at the local snapshots first")
+            thinSnapshotsIfLow(freeBytes: DiskGuard.freeBytes(at: store.paths.caches), beforeStart: true)
             return
         }
         PaceLog.write(to: log, BackupStartLog.line(reason: reason, record: lastRecords[drive.id], now: Date()))
@@ -501,6 +547,7 @@ final class AppModel: ObservableObject {
                 if status.phase == "Copying" { retries[id] = 0 }
             }
             retryAt[id] = nil
+            slowConnection.remove(id)
             return
         }
         // A backup stopped by the restart into an update goes on once its disk is served again,
@@ -529,6 +576,16 @@ final class AppModel: ObservableObject {
         // A start takes a moment to show up in Time Machine's record: do not start twice.
         let next = max(at, (lastStart[id] ?? .distantPast).addingTimeInterval(BackupRetry.delays[0]))
         retryAt[id] = next
+        if Date() >= next, let status = uploads[id], let failedAt = seenRunning[id] ?? record.attempts.last,
+           BackupRetry.waitsForConnection(unsentBytes: status.unsentBytes, bytesPerSecond: status.bytesPerSecond,
+                                          failedAt: failedAt) {
+            if slowConnection.insert(id).inserted {
+                PaceLog.write(to: store.paths.logs.appendingPathComponent("backup-pace.log"),
+                              "next backup waits for the connection: \(status.unsentBytes / 1_000_000) MB unsent, \(Int((status.bytesPerSecond ?? 0) / 1000)) kB/s")
+            }
+            return
+        }
+        slowConnection.remove(id)
         if Date() >= next {
             retries[id, default: 0] += 1
             startBackup(drive, reason: "retry \(retries[id] ?? 0)")
@@ -539,35 +596,35 @@ final class AppModel: ObservableObject {
     /// taken; under 100 GB free, ask macOS to thin them, as it would itself only much later.
     /// Never while a Time Machine backup runs (any destination): thinning removes the oldest
     /// snapshots, and one of them can be that backup's reference snapshot (`LocalSnapshots`).
-    private func thinSnapshotsIfLow(freeBytes: Int64) {
-        guard !thinning, starting.isEmpty, drives.contains(where: { $0.backup != nil }),
-              freeBytes < LocalSnapshots.thinBelowBytes,
-              Date().timeIntervalSince(lastSnapshotLook ?? .distantPast) >= 60 else { return }
+    private func thinSnapshotsIfLow(freeBytes: Int64, beforeStart: Bool = false) {
+        guard !thinning, beforeStart || (starting.isEmpty && freeBytes < LocalSnapshots.thinBelowBytes
+                  && Date().timeIntervalSince(lastSnapshotLook ?? .distantPast) >= 60),
+              drives.contains(where: { $0.backup != nil }) else { return }
         thinning = true
         lastSnapshotLook = Date()
         let last = lastThinned
-        let wanted = LocalSnapshots.thinAmount(
-            freeBytes: freeBytes,
-            cacheLimitBytes: Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000)
+        let limit = Int64(drives.map(\.cacheLimitGB).max() ?? Drive.defaultCacheLimitGB) * 1_000_000_000
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
         Task.detached {
             let now = Date()
             // Asked right before thinning, not from the last refresh: a backup may have just started.
-            let running = TimeMachine.progress().running
-            let snapshots = running ? 0 : LocalSnapshots.current().count
-            let thin = LocalSnapshots.shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: last, now: now,
-                                                 backupRunning: running)
-            if thin {
-                PaceLog.write(to: log, "thinning local snapshots: \(snapshots) present, free \(freeBytes / 1_000_000_000) GB, asking for \(wanted / 1_000_000_000) GB")
-                LocalSnapshots.thin(bytes: wanted)
-                PaceLog.write(to: log, "thinning ended")
-            }
+            let thinned = LocalSnapshots.clear(
+                freeBytes: freeBytes, cacheLimitBytes: limit, lastThinned: last, now: now,
+                waitForIdle: beforeStart ? 60 : 0,
+                running: { TimeMachine.progress().running }, count: { LocalSnapshots.current().count },
+                thin: { snapshots, bytes in
+                    PaceLog.write(to: log, "thinning local snapshots: \(snapshots) present, free \(freeBytes / 1_000_000_000) GB, asking for \(bytes / 1_000_000_000) GB")
+                    let done = LocalSnapshots.thin(bytes: bytes)
+                    PaceLog.write(to: log, done ? "thinning ended" : "thinning ended, tmutil reported a failure")
+                })
             await MainActor.run {
-                if thin { self.lastThinned = now }
+                if thinned { self.lastThinned = now }
                 self.thinning = false
                 let waiting = self.startAfterThinning
                 self.startAfterThinning = [:]
-                for drive in self.drives { if let reason = waiting[drive.id] { self.startBackup(drive, reason: reason) } }
+                for drive in self.drives {
+                    if let reason = waiting[drive.id] { self.startBackup(drive, reason: reason, looked: beforeStart || thinned) }
+                }
             }
         }
     }
@@ -588,8 +645,10 @@ final class AppModel: ObservableObject {
     private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64, limitBytes: Int64) {
         guard let port = drive.backup?.sharePort else { return }
         let share = ShareServer.shareName(port: port), id = drive.id
+        lowSince = freeBytes < DiskGuard.pauseBelowFreeBytes ? lowSince ?? Date() : nil
+        let lowFor = lowSince.map { Date().timeIntervalSince($0) } ?? 0
         let decision = DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
-                                      freeBytes: freeBytes, paused: pausedForUploads(id))
+                                      freeBytes: freeBytes, paused: pausedForUploads(id), lowFor: lowFor)
         // The pause did not stop backups at 13.8 GB free (2026-12-14 02:27) with nothing to say
         // why: write down each decision near the low-space levels, and what the stop found.
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
@@ -601,12 +660,17 @@ final class AppModel: ObservableObject {
         switch decision {
         case .pause:
             let note = freeBytes < DiskGuard.pauseBelowFreeBytes ? Self.lowSpaceNote : Self.pausedNote
+            // One stop at a time: this is decided every 3 s, and with the disk stuck each took a minute.
+            guard !stopping.contains(id) else { return }
+            stopping.insert(id)
+            let known = destinations[id]
             Task.detached {
+                defer { Task { @MainActor in self.stopping.remove(id) } }
                 // Stop only a backup to this drive; other destinations are not ours to hold up.
                 let running = TimeMachine.runningDestinationID()
-                let ours = TimeMachine.destinationID(port: port, share: share)
-                guard let running, running == ours else {
-                    PaceLog.write(to: log, "stop skipped: running \(running ?? "none"), ours \(ours ?? "none")")
+                guard TimeMachine.isOurs(running: running, known: known,
+                                         ask: { TimeMachine.destinationID(port: port, share: share) }) else {
+                    PaceLog.write(to: log, "stop skipped: running \(running ?? "none"), ours \(known ?? "not known")")
                     return
                 }
                 TimeMachine.stopBackup()
@@ -636,10 +700,12 @@ final class AppModel: ObservableObject {
     private func lookForImage(_ drive: Drive) {
         guard !looking.contains(drive.id) else { return }   // one question at a time per drive
         looking.insert(drive.id)
-        let path = imagePath(drive)
+        let path = imagePath(drive), store = store, hasKey = withRecoveryKey.contains(drive.id)
         Task.detached {
             let found = FileManager.default.fileExists(atPath: path)
+            let key = hasKey || store.recoveryKey(for: drive) != nil
             await MainActor.run {
+                if key, !self.withRecoveryKey.contains(drive.id) { self.withRecoveryKey.insert(drive.id) }
                 self.looking.remove(drive.id)
                 if self.images[drive.id] != found { self.images[drive.id] = found }
             }
@@ -647,16 +713,14 @@ final class AppModel: ObservableObject {
     }
 
     func recoveryKey(_ drive: Drive) -> String? { store.recoveryKey(for: drive) }
-    func isTimeMachineDestination(_ drive: Drive) -> Bool {
-        guard let port = drive.backup?.sharePort else { return false }
-        return TimeMachine.hasShareDestination(port: port, share: ShareServer.shareName(port: port))
-    }
+    func isTimeMachineDestination(_ drive: Drive) -> Bool { shareDestinations.contains(drive.id) }
 
     /// Start the share Time Machine backs up to, on the attached backup disk. The port is
     /// chosen once and kept, because it is part of the destination Time Machine remembers.
     /// Returns a message when it could not start.
     @discardableResult
     func startShare(_ drive: Drive, on volume: URL) async -> String? {
+        guard !Self.checkingBackup else { return "Backups are off while the backup disk is checked." }
         if shares[drive.id]?.isRunning == true { return nil }
         if shares[drive.id]?.programReplaced == true {
             PaceLog.write(to: store.paths.logs.appendingPathComponent("backup-pace.log"),
@@ -812,7 +876,7 @@ final class AppModel: ObservableObject {
                 self.backupVolumes[id] = nil
                 self.lastReopen[id] = Date()
                 self.reopening.remove(id)
-                self.attachBackup(drive, readOnly: false)
+                self.attachBackup(drive, readOnly: Self.checkingBackup)
             }
         }
     }

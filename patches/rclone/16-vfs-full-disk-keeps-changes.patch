@@ -1,0 +1,98 @@
+A changed file stays in the cache when its entry cannot be saved, and the uploader does not wait
+for itself.
+
+With the Mac's disk full (2026-12-30 12:03) the uploader opened files to download their missing
+parts, could not save their cache entries, and removed them. Removing a file cancels its upload and
+waits for that to end: the uploader waited for itself. All 8 uploads hung, every write waited for
+them, and the backup disk stood still until the Mac was restarted, long after the disk had room
+again. Had the wait ended, or had another program opened the file, the unsent changes would have
+been deleted. A changed file is no longer removed there: the open fails and the upload is tried again.
+
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index 2eaab09..7f551da 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -673,7 +673,12 @@ func (item *Item) open(o fs.Object) (err error) {
+ 
+ 	err = item._createFile(osPath)
+ 	if err != nil {
+-		item._remove("item.open failed on _createFile, remove cache data/metadata files")
++		// A changed file is not removed: the cache holds the only copy of
++		// the changes. Removing it would also cancel its upload and wait
++		// for that to end, for ever if this is the uploader (see fill).
++		if !item.info.Dirty {
++			item._remove("item.open failed on _createFile, remove cache data/metadata files")
++		}
+ 		item.fd = nil
+ 		item.opens--
+ 		return fmt.Errorf("vfs cache item: create cache file failed: %w", err)
+diff --git a/vfs/vfscache/item_test.go b/vfs/vfscache/item_test.go
+index c2918a8..69f2d02 100644
+--- a/vfs/vfscache/item_test.go
++++ b/vfs/vfscache/item_test.go
+@@ -453,6 +453,65 @@ func TestItemWriteWhileFilling(t *testing.T) {
+ 	item.mu.Unlock()
+ }
+ 
++// The uploader does not block for ever when it cannot save the cache
++// entry of the file it opens to download the missing parts, as when the
++// disk is full, and uploads the file once saving works again.
++func TestItemUploadWhileCacheCannotBeSaved(t *testing.T) {
++	if os.Getuid() == 0 {
++		t.Skip("folder permissions do not stop root")
++	}
++	r, c := newItemTestCacheWriteBack(t)
++	contents, obj, item := newFileLength(t, r, c, "existing", 2*fillStep)
++
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("FIRST"), 10)
++	require.NoError(t, err)
++
++	// The close saves the entry and queues the upload; from then on
++	// nothing can be saved.
++	require.NoError(t, item.Close(nil))
++	require.NoError(t, os.Chmod(c.saveRoot, 0500))
++	defer func() { _ = os.Chmod(c.saveRoot, 0700) }()
++	time.Sleep(time.Second)
++	assert.True(t, item.IsDirty(), "uploaded or dropped although nothing could be saved")
++
++	require.NoError(t, os.Chmod(c.saveRoot, 0700))
++	require.Eventually(t, func() bool { return !item.IsDirty() }, 60*time.Second, 10*time.Millisecond, "never uploaded")
++	checkObject(t, r, "existing", contents[:10]+"FIRST"+contents[15:])
++}
++
++// Opening a changed file that waits for its upload fails if its cache
++// entry cannot be saved, but the changes stay in the cache.
++func TestItemOpenChangedWhileCacheCannotBeSaved(t *testing.T) {
++	if os.Getuid() == 0 {
++		t.Skip("folder permissions do not stop root")
++	}
++	opt := vfscommon.Opt
++	opt.CachePollInterval = 0
++	opt.WriteBack = fs.Duration(time.Hour)
++	opt.HandleCaching = 0
++	r, c := newTestCacheOpt(t, opt)
++	contents, obj, item := newFileLength(t, r, c, "existing", 100)
++
++	require.NoError(t, item.Open(obj))
++	_, err := item.WriteAt([]byte("FIRST"), 10)
++	require.NoError(t, err)
++	require.NoError(t, item.Close(nil))
++
++	require.NoError(t, os.Chmod(c.saveRoot, 0500))
++	defer func() { _ = os.Chmod(c.saveRoot, 0700) }()
++	require.Error(t, item.Open(obj))
++	require.NoError(t, os.Chmod(c.saveRoot, 0700))
++
++	assert.True(t, item.IsDirty(), "the changes were dropped")
++	require.NoError(t, item.Open(obj))
++	buf := make([]byte, 100)
++	_, err = item.ReadAt(buf, 0)
++	require.NoError(t, err)
++	assert.Equal(t, contents[:10]+"FIRST"+contents[15:], string(buf))
++	require.NoError(t, item.Close(nil))
++}
++
+ // After a reload has uploaded a dirty item, the item has the object,
+ // although the virtual directory entry reload added does not.
+ func TestItemReloadThenObject(t *testing.T) {

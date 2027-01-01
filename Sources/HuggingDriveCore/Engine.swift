@@ -235,12 +235,12 @@ public final class DriveEngine {
     /// other use of the Mac took free space to 16.9 GB with 68 GB cached and a backup paused
     /// (2026-12-14 07:51); rclone's free-space limit instead emptied the whole cache (14:44).
     @discardableResult
-    public func refitCache() -> CacheFit? {
+    public func refitCache(backupRunning: Bool = false) -> CacheFit? {
         guard let counted = uploadStatus()?.cacheBytes else { return nil }
         let folder = paths.cache(for: drive)
         let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: folder),
                                      cachedBytes: DiskGuard.bytesOnDisk(in: Self.cachedFiles(in: folder)),
-                                     countedBytes: counted)
+                                     countedBytes: counted, inUseGB: backupRunning ? cacheFit?.limitGB : nil)
         // rclone reads a byte count slightly inexactly (see cacheLimitArgument), so not compared exactly.
         guard let set = setCacheLimit(bytes: fit.rcloneLimitBytes),
               abs(Double(set - fit.rcloneLimitBytes)) <= Double(fit.rcloneLimitBytes) * 0.001 else { return nil }
@@ -295,6 +295,14 @@ public final class DriveEngine {
 
     /// Seconds without a byte after which rclone gives a connection up (`--timeout`).
     static let silentConnectionSeconds = 15
+
+    /// A read of a backup disk waits for the network as long as it takes (a week): one that fails while
+    /// macOS mounts the disk makes it mount an older state and write on, as after a night asleep on
+    /// 2026-12-29. A drive used in Finder gives an error after rclone's 5 minutes instead
+    /// (patches/rclone/13 and 15).
+    static func offlineArguments(for drive: Drive) -> [String] {
+        drive.backup == nil ? [] : ["--vfs-offline-wait", "168h"]
+    }
 
     /// How long rclone trusts its list of a folder's files. By default it lists each folder again
     /// from the bucket every 5 minutes; for a backup drive that is ~100,000 pieces each time, many
@@ -454,6 +462,9 @@ public final class DriveEngine {
             // across an rclone restart.
             "--nfs-cache-type", "disk",
             "--vfs-write-back", "\(writeBackSeconds)s",
+            // The most uploads at once; rclone runs fewer on a slow connection or while a read
+            // waits for a download (patches/rclone/11-vfs-uploads-adapt.patch).
+            "--transfers", "8",
             "--cache-dir", paths.cache(for: drive).path,
             "--log-file", paths.log(for: drive).path, "--log-level", "INFO",
             // At INFO rclone logs every write it queues: 1 GB in the first day of a backup.
@@ -467,6 +478,7 @@ public final class DriveEngine {
             "--timeout", "\(Self.silentConnectionSeconds)s",
             "--rc", "--rc-addr", "127.0.0.1:\(controlPort)",
         ] + Self.listingArguments(for: drive)
+          + Self.offlineArguments(for: drive)
           + Self.backlogArguments(writeBacklogBytes ?? Self.writeBacklog(limitGB: fit.limitGB))
           + extraArguments
         var environment = Self.environment(for: drive, credentials: credentials)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # End-to-end kill test for the patched rclone, away from the real drive and bucket.
 #
-#   scripts/kill-integrity-test.sh RCLONE WORKDIR ROUNDS [kill|stop|force]
+#   scripts/kill-integrity-test.sh RCLONE WORKDIR ROUNDS [kill|stop|force|power]
 #
 # Serves a local folder (WORKDIR/remote) through `RCLONE nfsmount` with the cache in full
 # mode and the app's mount options; makes an APFS sparse bundle with 8 MiB bands on the mount;
@@ -19,6 +19,11 @@
 # force, mount unmounted with a 5 s limit then by force, rclone stopped last).
 # `force` is the same order without the two waits: the image and the mount are taken by force
 # at once, as the app does when its limits run out.
+# `power` is a power cut: nothing is told to stop, and what was only in memory is lost. The cache is
+# on a disk image of its own; everything is frozen (SIGSTOP), and the image file, the "bucket" and
+# the log are copied as they are. What macOS had not yet written to the cache's disk is missing in
+# the copy, as after a power cut. The round then goes on with the copies.
+# Not covered: a disk that loses what it had confirmed, or that writes in another order.
 # Prints one line per round and exits 1 at the first round that fails either check.
 # Touches only WORKDIR and the processes and mounts it made itself.
 set -u
@@ -26,6 +31,7 @@ rclone=$1; work=$2; rounds=$3; mode=${4:-kill}
 here="$(cd "$(dirname "$0")" && pwd)"
 remote=$work/remote; cache=$work/cache; mnt=$work/mnt; vol=$work/vol; log=$work/rclone.log
 mkdir -p "$remote" "$cache" "$mnt" "$vol"
+cachedisk=$work/cache.dmg; cachedev=""
 image=$mnt/kill.sparsebundle
 pid=""; dev=""; container=""; writer=""
 
@@ -44,11 +50,17 @@ start_rclone() {
 }
 drop_image() { [ -z "$dev" ] || hdiutil detach -force "$dev" >/dev/null 2>&1; dev=""; }
 drop_mount() { mount | grep -q " on $mnt (nfs" && umount -f "$mnt" >/dev/null 2>&1; }
+attach_cache() {
+    cachedev=$(hdiutil attach -nobrowse -noverify -noautofsck -owners on -mountpoint "$cache" "$cachedisk" 2>>"$work/hdiutil.log" | awk 'NR==1{print $1}')
+    [ -n "$cachedev" ]
+}
+drop_cache() { [ -z "$cachedev" ] || hdiutil detach -force "$cachedev" >/dev/null 2>&1; cachedev=""; }
 cleanup() {
     [ -z "$writer" ] || kill -9 "$writer" 2>/dev/null
     drop_image
     [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
     drop_mount
+    drop_cache
 }
 trap cleanup EXIT
 attach() {   # attach MODE... ; sets dev to the image's whole-disk device
@@ -61,6 +73,10 @@ attach() {   # attach MODE... ; sets dev to the image's whole-disk device
 }
 dirty() { python3 "$here/cache-dirty.py" "$cache" 2>/dev/null | wc -l | tr -d ' '; }
 
+if [ "$mode" = power ]; then
+    hdiutil create -size 6g -type UDIF -fs APFS -volname powercache "$cachedisk" >>"$work/hdiutil.log" 2>&1 \
+        && attach_cache || { echo "could not make the cache's disk"; exit 2; }
+fi
 start_rclone || exit 2
 perl -e 'alarm 300; exec @ARGV' hdiutil create -size 3g -type SPARSEBUNDLE -fs APFS -volname killtest \
     -imagekey sparse-band-size=16384 "$image" >>"$work/hdiutil.log" 2>&1 || { echo "could not create the image"; exit 2; }
@@ -85,6 +101,16 @@ while [ $round -lt "$rounds" ]; do
         if mount | grep -q " on $mnt (nfs"; then perl -e 'alarm 20; exec @ARGV' /sbin/umount -f "$mnt" >/dev/null 2>&1; how="$how forced-umount"; fi
         kill -TERM "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null
         killed="$killed (${how:- no force})"
+    elif [ "$mode" = power ]; then
+        kill -STOP "$writer" "$pid"; killed=$(date '+%H:%M:%S')
+        cp -c "$cachedisk" "$work/cut.dmg" && cp -cR "$remote" "$work/cut.remote" && cp "$work/files.log" "$work/cut.log" \
+            || { echo "round $round: could not copy"; exit 2; }
+        kill -9 "$writer" "$pid" 2>/dev/null
+        drop_image; drop_mount; drop_cache
+        mv "$cachedisk" "$work/old.dmg" && mv "$work/cut.dmg" "$cachedisk" && unlink "$work/old.dmg"
+        mv "$remote" "$work/old.remote.$round" && mv "$work/cut.remote" "$remote"
+        mv "$work/cut.log" "$work/files.log"
+        attach_cache || { echo "round $round: the cache's disk does not open after the cut"; exit 1; }
     else
         kill -9 "$pid"; killed=$(date '+%H:%M:%S')
         kill -9 "$writer" 2>/dev/null

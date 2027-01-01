@@ -42,6 +42,10 @@ public final class ShareServer {
     private let smbd: String
     private let pdbedit: String
     private var process: Process?
+    /// Samba itself listens on a private port; Time Machine's port is the relay's, which slows
+    /// what the Mac writes while the upload queue is long (see WriteBrake).
+    private var relay: ShareRelay?
+    public private(set) var privatePort: Int
 
     /// One share name per port, so two drives' logins never collide in the keychain.
     public static func shareName(port: Int) -> String { "hd\(port)" }
@@ -66,7 +70,7 @@ public final class ShareServer {
         guard let smbd = Self.smbdPath, let pdbedit = Shell.find("pdbedit") else {
             throw DriveError.command("Samba is not installed (brew install samba)")
         }
-        self.folder = folder; self.directory = directory; self.port = port
+        self.folder = folder; self.directory = directory; self.port = port; privatePort = port
         self.logs = logs ?? directory
         self.password = password; self.user = user; self.smbd = smbd; self.pdbedit = pdbedit
     }
@@ -80,12 +84,17 @@ public final class ShareServer {
     /// alone was not enough there.
     public static let maxCredits = 128
     public static let maxWriteBytes = 1_048_576
+    /// The receive buffer of a connection to the share. Left to itself, macOS sizes it by the speed
+    /// (1.3 MB on the live share, 4 MB at most), so the 8 MB above did not fit and the fault came
+    /// back on 2026-12-25 (05:39, 06:20). In smb-stress.py with 9 s stalls the connection broke in
+    /// 4 of 7 runs at 1.3 MB and in none of 5 at 7 MB (macOS allows 8 MB, its own share included).
+    public static let receiveBufferBytes = 7_340_032
 
     var configuration: String {
         let d = directory.path
         return """
         [global]
-          smb ports = \(port)
+          smb ports = \(privatePort)
           bind interfaces only = yes
           interfaces = lo0
           hosts allow = 127.0.0.1 ::1
@@ -106,6 +115,7 @@ public final class ShareServer {
           server min protocol = SMB3
           smb2 max credits = \(Self.maxCredits)
           smb2 max write = \(Self.maxWriteBytes)
+          socket options = TCP_NODELAY SO_RCVBUF=\(Self.receiveBufferBytes)
           vfs objects = catia fruit streams_xattr time_audit
           time_audit:timeout = \(slowOperationMilliseconds)
           fruit:metadata = stream
@@ -141,6 +151,7 @@ public final class ShareServer {
         try manager.createDirectory(at: logs, withIntermediateDirectories: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         let conf = directory.appendingPathComponent("smb.conf")
+        privatePort = Self.freePort(from: port < 45_000 ? port + 20_000 : port - 20_000)
         try configuration.write(to: conf, atomically: true, encoding: .utf8)
         try "\(user) = \(account)\n".write(to: directory.appendingPathComponent("usermap"), atomically: true, encoding: .utf8)
         let added = Shell.run(pdbedit, ["-s", conf.path, "-a", "-t", "-u", user], input: "\(password)\n\(password)\n")
@@ -162,14 +173,44 @@ public final class ShareServer {
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if !launch.isRunning { break }
-            if Self.listens(pid: launch.processIdentifier, port: port) { return }
+            if Self.listens(pid: launch.processIdentifier, port: privatePort) {
+                do {
+                    relay = try ShareRelay(port: port, target: privatePort, receiveBuffer: Self.receiveBufferBytes,
+                                           flush: { [folder] in Self.flushDisk(of: folder) })
+                } catch { stop(); throw error }
+                return
+            }
             usleep(200_000)
         }
         stop()
         throw DriveError.command("The backup share did not start. See \(logs.path).")
     }
 
+    /// Put everything already handed to the disk that `folder` is on, on that disk. For the backup disk
+    /// this asks rclone too: its image is on the drive, and the NFS server answers when it is stored.
+    static func flushDisk(of folder: URL) -> Bool {
+        let descriptor = Darwin.open(folder.path, O_RDONLY)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return fcntl(descriptor, F_FULLFSYNC) == 0
+    }
+
+    /// Slow what the Mac writes to the share to fit what waits to upload, against rclone's write
+    /// limit. Call every few seconds; returns the bytes a second allowed now, nil for no limit.
+    /// `lowSpace`: this Mac is short of space, so take as little as the connection stands.
+    @discardableResult
+    public func hold(unsentBytes: Int64, limitBytes: Int64, lowSpace: Bool = false) -> Double? {
+        relay?.hold(unsent: unsentBytes, limit: limitBytes, lowSpace: lowSpace)
+    }
+
+    /// Stop slowing the Mac: a backup is stopping, and Time Machine has 60 s for its last writes. They
+    /// go to the cache, which has room for them (`WriteBrake.slowestAt`). The next `hold` slows again,
+    /// unless `forGood`: the share is about to be stopped.
+    public func letPass(forGood: Bool = false) { relay?.letPass(forGood: forGood) }
+
     public func stop() {
+        relay?.stop()
+        relay = nil
         guard let process else { return }
         self.process = nil
         startedFrom = nil
@@ -187,12 +228,15 @@ public final class ShareServer {
     public static func stopLeftovers(port: Int, directory: URL? = nil) {
         let directory = directory ?? Self.directory(port: port)
         let conf = directory.appendingPathComponent("smb.conf").path
-        let listing = Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output
-        for line in listing.split(separator: "\n") where line.contains("smbd") && line.contains("-s \(conf) ") {
-            if let pid = Int32(line.split(separator: " ").first ?? "") { kill(pid, SIGTERM) }
+        // Its private port is not known here, so wait for the processes themselves to end.
+        func running() -> [Int32] {
+            Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output.split(separator: "\n")
+                .filter { $0.contains("smbd") && $0.contains("-s \(conf) ") }
+                .compactMap { Int32($0.split(separator: " ").first ?? "") }
         }
+        for pid in running() { kill(pid, SIGTERM) }
         let deadline = Date().addingTimeInterval(8)
-        while accepts(port: port) && Date() < deadline { usleep(200_000) }
+        while !running().isEmpty && Date() < deadline { usleep(200_000) }
     }
 
     /// True when the process `pid` itself is the one listening on `port`. A port that merely
