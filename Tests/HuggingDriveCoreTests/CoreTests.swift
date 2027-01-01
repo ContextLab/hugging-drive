@@ -1643,6 +1643,50 @@ final class CoreTests: XCTestCase {
         XCTAssertGreaterThan(seconds, 125, "the read did not wait, so this proves nothing")
     }
 
+    /// Opening a file, or asking about one, is several requests in one message, and Samba answers
+    /// nothing else while its own open waits. With the network slow one such open took 73 s, the Mac
+    /// heard nothing for 45 s, dropped the share, and the first full backup was lost in its last step
+    /// (RESULT 26, 2027-01-01 11:33:03). Here rclone stands still for 150 s before the file is opened.
+    func testAnOpenThroughTheShareWaitsForMinutes() throws {
+        try XCTSkipUnless(ShareServer.isInstalled, "Samba is not installed (brew install samba)")
+        var drive = self.drive("slowopen")
+        drive.bucket = "leftoverbucket"
+        let want = try Data(contentsOf: Self.work.appendingPathComponent("store/leftoverbucket/leftover.bin"))
+        let engine = try engine("slowopen", drive: drive)
+        engine.start()
+        wait("mount") { engine.state == .mounted }
+        defer { engine.stop() }
+        let port = ShareServer.freePort(from: 14775), password = ShareServer.generatePassword()
+        let server = try ShareServer(folder: engine.mountPoint, port: port, password: password,
+                                     logs: Self.work.appendingPathComponent("slowopen-logs"))
+        try server.start()
+        defer { server.stop() }
+        let mount = Self.work.appendingPathComponent("slowopen-mount")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let connected = Shell.run("/sbin/mount_smbfs", ["-o", "nobrowse",
+            "//\(server.account):\(password)@127.0.0.1:\(port)/\(server.share)", mount.path])
+        XCTAssertTrue(connected.succeeded, connected.error)
+        defer { Shell.run("/sbin/umount", ["-f", mount.path]) }
+
+        let rclone = try XCTUnwrap(Shell.run("/bin/ps", ["-Axo", "pid=,command="]).output.split(separator: "\n")
+            .first { $0.contains("nfsmount") && $0.contains(engine.mountPoint.path) }
+            .flatMap { Int32($0.split(separator: " ")[0]) })
+        XCTAssertEqual(kill(rclone, SIGSTOP), 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 150) { kill(rclone, SIGCONT) }
+        defer { kill(rclone, SIGCONT) }
+
+        let began = Date()
+        let file = open(mount.appendingPathComponent("leftover.bin").path, O_RDONLY)
+        let failure = file < 0 ? String(cString: strerror(errno)) : nil
+        let seconds = Date().timeIntervalSince(began)
+        print("an open while rclone stands still: \(seconds) s, \(failure ?? "no error")")
+        XCTAssertNil(failure, "the open failed after \(seconds) s")
+        guard file >= 0 else { return }
+        XCTAssertGreaterThan(seconds, 125, "the open did not wait, so this proves nothing")
+        let got = FileHandle(fileDescriptor: file, closeOnDealloc: true).readDataToEndOfFile()
+        XCTAssertTrue(got == want, "the file does not read back as it is in the bucket")
+    }
+
     /// A read of a backup drive waits for the network for as long as it is gone. It must not keep the
     /// app from quitting meanwhile, and a drive without a backup keeps rclone's shorter wait.
     func testABackupDriveStopsWhileAReadWaitsForTheNetwork() throws {

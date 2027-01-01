@@ -290,7 +290,9 @@ final class ShareRelay {
     /// that the request takes longer (an answer with status STATUS_PENDING, SMB2's own way, at which
     /// macOS starts its count again). The real answer must then be marked as belonging to that.
     /// Not for signed requests, whose answers cannot be marked without breaking the signature (this
-    /// share's are not signed), nor for several requests in one message.
+    /// share's are not signed). Of several requests in one message (macOS opens a file that way) the
+    /// first stands for all: Samba answers them together, and the Mac counts from the first. Left out,
+    /// an open that took 73 s cost a whole backup in its last step (2027-01-01 11:33:03).
     private final class Unanswered {
         private struct Request { var header: [UInt8], since: UInt64, told = false, asyncID: UInt64 }
         private let condition = NSCondition()
@@ -302,7 +304,7 @@ final class ShareRelay {
         private static let async: UInt64 = 2, signed: UInt64 = 8, pending: UInt64 = 0x103
 
         func asked(_ request: [UInt8]) {
-            guard isPlain(request, at: 4), number(request, 24, 4) == 0, Self.commands.contains(number(request, 16, 2)),
+            guard isPlain(request, at: 4), Self.commands.contains(number(request, 16, 2)),
                   number(request, 20, 4) & (Self.async | Self.signed) == 0 else { return }
             let id = number(request, 28, 8)
             condition.lock(); defer { condition.unlock() }
