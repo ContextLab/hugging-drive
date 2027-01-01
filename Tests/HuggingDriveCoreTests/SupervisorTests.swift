@@ -287,6 +287,28 @@ final class SupervisorTests: XCTestCase {
                                                  lastThinned: now.addingTimeInterval(-60), now: now, backupRunning: false))
     }
 
+    /// 2026-12-31 21:00: a pause for low space, Time Machine still stopping, 25 GB free 40 s later.
+    /// The app asked for the next backup at once and the old snapshot went on holding its space.
+    func testSnapshotsAreClearedBeforeABackupIsAskedForAgain() {
+        XCTAssertTrue(LocalSnapshots.looksBeforeStart(freeBytes: 25_600_000_000, looked: false))
+        XCTAssertFalse(LocalSnapshots.looksBeforeStart(freeBytes: 25_600_000_000, looked: true), "one look, then it starts")
+        XCTAssertFalse(LocalSnapshots.looksBeforeStart(freeBytes: 100_000_000_000, looked: false))
+
+        func clear(stoppingFor: TimeInterval, wait: TimeInterval, snapshots: Int = 1) -> [Int64] {
+            let end = Date().addingTimeInterval(stoppingFor)
+            var asked: [Int64] = []
+            let thinned = LocalSnapshots.clear(
+                freeBytes: 25_000_000_000, cacheLimitBytes: 50_000_000_000, lastThinned: nil, waitForIdle: wait,
+                running: { Date() < end }, count: { snapshots }, thin: { _, bytes in asked.append(bytes) })
+            XCTAssertEqual(thinned, !asked.isEmpty)
+            return asked
+        }
+        XCTAssertEqual(clear(stoppingFor: 1.5, wait: 10), [75_000_000_000], "waits for the backup to end, then thins once")
+        XCTAssertEqual(clear(stoppingFor: 30, wait: 1), [], "never while a backup runs")
+        XCTAssertEqual(clear(stoppingFor: 1.5, wait: 0), [], "the look once a minute does not wait")
+        XCTAssertEqual(clear(stoppingFor: 0, wait: 10, snapshots: 0), [])
+    }
+
     /// A real Time Machine-style image on a backup-disk folder: every piece is looked at.
     func testBackupImageIsReadThroughBeforeABackupStarts() throws {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory())

@@ -147,6 +147,28 @@ public enum LocalSnapshots {
         return lastThinned.map { now.timeIntervalSince($0) >= thinInterval } ?? true
     }
 
+    /// Whether the app must look at the snapshots before it asks for a backup. On 2026-12-31 21:01
+    /// a pause for low space ended as soon as 25 GB were free, before the look that comes once a
+    /// minute: the old snapshot stayed, and the next backup began with 25 GB instead of 60.
+    public static func looksBeforeStart(freeBytes: Int64, looked: Bool) -> Bool {
+        !looked && freeBytes < thinBelowBytes
+    }
+
+    /// Look once, and thin if that is right (`shouldThin`). True when it thinned. A backup that is
+    /// stopping still counts as running for some seconds: `waitForIdle` is how long to wait for its end.
+    public static func clear(freeBytes: Int64, cacheLimitBytes: Int64, lastThinned: Date?, now: Date = Date(),
+                             waitForIdle: TimeInterval = 0, running: () -> Bool, count: () -> Int,
+                             thin: (_ snapshots: Int, _ bytes: Int64) -> Void) -> Bool {
+        let deadline = Date().addingTimeInterval(waitForIdle)
+        var busy = running()
+        while busy && Date() < deadline { usleep(500_000); busy = running() }
+        let snapshots = busy ? 0 : count()
+        guard shouldThin(freeBytes: freeBytes, snapshots: snapshots, lastThinned: lastThinned, now: now,
+                         backupRunning: busy) else { return false }
+        thin(snapshots, thinAmount(freeBytes: freeBytes, cacheLimitBytes: cacheLimitBytes))
+        return true
+    }
+
     /// Ask macOS to free `bytes` by removing local snapshots, oldest first; no password needed.
     @discardableResult
     public static func thin(bytes: Int64) -> Bool {
