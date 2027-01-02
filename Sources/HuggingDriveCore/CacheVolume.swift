@@ -34,6 +34,13 @@ public struct CacheVolume: Codable, Equatable {
     /// waiting to upload are not.
     public static func inUse(root: URL) -> Bool { FileManager.default.fileExists(atPath: recordFile(root: root).path) }
 
+    /// Whether the volume has been made and the caches have yet to move to it: that needs no
+    /// administrator any more, so the app goes on with it by itself.
+    public static func begun(root: URL) -> Bool {
+        guard !inUse(root: root), let volume = read(pendingFile(root: root)) else { return false }
+        return info(volume.uuid) != nil
+    }
+
     static func read(_ file: URL) -> CacheVolume? {
         (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(CacheVolume.self, from: $0) }
     }
@@ -54,13 +61,13 @@ public struct CacheVolume: Codable, Equatable {
         return try? PropertyListSerialization.propertyList(from: Data(result.output.utf8), format: nil) as? [String: Any]
     }
 
-    /// How much to reserve: the drives' cache limits together, but never so much that this Mac
-    /// is left under what a paused backup waits for. nil when that leaves less than the smallest
-    /// cache: then the volume is made without a reserve.
+    /// How much to reserve: the smallest cache each drive works with, and no more. What is reserved
+    /// is lost to the rest of the Mac even while the cache is smaller, so a cache that gives up
+    /// files for a full disk would give nothing back. nil when reserving it would leave this Mac
+    /// under what a paused backup waits for: then the volume is made without a reserve.
     public static func reserveBytes(cacheLimitsGB: [Int], freeBytes: Int64) -> Int64? {
-        let wanted = Int64(cacheLimitsGB.reduce(0, +)) * 1_000_000_000
-        let reserve = min(wanted, freeBytes - DiskGuard.resumeFreeBytes)
-        return reserve >= Int64(DiskGuard.cacheFloorGB) * 1_000_000_000 ? reserve : nil
+        let wanted = Int64(cacheLimitsGB.reduce(0) { $0 + min($1, DiskGuard.cacheFloorGB) }) * 1_000_000_000
+        return wanted > 0 && freeBytes - wanted >= DiskGuard.resumeFreeBytes ? wanted : nil
     }
 
     /// Make the volume in `container` and mount it at its place under `root`; a volume left by a
@@ -90,11 +97,14 @@ public struct CacheVolume: Codable, Equatable {
         let text = """
         #!/bin/sh
         OUT=$(\(diskutil) apfs addVolume \(quoted(container)) APFS \(quoted(name)) -stdinpassphrase \\
-          \(reserveBytes.map { "-reserve \($0)b" } ?? "") -mountpoint \(quoted(place.path)) < \(quoted(secret.path)) 2>&1)
-        /bin/rm -f \(quoted(secret.path))
+          \(reserveBytes.map { "-reserve \($0)b" } ?? "") -nomount < \(quoted(secret.path)) 2>&1)
         VOLUME=$(printf '%s\\n' "$OUT" | /usr/bin/sed -n 's/.*Created new APFS Volume \\(disk[0-9]*s[0-9]*\\).*/\\1/p' | /usr/bin/head -1)
-        if [ -z "$VOLUME" ]; then printf '%s\\n' "$OUT"; echo "HD-MAKE-FAILED"; exit 0; fi
+        if [ -z "$VOLUME" ]; then /bin/rm -f \(quoted(secret.path)); printf '%s\\n' "$OUT"; echo "HD-MAKE-FAILED"; exit 0; fi
         undo() { cd /; \(diskutil) apfs deleteVolume "$VOLUME" >/dev/null 2>&1; echo "$1"; exit 0; }
+        # Made without mounting it, as macOS takes a mount place there only from root. It is then locked.
+        \(diskutil) apfs unlockVolume "$VOLUME" -stdinpassphrase -nomount < \(quoted(secret.path)) >/dev/null 2>&1
+        /bin/rm -f \(quoted(secret.path))
+        \(diskutil) mount nobrowse -mountPoint \(quoted(place.path)) "$VOLUME" >/dev/null 2>&1 || undo HD-MAKE-FAILED
         # Root changes the owner of the new volume's own top folder and of nothing else: its place is
         # in the user's folder, where a link could have been put, so look at what was entered.
         cd \(quoted(place.path)) && [ "$(/bin/df -P . | /usr/bin/awk 'NR==2 {print $1}')" = "/dev/$VOLUME" ] || undo HD-MAKE-FAILED
@@ -170,13 +180,13 @@ public struct CacheVolume: Codable, Equatable {
 
     /// Every regular file under `folder`, by path from there, with its length.
     static func lengths(in folder: URL) -> [String: Int] {
-        let base = folder.resolvingSymlinksInPath().path
-        guard let walk = FileManager.default.enumerator(at: URL(fileURLWithPath: base),
-                                                        includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return [:] }
+        // Asked by path, so the names come relative to `folder`: as URLs they begin with /var or
+        // /private/var, not the same way for the two folders compared.
+        guard let walk = FileManager.default.enumerator(atPath: folder.path) else { return [:] }
         var all: [String: Int] = [:]
-        for case let file as URL in walk {
-            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { continue }
-            all[String(file.path.dropFirst(base.count))] = values.fileSize ?? 0
+        for case let name as String in walk {
+            guard let attributes = walk.fileAttributes, attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+            all[name] = (attributes[.size] as? NSNumber)?.intValue ?? 0
         }
         return all
     }
@@ -197,9 +207,11 @@ public struct CacheVolume: Codable, Equatable {
             try? manager.removeItem(at: part)
             throw DriveError.command("The cache could not be copied to its volume: \(reason).")
         }
-        guard lengths(in: part) == lengths(in: old) else {
+        let copied = lengths(in: part), wanted = lengths(in: old)
+        guard copied == wanted else {
             try? manager.removeItem(at: part)
-            throw DriveError.command("The copy of the cache on its volume is not complete.")
+            let wrong = Set(wanted.keys).union(copied.keys).filter { wanted[$0] != copied[$0] }.sorted()
+            throw DriveError.command("The copy of the cache on its volume is not complete: \(wrong.count) of \(wanted.count) files differ, such as \(wrong.first ?? "").")
         }
         try manager.moveItem(at: part, to: new)
     }

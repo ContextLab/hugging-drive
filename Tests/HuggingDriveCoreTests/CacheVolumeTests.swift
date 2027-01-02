@@ -101,14 +101,42 @@ final class CacheVolumeTests: XCTestCase {
         XCTAssertTrue(volume.ensureMounted(root: paths.root, keychain: keychain))
         XCTAssertEqual(try String(contentsOf: place.appendingPathComponent("a.txt"), encoding: .utf8), "kept")
         XCTAssertEqual(try make(in: "none"), volume, "a setup that was cut short goes on with the same volume")
+        XCTAssertTrue(CacheVolume.begun(root: paths.root))
+        try volume.take([], paths: paths)
+        XCTAssertFalse(CacheVolume.begun(root: paths.root), "nothing is left to do once the caches are there")
     }
 
     func testReserveLeavesRoomOnTheMac() {
         let gb: Int64 = 1_000_000_000
-        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [50], freeBytes: 200 * gb), 50 * gb)
-        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [50, 20], freeBytes: 200 * gb), 70 * gb)
-        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [50], freeBytes: 60 * gb), 35 * gb)
+        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [50], freeBytes: 200 * gb), 10 * gb)
+        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [50, 20], freeBytes: 200 * gb), 20 * gb)
+        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [5], freeBytes: 60 * gb), 5 * gb)
+        XCTAssertEqual(CacheVolume.reserveBytes(cacheLimitsGB: [50], freeBytes: 35 * gb), 10 * gb)
         XCTAssertNil(CacheVolume.reserveBytes(cacheLimitsGB: [50], freeBytes: 30 * gb))
+    }
+
+    /// Another program takes 1 GB at a time from a nearly full disk while a backup runs. In the home
+    /// folder the limit holds, since the snapshot keeps what the cache gives up. On its own volume the
+    /// cache makes room, so free space stays above the pause level for longer.
+    func testCacheOnItsVolumeMakesRoomDuringABackup() {
+        let gb: Int64 = 1_000_000_000
+        func lowest(ownVolume: Bool, unsent: Int64) -> (free: Int64, limit: Int) {
+            var limit = 25, cached = 25 * gb, free = 28 * gb
+            for _ in 0..<12 {
+                free -= gb
+                limit = DiskGuard.fitCache(chosenGB: 50, freeBytes: free, cachedBytes: cached,
+                                           inUseGB: DiskGuard.heldGB(inUseGB: limit, unsentBytes: unsent, ownVolume: ownVolume)).limitGB
+                let kept = min(cached, Int64(limit) * gb)
+                if ownVolume { free += cached - kept }
+                cached = kept
+            }
+            return (free, limit)
+        }
+        XCTAssertLessThan(lowest(ownVolume: false, unsent: 4 * gb).free, DiskGuard.pauseBelowFreeBytes)
+        XCTAssertEqual(lowest(ownVolume: false, unsent: 4 * gb).limit, 25)
+        XCTAssertGreaterThanOrEqual(lowest(ownVolume: true, unsent: 4 * gb).free, DiskGuard.resumeFreeBytes)
+        // What waits to upload stays under the share of the limit at which a backup pauses.
+        XCTAssertEqual(lowest(ownVolume: true, unsent: 9 * gb).limit, 18)
     }
 
     func testDriveMovesToTheVolumeAndWaitsWhenTheVolumeIsGone() throws {

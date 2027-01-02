@@ -162,6 +162,14 @@ public enum DiskGuard {
                         countedBytes: countedBytes)
     }
 
+    /// The limit a running backup holds on to (`inUseGB` above). On a volume of its own the cache
+    /// gives space back at once, so there it may shrink, but not under twice what waits to upload:
+    /// that part cannot leave the cache, and a limit near it would stop every write.
+    public static func heldGB(inUseGB: Int?, unsentBytes: Int64, ownVolume: Bool) -> Int? {
+        guard let inUseGB, ownVolume else { return inUseGB }
+        return min(inUseGB, Int((max(0, unsentBytes) * 2 + 999_999_999) / 1_000_000_000))
+    }
+
     /// What the files under `folder` take on disk; 0 when it does not exist.
     public static func bytesOnDisk(in folder: URL) -> Int64 {
         let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey]
