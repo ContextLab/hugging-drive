@@ -8,6 +8,7 @@ public enum DriveState: Equatable {
     case connecting
     case mounted
     case reconnecting          // the mount stopped and is being brought back quietly
+    case waitingForCache       // its cache is on a volume that cannot be opened now
 
     public var label: String {
         switch self {
@@ -16,6 +17,7 @@ public enum DriveState: Equatable {
         case .connecting: return "Connecting"
         case .mounted: return "Mounted"
         case .reconnecting: return "Reconnecting"
+        case .waitingForCache: return "Waiting for its cache volume"
         }
     }
 }
@@ -78,6 +80,7 @@ public final class DriveEngine {
     public var extraArguments: [String] = []
 
     private let credentials: Credentials
+    private let keychain: Keychain
     private let rclone: String
     private let queue = DispatchQueue(label: "hugging-drive.engine")
     private let monitor = NWPathMonitor()
@@ -96,9 +99,11 @@ public final class DriveEngine {
     public var state: DriveState { queue.sync { _state } }
     public var mountPoint: URL { paths.mountPoint(for: drive) }
 
-    public init(drive: Drive, credentials: Credentials, paths: DrivePaths = .standard) throws {
+    public init(drive: Drive, credentials: Credentials, paths: DrivePaths = .standard,
+                keychain: Keychain = Keychain()) throws {
         guard let rclone = Shell.rclone else { throw DriveError.rcloneNotInstalled }
         self.drive = drive; self.credentials = credentials; self.paths = paths; self.rclone = rclone
+        self.keychain = keychain
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             self.online = path.status == .satisfied
@@ -231,11 +236,14 @@ public final class DriveEngine {
     /// (2026-12-14 07:51); rclone's free-space limit instead emptied the whole cache (14:44).
     @discardableResult
     public func refitCache(backupRunning: Bool = false) -> CacheFit? {
-        guard let counted = uploadStatus()?.cacheBytes else { return nil }
+        guard let status = uploadStatus() else { return nil }
+        let counted = status.cacheBytes
+        let held = DiskGuard.heldGB(inUseGB: backupRunning ? cacheFit?.limitGB : nil, unsentBytes: status.unsentBytes,
+                                    ownVolume: CacheVolume.inUse(root: paths.root))
         let folder = paths.cache(for: drive)
         let fit = DiskGuard.fitCache(chosenGB: drive.cacheLimitGB, freeBytes: DiskGuard.freeBytes(at: folder),
                                      cachedBytes: DiskGuard.bytesOnDisk(in: Self.cachedFiles(in: folder)),
-                                     countedBytes: counted, inUseGB: backupRunning ? cacheFit?.limitGB : nil)
+                                     countedBytes: counted, inUseGB: held)
         // rclone reads a byte count slightly inexactly (see cacheLimitArgument), so not compared exactly.
         guard let set = setCacheLimit(bytes: fit.rcloneLimitBytes),
               abs(Double(set - fit.rcloneLimitBytes)) <= Double(fit.rcloneLimitBytes) * 0.001 else { return nil }
@@ -404,6 +412,13 @@ public final class DriveEngine {
         guard online else { setState(.waitingForNetwork); return }
         setState(_state == .stopped ? .connecting : .reconnecting)
         forceUnmountIfStale()
+        // Never start without the volume its cache is on: files still waiting to upload are
+        // there, and rclone with an empty cache would show the bucket's older ones.
+        guard CacheVolume.ready(root: paths.root, keychain: keychain) else {
+            scheduleRetry()
+            setState(.waitingForCache)
+            return
+        }
         let manager = FileManager.default
         for directory in [mountPoint, paths.cache(for: drive), paths.logs] {
             try? manager.createDirectory(at: directory, withIntermediateDirectories: true)

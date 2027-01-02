@@ -16,7 +16,7 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "removebucket1", "removebucket2", "removebucket3"] {
+        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "movebucket", "removebucket1", "removebucket2", "removebucket3"] {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
@@ -617,5 +617,39 @@ final class AppFlowTests: XCTestCase {
         let restored = try XCTUnwrap(restorer.drives.first)
         await wait("restore mount") { restorer.state(restored) == .mounted }
         XCTAssertTrue(restorer.imageExists(restored))
+    }
+
+    /// The move waits for what is not uploaded yet, and says so when that takes too long.
+    @MainActor
+    func testCacheMoveWaitsForUploads() async throws {
+        try XCTSkipIf(TimeMachine.progress().running, "a Time Machine backup is running")
+        let model = model("move")
+        let problem = await model.addDrive(bucketText: "tester/movebucket", accessKey: "appkey",
+                                           secretKey: "appsecret12345", cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(problem)
+        let drive = try XCTUnwrap(model.drives.first)
+        await wait("mount") { model.state(drive) == .mounted }
+        let file = model.mountPoint(drive).appendingPathComponent("waits.bin", isDirectory: false)
+        try await Task.detached { try Data(count: 5_000_000).write(to: file) }.value
+        await wait("the file to be seen waiting") { (model.uploads[drive.id]?.pending ?? 0) > 0 }
+        let early = await model.waitToMoveCache(seconds: 0) { 500_000_000_000 }
+        XCTAssertTrue(early?.contains("not been uploaded") == true, early ?? "nothing in the way")
+        let late = await model.waitToMoveCache(seconds: 60) { 500_000_000_000 }
+        XCTAssertNil(late)
+        let stored = Self.work.appendingPathComponent("store/movebucket/waits.bin").path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stored))
+        let full = await model.waitToMoveCache(seconds: 0) { 20_000_000_000 }
+        XCTAssertTrue(full?.contains("free on this Mac") == true, full ?? "nothing in the way")
+    }
+
+    @MainActor
+    func testCacheMovesOnlyWhenNothingCanBeLostAndBothCopiesFit() {
+        let gb: Int64 = 1_000_000_000
+        let problem = { (running: Bool, pending: Int, free: Int64) in
+            AppModel.cacheMoveProblem(backupRunning: running, pending: pending, cachedBytes: 40 * gb, freeBytes: free) }
+        XCTAssertNil(problem(false, 0, 65 * gb))
+        XCTAssertTrue(problem(true, 0, 500 * gb)?.contains("backup is running") == true)
+        XCTAssertTrue(problem(false, 1, 500 * gb)?.contains("not been uploaded") == true)
+        XCTAssertTrue(problem(false, 0, 64 * gb)?.contains("65 GB") == true)
     }
 }

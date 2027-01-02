@@ -170,7 +170,7 @@ public enum TimeMachine {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
-        let secret = folder.appendingPathComponent("p"), script = folder.appendingPathComponent("add.sh")
+        let secret = folder.appendingPathComponent("p")
         FileManager.default.createFile(atPath: secret.path, contents: Data(password.utf8), attributes: [.posixPermissions: 0o600])
         let keychain = "/Library/Keychains/System.keychain"
         // The system programs that mount the share for a backup. Their place differs between
@@ -192,8 +192,8 @@ public enum TimeMachine {
           \(readers) \\
           -w "$P" \(keychain) 2>&1 || echo "HD-KEYCHAIN-FAILED"
         """
-        try text.write(to: script, atomically: true, encoding: .utf8)
-        let output = try runAsAdministrator("/bin/sh", [script.path])
+        // As text, not as a file another program could change while macOS asks for the password.
+        let output = try runAsAdministrator("/bin/sh", ["-c", text])
         if output.contains("HD-KEYCHAIN-FAILED") {
             throw DriveError.command("Time Machine's login for the backup share could not be saved.")
         }
@@ -207,11 +207,6 @@ public enum TimeMachine {
     /// Take the share off Time Machine's list and delete its login from the system keychain.
     /// macOS asks for an administrator password. The backups themselves are not touched.
     public static func removeShareDestination(user: String, port: Int, share: String) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hd-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let script = folder.appendingPathComponent("remove.sh")
         let text = """
         #!/bin/sh
         find() { \(tmutil) destinationinfo | /usr/bin/awk '/^URL/ {hit = index($0, "@127.0.0.1:\(port)/\(share)") > 0} /^ID/ {if (hit) print $3; hit = 0}'; }
@@ -232,8 +227,8 @@ public enum TimeMachine {
         done
         exit 0
         """
-        try text.write(to: script, atomically: true, encoding: .utf8)
-        let output = try runAsAdministrator("/bin/sh", [script.path])
+        // As text, not as a file another program could change while macOS asks for the password.
+        let output = try runAsAdministrator("/bin/sh", ["-c", text])
         if output.contains("Full Disk Access") { throw DriveError.command(needsFullDiskAccess) }
         if output.contains("HD-REMOVE-FAILED") {
             throw DriveError.command("Time Machine would not let go of the backup share. Try again in a minute.")

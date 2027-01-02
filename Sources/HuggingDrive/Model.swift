@@ -30,6 +30,11 @@ final class AppModel: ObservableObject {
     private var lastReopen: [String: Date] = [:]
     private var changes: [String: Int] = [:]              // counts state changes per drive
     @Published var busy: Set<String> = []                 // drives with a long action running
+    @Published var cacheOnVolume = false                  // the caches are on a volume of their own
+    @Published var movingCache = false                    // from the click until the drives are back
+    private var lastMoveTry: Date?
+    private var moveTries = 0                             // of `finishCacheMove`, since the app opened
+    @Published var cacheNote: String?
     @Published var selection: String?
     @Published var mountAtLogin = false
 
@@ -75,6 +80,7 @@ final class AppModel: ObservableObject {
         self.loginItem = loginItem
         self.endpoint = endpoint
         drives = store.load()
+        cacheOnVolume = CacheVolume.inUse(root: store.paths.root)
         selection = drives.first?.id
         mountAtLogin = loginItem.isEnabled
         // Backups stopped by a restart that finished an update go on by themselves.
@@ -207,7 +213,7 @@ final class AppModel: ObservableObject {
                 notes[drive.id] = "Keys missing. Remove this drive and add it again."
                 return
             }
-            guard let engine = try? DriveEngine(drive: drive, credentials: credentials, paths: store.paths) else {
+            guard let engine = try? DriveEngine(drive: drive, credentials: credentials, paths: store.paths, keychain: store.keychain) else {
                 notes[drive.id] = DriveError.rcloneNotInstalled.localizedDescription
                 return
             }
@@ -234,12 +240,116 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Why the caches cannot move to a volume of their own right now; nil when they can. The
+    /// drives are taken down for it, so not during a backup or with anything left to upload, and
+    /// both copies must fit for a while.
+    static func cacheMoveProblem(backupRunning: Bool, pending: Int, cachedBytes: Int64, freeBytes: Int64) -> String? {
+        if backupRunning { return "A Time Machine backup is running. Move the cache when it has ended." }
+        if pending > 0 { return "Some files have not been uploaded yet. Move the cache once they are." }
+        if freeBytes < cachedBytes + DiskGuard.resumeFreeBytes {
+            let need = ByteCountFormatter.string(fromByteCount: cachedBytes + DiskGuard.resumeFreeBytes, countStyle: .file)
+            return "Moving the cache needs \(need) free on this Mac for a few minutes."
+        }
+        return nil
+    }
+
+    /// Wait until the caches can move: backups to our drives are paused (see `pace`), none is started,
+    /// and the cache shrinks by itself on a full disk. What still stands in the way after `seconds`,
+    /// or nil.
+    func waitToMoveCache(seconds: TimeInterval, freeBytes: @escaping @Sendable () -> Int64) async -> String? {
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            let look = await Task.detached { (TimeMachine.progress().running, freeBytes()) }.value
+            // A drive that has not told yet what it has to upload counts as having something.
+            let pending = engines.keys.reduce(0) { $0 + (uploads[$1]?.pending ?? 1) }
+            let cached = uploads.values.reduce(Int64(0)) { $0 + $1.cacheBytes }
+            guard let problem = Self.cacheMoveProblem(backupRunning: look.0, pending: pending, cachedBytes: cached, freeBytes: look.1) else { return nil }
+            if Date() >= deadline { return problem }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    /// Put the drives' caches on an encrypted volume of their own (`CacheVolume`). macOS asks for
+    /// an administrator password at once, while someone is there to type it; the rest needs nobody.
+    /// Backups pause and what waits is uploaded; then the drives are unmounted for the move and come
+    /// back by themselves, also when it fails: then their caches are where they were.
+    func moveCacheToVolume() async {
+        guard !movingCache, !cacheOnVolume else { return }
+        movingCache = true
+        cacheNote = nil
+        defer { movingCache = false }
+        let paths = store.paths, keychain = store.keychain, all = drives, log = paceLog
+        do {
+            try await Task.detached {
+                guard let container = CacheVolume.container(of: paths.root) else { throw DriveError.command("This Mac's disk could not be identified.") }
+                let reserve = CacheVolume.reserveBytes(cacheLimitsGB: all.map(\.cacheLimitGB), freeBytes: DiskGuard.freeBytes(at: paths.caches))
+                _ = try CacheVolume.make(container: container, root: paths.root, keychain: keychain, reserveBytes: reserve)
+            }.value
+        } catch {
+            cacheNote = error.localizedDescription
+            return
+        }
+        PaceLog.write(to: log, "cache volume ready; the cache moves once everything is uploaded")
+        cacheNote = "The cache moves to its own volume once everything is uploaded. Backups are paused until then."
+        // Asked on the volume, where its reserve counts as free.
+        let place = CacheVolume.mountPoint(root: paths.root)
+        if let problem = await waitToMoveCache(seconds: 2 * 3600, freeBytes: { DiskGuard.freeBytes(at: place) }) {
+            PaceLog.write(to: log, "the cache has not moved: \(problem)")
+            cacheNote = problem
+            return
+        }
+        let running = drives.filter { engines[$0.id] != nil }
+        let parts = running.map { drive in
+            (engine: engines.removeValue(forKey: drive.id), volume: backupVolumes.removeValue(forKey: drive.id),
+             share: shares.removeValue(forKey: drive.id))
+        }
+        for drive in running { states[drive.id] = .stopped; uploads[drive.id] = nil }
+        cacheNote = await Task.detached { () -> String? in
+            do {
+                for part in parts {
+                    if let share = part.share {
+                        guard Self.letGo(share, log: log) else {
+                            throw DriveError.command("Time Machine is still using the backup disk. Try again in a few minutes.")
+                        }
+                        share.stop()
+                    }
+                    if let volume = part.volume { try DiskImage.detach(volume) }
+                    part.engine?.stop()
+                }
+                guard let container = CacheVolume.container(of: paths.root) else { throw DriveError.command("This Mac's disk could not be identified.") }
+                try CacheVolume.make(container: container, root: paths.root, keychain: keychain, reserveBytes: nil)
+                    .take(all, paths: paths)
+                return nil
+            } catch {
+                for part in parts { part.share?.stop(); part.engine?.stop() }
+                return error.localizedDescription
+            }
+        }.value
+        cacheOnVolume = CacheVolume.inUse(root: paths.root)
+        PaceLog.write(to: log, cacheNote.map { "the cache has not moved: \($0)" } ?? "the cache is on its own volume")
+        for drive in running { mount(drive) }
+    }
+
+    /// Go on with a move that was cut short, by a restart or by uploads that took too long.
+    private func finishCacheMove() {
+        guard !movingCache, !cacheOnVolume, moveTries < 3,
+              Date().timeIntervalSince(lastMoveTry ?? .distantPast) >= 600 else { return }
+        lastMoveTry = Date()
+        let root = store.paths.root
+        Task {
+            guard await Task.detached(operation: { CacheVolume.begun(root: root) }).value else { return }
+            moveTries += 1
+            await moveCacheToVolume()
+        }
+    }
+
     private var paceLog: URL { store.paths.logs.appendingPathComponent("backup-pace.log") }
 
     /// Have Time Machine close its disk on the share before the share stops, at full speed.
-    nonisolated private static func letGo(_ share: ShareServer, log: URL) {
+    @discardableResult
+    nonisolated private static func letGo(_ share: ShareServer, log: URL) -> Bool {
         share.letPass(forGood: true)
-        TimeMachine.letGo(port: share.port, share: share.account) { PaceLog.write(to: log, $0) }
+        return TimeMachine.letGo(port: share.port, share: share.account) { PaceLog.write(to: log, $0) }
     }
 
     func unmountAll() {
@@ -310,6 +420,7 @@ final class AppModel: ObservableObject {
 
     private func refresh() {
         refreshTimeMachine()
+        finishCacheMove()
         if Updater.commit() != nil, [.none, .upToDate, .confirmedUpToDate].contains(updateState),
            Date().timeIntervalSince(lastUpdateCheck ?? .distantPast) >= 24 * 3600 {
             checkForUpdates(manual: false)
@@ -432,7 +543,7 @@ final class AppModel: ObservableObject {
     /// only after the backup disk is open; Time Machine was refused at 04:42 on 2026-12-10), and
     /// the image is read through first so a cold cache does not make Time Machine give up on it.
     func startBackup(_ drive: Drive, reason: String, looked: Bool = false) {
-        guard !Self.checkingBackup else { return }
+        guard !Self.checkingBackup, !movingCache else { return }
         guard let port = drive.backup?.sharePort, !starting.contains(drive.id) else { return }
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
         // The purge would remove the snapshot the new backup works from (see BackupRetry.next).
@@ -487,7 +598,7 @@ final class AppModel: ObservableObject {
         }
         // A backup stopped by the restart into an update goes on once its disk is served again,
         // whatever Time Machine recorded of the stop (2026-12-16 23:51: nothing).
-        if resuming.contains(id), state(drive) == .mounted, backupVolumes[id] != nil,
+        if resuming.contains(id), !movingCache, state(drive) == .mounted, backupVolumes[id] != nil,
            BackupRetry.resumesAfterRestart(record: record, running: false, pausedByApp: pausedForUploads(id),
                                            thinning: thinning),
            Date() >= (lastStart[id] ?? .distantPast).addingTimeInterval(BackupRetry.delays[0]) {
@@ -521,7 +632,7 @@ final class AppModel: ObservableObject {
             return
         }
         slowConnection.remove(id)
-        if Date() >= next {
+        if Date() >= next, !movingCache {
             retries[id, default: 0] += 1
             startBackup(drive, reason: "retry \(retries[id] ?? 0)")
         }
@@ -582,8 +693,11 @@ final class AppModel: ObservableObject {
         let share = ShareServer.shareName(port: port), id = drive.id
         lowSince = freeBytes < DiskGuard.pauseBelowFreeBytes ? lowSince ?? Date() : nil
         let lowFor = lowSince.map { Date().timeIntervalSince($0) } ?? 0
-        let decision = DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
-                                      freeBytes: freeBytes, paused: pausedForUploads(id), lowFor: lowFor)
+        // Before the cache moves to its volume, a backup pauses as it does for uploads, and goes on after.
+        if movingCache, !timeMachine.running { return }
+        let decision = movingCache ? .pause
+            : DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
+                             freeBytes: freeBytes, paused: pausedForUploads(id), lowFor: lowFor)
         // The pause did not stop backups at 13.8 GB free (2026-12-14 02:27) with nothing to say
         // why: write down each decision near the low-space levels, and what the stop found.
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")

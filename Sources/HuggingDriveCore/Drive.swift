@@ -153,7 +153,11 @@ public struct DrivePaths {
     /// is never answered. The engine's retry, which is what clears such a mount, then waited
     /// forever on its own queue (seen 2026-12-15 in the test that kills rclone).
     public func mountPoint(for drive: Drive) -> URL { mounts.appendingPathComponent(drive.name, isDirectory: true) }
-    public func cache(for drive: Drive) -> URL { caches.appendingPathComponent(drive.id) }
+    /// On the cache volume once there is one (`CacheVolume`), else in the home folder.
+    public func cache(for drive: Drive) -> URL {
+        CacheVolume.inUse(root: root) ? CacheVolume.mountPoint(root: root).appendingPathComponent(drive.id, isDirectory: true) : homeCache(for: drive)
+    }
+    func homeCache(for drive: Drive) -> URL { caches.appendingPathComponent(drive.id, isDirectory: true) }
     public func log(for drive: Drive) -> URL { logs.appendingPathComponent("\(drive.id).log") }
     public func imageURL(for drive: Drive) -> URL? {
         drive.backup.map { mountPoint(for: drive).appendingPathComponent($0.imageName, isDirectory: true) }
