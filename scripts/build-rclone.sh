@@ -76,6 +76,9 @@
 #     waited for its own upload to end: all uploads hung and the backup disk stood still until a
 #     restart (2026-12-30 12:03). An open by another program would have deleted the unsent changes.
 #     A changed file now stays in the cache, and its upload is tried again.
+# 17: a cache file of which only a part is there took its whole length on APFS: 10.0 GB where rclone
+#     counted 6.8 GB (2027-01-02). The cleaner gives back the space of the missing parts of files
+#     that are closed and have nothing to upload.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.

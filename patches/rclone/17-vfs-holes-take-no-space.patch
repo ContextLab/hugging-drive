@@ -1,0 +1,229 @@
+The parts of a cache file that are not in the cache take no disk space.
+
+On APFS a file of 8 MB made at its full length takes all 8 MB as soon as 1 MB of it is written, and
+again at every later write. On 2027-01-02 the cache took 10.0 GB where rclone counted 6.8 GB, on a
+disk with too little room for the backup to go on. The cleaner (once a minute) now gives that space
+back with F_PUNCHHOLE, for files that are closed and have nothing to upload.
+
+diff --git a/vfs/vfscache/cache.go b/vfs/vfscache/cache.go
+index 5e68083..4487ca5 100644
+--- a/vfs/vfscache/cache.go
++++ b/vfs/vfscache/cache.go
+@@ -870,6 +870,19 @@ func (c *Cache) purgeOverQuota() {
+ 	}
+ }
+ 
++// punchHoles frees the holes of all the files not in use.
++func (c *Cache) punchHoles() {
++	c.mu.Lock()
++	items := make([]*Item, 0, len(c.item))
++	for _, item := range c.item {
++		items = append(items, item)
++	}
++	c.mu.Unlock()
++	for _, item := range items {
++		item.punchHoles()
++	}
++}
++
+ // clean empties the cache of stuff if it can
+ func (c *Cache) clean(kicked bool) {
+ 	// Recover here rather than in the cleaner goroutine so that a panic
+@@ -898,6 +911,9 @@ func (c *Cache) clean(kicked bool) {
+ 		c.retryFailedResets()
+ 	}
+ 
++	// Give back the disk space of what the remaining files do not have
++	c.punchHoles()
++
+ 	// Was kicked?
+ 	if kicked {
+ 		c.kickerMu.Lock() // Make sure this is called with cache mutex unlocked
+diff --git a/vfs/vfscache/holes_darwin.go b/vfs/vfscache/holes_darwin.go
+new file mode 100644
+index 0000000..a061d13
+--- /dev/null
++++ b/vfs/vfscache/holes_darwin.go
+@@ -0,0 +1,74 @@
++package vfscache
++
++import (
++	"os"
++	"syscall"
++	"unsafe"
++
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/lib/ranges"
++	"golang.org/x/sys/unix"
++)
++
++// holeAlign is what F_PUNCHHOLE wants offsets and lengths to be a multiple of.
++const holeAlign = 4096
++
++// minHole is the least space worth writing to the disk for.
++const minHole = 256 * 1024
++
++// punchHoles gives back the disk space of the parts of the cache file which
++// are not in the cache, if the file is closed and has no changes to upload.
++//
++// APFS allocates the whole of a file this small as soon as some of it is
++// written, and again at the next write, so this is for files not being used.
++func (item *Item) punchHoles() {
++	item.mu.Lock()
++	defer item.mu.Unlock()
++	if item.opens != 0 || item.fd != nil || item.closing != nil || item.graceTimer != nil || item.info.Dirty {
++		return
++	}
++	osPath := item.c.toOSPath(item.name)
++	fi, err := os.Stat(osPath)
++	if err != nil {
++		return
++	}
++	st, ok := fi.Sys().(*syscall.Stat_t)
++	if !ok || st.Blocks*512-item.info.Rs.Size() < minHole {
++		return
++	}
++	fd, err := os.OpenFile(osPath, os.O_RDWR, 0)
++	if err != nil {
++		fs.Errorf(item.name, "vfs cache: failed to open cache file to free its holes: %v", err)
++		return
++	}
++	punched := false
++	for _, found := range item.info.Rs.FindAll(ranges.Range{Pos: 0, Size: fi.Size()}) {
++		if found.Present {
++			continue
++		}
++		start := (found.R.Pos + holeAlign - 1) / holeAlign * holeAlign
++		end := found.R.End() / holeAlign * holeAlign
++		if end <= start {
++			continue
++		}
++		// struct fpunchhole of sys/fcntl.h
++		hole := struct {
++			flags, reserved uint32
++			offset, length  int64
++		}{offset: start, length: end - start}
++		_, _, errno := unix.Syscall(unix.SYS_FCNTL, fd.Fd(), unix.F_PUNCHHOLE, uintptr(unsafe.Pointer(&hole)))
++		if errno != 0 {
++			fs.Debugf(item.name, "vfs cache: failed to free a hole: %v", errno)
++			break
++		}
++		punched = true
++	}
++	if err = fd.Close(); err != nil {
++		fs.Errorf(item.name, "vfs cache: failed to close cache file after freeing its holes: %v", err)
++	}
++	if punched {
++		if err = os.Chtimes(osPath, fi.ModTime(), fi.ModTime()); err != nil {
++			fs.Errorf(item.name, "vfs cache: failed to set modification time of cache file: %v", err)
++		}
++	}
++}
+diff --git a/vfs/vfscache/holes_darwin_test.go b/vfs/vfscache/holes_darwin_test.go
+new file mode 100644
+index 0000000..4be6ee0
+--- /dev/null
++++ b/vfs/vfscache/holes_darwin_test.go
+@@ -0,0 +1,90 @@
++package vfscache
++
++import (
++	"context"
++	"os"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/vfs/vfscommon"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// onDisk is what the file takes once its data has reached the disk.
++func onDisk(t *testing.T, item *Item) int64 {
++	fd, err := os.OpenFile(item.c.toOSPath(item.name), os.O_RDWR, 0)
++	require.NoError(t, err)
++	defer func() { require.NoError(t, fd.Close()) }()
++	require.NoError(t, fd.Sync())
++	fi, err := fd.Stat()
++	require.NoError(t, err)
++	return fi.Sys().(*syscall.Stat_t).Blocks * 512
++}
++
++// The cleaner gives back the disk space of the parts a file does not have, and
++// changes nothing else: not what was read, not what was written, not the time.
++func TestCacheGivesBackHoles(t *testing.T) {
++	opt := vfscommon.Opt
++	opt.CachePollInterval = 0
++	opt.HandleCaching = 0
++	opt.ChunkSize = 1 << 20
++	opt.ReadAhead = 0
++	opt.WriteBack = fs.Duration(time.Hour)
++	r, c := newTestCacheOpt(t, opt)
++	const mb = 1 << 20
++	contents, obj, item := newFileLength(t, r, c, "existing", 8*mb)
++
++	// An odd offset and length, so that the ranges do not end on disk blocks.
++	buf := make([]byte, 100001)
++	require.NoError(t, item.Open(obj))
++	_, err := item.ReadAt(buf, 3*mb+77)
++	require.NoError(t, err)
++	assert.Equal(t, contents[3*mb+77:3*mb+77+100001], string(buf))
++
++	// A file in use is left alone.
++	before := onDisk(t, item)
++	require.Greater(t, before, int64(7*mb), "this disk makes holes by itself")
++	c.clean(false)
++	assert.Equal(t, before, onDisk(t, item))
++	require.NoError(t, item.Close(nil))
++
++	modTime, err := item.GetModTime()
++	require.NoError(t, err)
++	c.clean(false)
++	assert.Less(t, onDisk(t, item), item.info.Rs.Size()+mb)
++	after, err := item.GetModTime()
++	require.NoError(t, err)
++	assert.True(t, modTime.Equal(after), "%v became %v", modTime, after)
++
++	// What is there is still right without the remote's help, and the rest is downloaded.
++	fd, err := os.Open(c.toOSPath("existing"))
++	require.NoError(t, err)
++	for _, have := range item.info.Rs {
++		part := make([]byte, have.Size)
++		_, err = fd.ReadAt(part, have.Pos)
++		require.NoError(t, err)
++		assert.True(t, contents[have.Pos:have.End()] == string(part), "range %v changed", have)
++	}
++	require.NoError(t, fd.Close())
++
++	// Changes not uploaded yet are left alone by the cleaner, and then uploaded right.
++	require.NoError(t, item.Open(obj))
++	_, err = item.WriteAt([]byte("CHANGED"), 6*mb+5)
++	require.NoError(t, err)
++	require.NoError(t, item.Close(nil))
++	require.True(t, item.IsDirty())
++	dirty := onDisk(t, item)
++	c.clean(false)
++	assert.Equal(t, dirty, onDisk(t, item))
++	want := contents[:6*mb+5] + "CHANGED" + contents[6*mb+12:]
++	require.NoError(t, item.store(context.Background(), nil))
++	whole := make([]byte, 8*mb)
++	require.NoError(t, item.Open(obj))
++	_, err = item.ReadAt(whole, 0)
++	require.NoError(t, err)
++	assert.True(t, want == string(whole), "the file changed")
++	require.NoError(t, item.Close(nil))
++}
+diff --git a/vfs/vfscache/holes_other.go b/vfs/vfscache/holes_other.go
+new file mode 100644
+index 0000000..8f2a449
+--- /dev/null
++++ b/vfs/vfscache/holes_other.go
+@@ -0,0 +1,6 @@
++//go:build !darwin
++
++package vfscache
++
++// punchHoles does nothing: only APFS allocates the holes of a cache file.
++func (item *Item) punchHoles() {}
