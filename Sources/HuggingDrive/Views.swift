@@ -59,6 +59,16 @@ struct MainWindow: View {
             // The detail states the room it needs. Without it the window could be narrower than
             // sidebar plus detail, and the sidebar slid under the window's left edge.
             VStack(spacing: 0) {
+                if model.quitting {
+                    Card {
+                        HStack(spacing: 12) {
+                            ProgressView().controlSize(.small)
+                            Text("Closing the drives before quitting. Time Machine can take about a minute to let go of its disk.")
+                                .font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 28).padding(.top, 24)
+                }
                 if UpdateCard.content(model.updateState) != nil {
                     UpdateCard().padding(.horizontal, 28).padding(.top, 24)
                 }
@@ -766,7 +776,8 @@ struct MenuBarContent: View {
                 Text("Settings…").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 6)
-            menuButton("Quit") { model.unmountAll(); NSApp.terminate(nil) }
+            menuButton(model.quitting ? "Closing the drives…" : "Quit") { NSApp.terminate(nil) }
+                .disabled(model.quitting)
         }
         .padding(.vertical, 6)
         .frame(width: 320)

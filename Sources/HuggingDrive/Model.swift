@@ -30,6 +30,7 @@ final class AppModel: ObservableObject {
     private var lastReopen: [String: Date] = [:]
     private var changes: [String: Int] = [:]              // counts state changes per drive
     @Published var busy: Set<String> = []                 // drives with a long action running
+    @Published var quitting = false                       // the drives are being closed for good
     @Published var cacheOnVolume = false                  // the caches are on a volume of their own
     @Published var movingCache = false                    // from the click until the drives are back
     private var lastMoveTry: Date?
@@ -332,12 +333,12 @@ final class AppModel: ObservableObject {
         }.value
         cacheOnVolume = CacheVolume.inUse(root: paths.root)
         PaceLog.write(to: log, cacheNote.map { "the cache has not moved: \($0)" } ?? "the cache is on its own volume")
-        for drive in running { mount(drive) }
+        if !quitting { for drive in running { mount(drive) } }
     }
 
     /// Go on with a move that was cut short, by a restart or by uploads that took too long.
     private func finishCacheMove() {
-        guard !movingCache, !cacheOnVolume, moveTries < 3,
+        guard !movingCache, !cacheOnVolume, !quitting, moveTries < 3,
               Date().timeIntervalSince(lastMoveTry ?? .distantPast) >= 600 else { return }
         lastMoveTry = Date()
         let root = store.paths.root
@@ -357,24 +358,42 @@ final class AppModel: ObservableObject {
         return TimeMachine.letGo(port: share.port, share: share.account) { PaceLog.write(to: log, $0) }
     }
 
-    func unmountAll() {
-        for drive in drives {
+    private typealias Open = (share: ShareServer?, volume: URL?, engine: DriveEngine?)
+
+    /// What is open of each drive, taken out of the model so that nothing else goes on with it.
+    private func takeOpen() -> [Open] {
+        drives.map { (shares.removeValue(forKey: $0.id), backupVolumes.removeValue(forKey: $0.id), engines.removeValue(forKey: $0.id)) }
+    }
+
+    nonisolated private static func close(_ all: [Open], log: URL) {
+        for open in all {
             // Order matters: Time Machine first, then the share, then the disk under it.
-            if let share = shares.removeValue(forKey: drive.id) {
-                Self.letGo(share, log: paceLog)
+            if let share = open.share {
+                letGo(share, log: log)
                 share.stop()
             }
-            if let volume = backupVolumes[drive.id] {
+            if let volume = open.volume {
                 do { try DiskImage.detach(volume, patience: 30) }
                 catch { try? DiskImage.detach(volume, force: true, patience: 10) }
             }
-            engines[drive.id]?.stop()
+            open.engine?.stop()
         }
     }
 
+    /// Close everything for quitting. Time Machine can take a minute to let go of its disk; the
+    /// window goes on meanwhile and says so (`quitting`).
+    func takeDown() async {
+        quitting = true
+        let all = takeOpen(), log = paceLog
+        await Task.detached { Self.close(all, log: log) }.value
+    }
+
+    /// The same for a signal (logout, shutdown, `kill`), where the app must be done on return.
+    func unmountAll() { Self.close(takeOpen(), log: paceLog) }
+
     private func stateChanged(_ id: String, _ state: DriveState) {
         changes[id, default: 0] += 1
-        guard state == .mounted, let drive = drives.first(where: { $0.id == id }) else {
+        guard state == .mounted, !quitting, let drive = drives.first(where: { $0.id == id }) else {
             states[id] = state
             return
         }

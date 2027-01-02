@@ -48,7 +48,10 @@ final class CacheVolumeTests: XCTestCase {
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(result.output.utf8), format: nil) as? [String: Any])
         disks = try XCTUnwrap(plist["system-entities"] as? [[String: Any]]).compactMap { $0["dev-entry"] as? String }
         let container = try XCTUnwrap(disks.compactMap { CacheVolume.info($0)?["APFSContainerReference"] as? String }.first)
-        XCTAssertNotEqual(container, CacheVolume.container(of: FileManager.default.homeDirectoryForCurrentUser), "never this Mac's own disk")
+        // Of a folder, as the app asks: macOS itself tells it only of a disk or a mount point.
+        let own = try XCTUnwrap(CacheVolume.container(of: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")))
+        XCTAssertEqual(own, CacheVolume.info("/System/Volumes/Data")?["APFSContainerReference"] as? String)
+        XCTAssertNotEqual(container, own, "never this Mac's own disk")
         return container
     }
 

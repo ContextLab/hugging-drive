@@ -125,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             // Not NSApp.terminate: that is refused while a sheet is open.
             source.setEventHandler {
+                // Already quitting: what is being closed must not be cut off here.
+                if MainActor.assumeIsolated({ Self.model?.quitting == true }) { return }
                 Self.crashWatch?.quitting()
                 Self.quitEvenIfUnmountingStalls()
                 MainActor.assumeIsolated { Self.model?.finishUpdateOnQuit(); Self.model?.unmountAll() }
@@ -155,10 +157,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Closing the window leaves the drives mounted; the menu bar item keeps running.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        Self.crashWatch?.quitting()
-        Self.quitEvenIfUnmountingStalls()
-        MainActor.assumeIsolated { Self.model?.finishUpdateOnQuit(); Self.model?.unmountAll() }
+    /// However the app is quit, the drives are closed first, with the window still alive.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let model = Self.model else { return .terminateNow }
+            guard !model.quitting else { return .terminateLater }    // asked again while closing
+            Self.crashWatch?.quitting()
+            Self.quitEvenIfUnmountingStalls()
+            model.finishUpdateOnQuit()
+            Task { @MainActor in
+                await model.takeDown()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
     }
 
     /// Unmounting can stall when a drive's connection is gone. The app must still quit:
