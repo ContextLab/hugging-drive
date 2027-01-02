@@ -343,9 +343,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Put together as text: `appendingPathComponent` without `isDirectory` asks the disk whether the
+    /// path is a folder, and with the drive not answering that held up the main thread, and with it
+    /// the whole app, for 9 minutes (2027-01-01 18:30).
     private func imagePath(_ drive: Drive) -> String {
         let name = drive.backup?.imageName ?? BackupImage(volumeName: "", sizeGB: 0).imageName
-        return mountPoint(drive).appendingPathComponent(name).path
+        return mountPoint(drive).path + "/" + name
     }
 
     /// Whether a file exists, asked off the main thread; nil when the answer takes too long.
