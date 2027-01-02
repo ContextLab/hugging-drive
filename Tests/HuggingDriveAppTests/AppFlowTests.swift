@@ -16,7 +16,7 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "movebucket", "removebucket1", "removebucket2", "removebucket3"] {
+        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "movebucket", "quitbucket", "removebucket1", "removebucket2", "removebucket3"] {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
@@ -558,6 +558,39 @@ final class AppFlowTests: XCTestCase {
         print("the drive answered after \(waited) s; the main thread stood still for at most \(longest) s")
         XCTAssertGreaterThan(waited, 30, "the drive answered, so this proves nothing")
         XCTAssertLessThan(longest, 3, "the app stood still with the drive")
+    }
+
+    /// Quitting closes everything first, which can take a minute. The window must go on meanwhile and
+    /// say so: on 2027-01-01 it stood still for that minute and looked frozen.
+    func testQuittingDoesNotFreezeTheWindow() async throws {
+        let model = model("quit")
+        let problem = await model.addDrive(bucketText: "tester/quitbucket", accessKey: "appkey",
+                                           secretKey: "appsecret12345", cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(problem)
+        let drive = try XCTUnwrap(model.drives.first)
+        await wait("mount") { model.state(drive) == .mounted }
+        let found = Shell.run("/usr/bin/pgrep", ["-f", "nfsmount HD:quitbucket \(model.mountPoint(drive).path)"])
+        let rclone = try XCTUnwrap(Int32(found.output.trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(kill(rclone, SIGSTOP), 0)              // a drive that takes its time to close
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { kill(rclone, SIGCONT) }
+        defer { kill(rclone, SIGCONT) }
+
+        let began = Date()
+        var done = false
+        Task { await model.takeDown(); done = true }
+        var last = Date(), longest: TimeInterval = 0
+        while !done, Date().timeIntervalSince(began) < 120 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            longest = max(longest, Date().timeIntervalSince(last))
+            last = Date()
+            if !done { XCTAssertTrue(model.quitting) }
+        }
+        let took = Date().timeIntervalSince(began)
+        print("closing took \(took) s; the main thread stood still for at most \(longest) s")
+        XCTAssertTrue(done)
+        XCTAssertGreaterThan(took, 3, "it closed at once, so this proves nothing")
+        XCTAssertLessThan(longest, 2, "the window stood still while the drive closed")
+        XCTAssertFalse(DriveEngine.isMountPoint(model.mountPoint(drive).path))
     }
 
     /// Several Macs back up to one bucket, each to its own folder. A drive that would overlap one

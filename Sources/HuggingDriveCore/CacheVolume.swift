@@ -52,8 +52,16 @@ public struct CacheVolume: Codable, Equatable {
 
     // MARK: Making it
 
-    /// The APFS container (such as "disk3") that holds `url`.
-    public static func container(of url: URL) -> String? { info(url.path)?["APFSContainerReference"] as? String }
+    /// The APFS container (such as "disk3") that holds `url`. diskutil knows only disks and mount
+    /// points, not folders, so it is asked about the disk the folder is on.
+    public static func container(of url: URL) -> String? {
+        var place = statfs()
+        guard statfs(url.path, &place) == 0 else { return nil }
+        let device = withUnsafePointer(to: &place.f_mntfromname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        return info(device)?["APFSContainerReference"] as? String
+    }
 
     static func info(_ device: String) -> [String: Any]? {
         let result = Shell.run(diskutil, ["info", "-plist", device], timeout: 60)
