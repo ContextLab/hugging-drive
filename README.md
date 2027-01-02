@@ -152,7 +152,7 @@ Drives:
 - A single file bigger than half the cache limit needs that much free space on the Mac until it has uploaded (see Use the drive).
 - After the app restarts with files still waiting to upload, the drive takes a few minutes to appear while those files are checked (about 12 a second; a full 20 GB cache held around 5,000). The window shows the progress and the estimated time remaining; uploading goes on meanwhile.
 - The cache limit means the same to rclone as on the card: 50 GB is 50,000,000,000 bytes. rclone reads such a byte count very slightly inexactly (it reported 9,999,757,606 bytes for 10,000,000,000), less than 0.01% off.
-- The cache limit follows the free space within a minute, never under 10 GB. If other apps leave less than 25 GB free even with the cache at 10 GB, a backup stays paused below 20 GB free until space is freed.
+- The cache limit follows the free space within a minute, never under 10 GB. If other apps leave less than 25 GB free even with the cache at 10 GB, a backup stays paused below 20 GB free until space is freed. With the cache on its own volume, where it gives space back at once, a backup pauses only below 16 GB free and goes on at 20 GB.
 - macOS holds an app's first access to a mounted drive until its "access files on a network volume" question is answered. Until then, unmounting or quitting can stall.
 - The automatic key pick-up in **Get Keys From Hugging Face…** has been tested against a stand-in page only; entering the two keys by hand is the tested path.
 - Whether a token limited to a single bucket can reach a bucket that sits in a resource group has not been tested.
@@ -177,7 +177,7 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 115 integration tests (one needs a person and is skipped by default)
+swift test                # 116 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 scripts/slow-connection-test.py "$(scripts/build-rclone.sh)"   # a read must get its data in time while uploads fill a very slow connection

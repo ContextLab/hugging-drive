@@ -92,6 +92,12 @@ public enum DiskGuard {
     /// A backup paused for space goes on only at this much free space, 5 GB above the pause
     /// level, so it does not stop and start again around one level.
     public static let resumeFreeBytes: Int64 = 25_000_000_000
+    /// The two levels with the cache on a volume of its own. There it gives up space at once, so it
+    /// cannot take the Mac down, and a pause only costs: on 2027-01-02 10:08 one at 19 GB ended 40
+    /// minutes of opening and checking the disk, with 7 GB cached, and the next waited for 25 GB.
+    /// Just above where macOS starts purging.
+    public static func pauseBelow(ownVolume: Bool) -> Int64 { ownVolume ? 16_000_000_000 : pauseBelowFreeBytes }
+    public static func resumeAt(ownVolume: Bool) -> Int64 { ownVolume ? 20_000_000_000 : resumeFreeBytes }
     /// The room the drive's cache leaves free on the Mac (`fitCache`). Well above the pause level, so
     /// uploaded files leave the cache before a backup has to pause: at 25 GB there was 5 GB between
     /// the two, and other programs took 14 GB in minutes (2026-12-30 22:08).
@@ -121,18 +127,18 @@ public enum DiskGuard {
     /// its own); `.resume` only for a backup this guard paused. `lowFor` is how long free space has
     /// been under the pause level.
     public static func pace(unsentBytes: Int64, limitBytes: Int64, freeBytes: Int64,
-                            paused: Bool, lowFor: TimeInterval = .infinity) -> BackupPace {
+                            paused: Bool, lowFor: TimeInterval = .infinity, ownVolume: Bool = false) -> BackupPace {
         let overLimit = Double(unsentBytes) >= Double(limitBytes) * pauseFraction
         // Only while something waits to upload. With nothing unsent, rclone can evict all of
         // the drive's cache down to its limit, which is fitted to leave `cacheReserveBytes` free, so
         // the space went elsewhere and stopping Time Machine gives none of it back. A backup
         // to the drive leaves bytes unsent within seconds of writing, so it is paused at the
         // next look once it adds to the cache.
-        let diskLow = unsentBytes > 0 && freeBytes < pauseBelowFreeBytes
+        let diskLow = unsentBytes > 0 && freeBytes < pauseBelow(ownVolume: ownVolume)
             && (lowFor >= dipSeconds || freeBytes < criticalFreeBytes)
         if overLimit || diskLow { return .pause }
         if paused, Double(unsentBytes) <= Double(limitBytes) * resumeFraction,
-           freeBytes >= resumeFreeBytes { return .resume }
+           freeBytes >= resumeAt(ownVolume: ownVolume) { return .resume }
         return .keep
     }
 

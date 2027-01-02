@@ -481,6 +481,7 @@ final class AppModel: ObservableObject {
             // Each minute the cache limit is fitted again to the space free now (see refitCache).
             // Sooner while space is short: the cache can give some back.
             let short = (freeBytes ?? .max) < DiskGuard.cacheReserveBytes - 5_000_000_000
+            let low = DiskGuard.pauseBelow(ownVolume: cacheOnVolume)
             let refit = !emptyingCache && Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= (short ? 15 : 60)
             if refit { lastRefit[drive.id] = Date() }
             let backupRunning = timeMachine.running
@@ -492,7 +493,7 @@ final class AppModel: ObservableObject {
                 if let share, let unsent = status?.unsentBytes, let limitGB = engine.cacheFit?.limitGB {
                     let limit = engine.writeBacklogBytes ?? DriveEngine.writeBacklog(limitGB: limitGB)
                     // Not while a backup stops, whoever stopped it: Time Machine has 60 s for that.
-                    if share.hold(unsentBytes: unsent, limitBytes: limit, lowSpace: free < DiskGuard.pauseBelowFreeBytes) != nil,
+                    if share.hold(unsentBytes: unsent, limitBytes: limit, lowSpace: free < low) != nil,
                        TimeMachine.isStopping() {
                         share.letPass()
                     }
@@ -721,7 +722,7 @@ final class AppModel: ObservableObject {
     }
 
     private static let pausedNote = "Backup paused until uploads catch up"
-    private static let lowSpaceNote = "Backup paused until 25 GB is free on this Mac"
+    private static let lowSpaceNote = "Backup paused while this Mac is low on space"
     private static let shareNote = "The backup share did not start; trying again in a few minutes."
 
     /// Keep the drive's cache within its limit, data not yet uploaded included: pause this
@@ -730,24 +731,25 @@ final class AppModel: ObservableObject {
     private func pace(_ drive: Drive, unsentBytes: Int64, freeBytes: Int64, limitBytes: Int64) {
         guard let port = drive.backup?.sharePort else { return }
         let share = ShareServer.shareName(port: port), id = drive.id
-        lowSince = freeBytes < DiskGuard.pauseBelowFreeBytes ? lowSince ?? Date() : nil
+        let low = DiskGuard.pauseBelow(ownVolume: cacheOnVolume), enough = DiskGuard.resumeAt(ownVolume: cacheOnVolume)
+        lowSince = freeBytes < low ? lowSince ?? Date() : nil
         let lowFor = lowSince.map { Date().timeIntervalSince($0) } ?? 0
         // Before the cache moves to its volume, a backup pauses as it does for uploads, and goes on after.
         if movingCache, !timeMachine.running { return }
         let decision = movingCache ? .pause
             : DiskGuard.pace(unsentBytes: unsentBytes, limitBytes: limitBytes,
-                             freeBytes: freeBytes, paused: pausedForUploads(id), lowFor: lowFor)
+                             freeBytes: freeBytes, paused: pausedForUploads(id), lowFor: lowFor, ownVolume: cacheOnVolume)
         // The pause did not stop backups at 13.8 GB free (2026-12-14 02:27) with nothing to say
         // why: write down each decision near the low-space levels, and what the stop found.
         let log = store.paths.logs.appendingPathComponent("backup-pace.log")
-        if decision != .keep || freeBytes < DiskGuard.resumeFreeBytes {
+        if decision != .keep || freeBytes < enough {
             PaceLog.write(to: log, PaceLog.decisionLine(decision: decision, freeBytes: freeBytes,
                                                          unsentBytes: unsentBytes, limitBytes: limitBytes,
                                                          paused: pausedForUploads(id)))
         }
         switch decision {
         case .pause:
-            let note = freeBytes < DiskGuard.pauseBelowFreeBytes ? Self.lowSpaceNote : Self.pausedNote
+            let note = freeBytes < low ? Self.lowSpaceNote : Self.pausedNote
             // One stop at a time: this is decided every 3 s, and with the disk stuck each took a minute.
             guard !stopping.contains(id) else { return }
             stopping.insert(id)

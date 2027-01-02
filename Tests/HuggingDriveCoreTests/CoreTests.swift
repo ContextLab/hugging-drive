@@ -278,6 +278,19 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(pace(26_000_000_000, paused: true, unsent: 0), .resume)
     }
 
+    /// 2027-01-02 10:08: paused at 19 GB free with the cache on its own volume, where it gives space back
+    /// by itself, and then waiting for 25 GB. There a backup goes on down to 16 GB and from 20 GB.
+    func testCacheOnItsOwnVolumeLetsTheBackupGoOnWithLessSpace() {
+        func pace(_ free: Int64, paused: Bool) -> BackupPace {
+            DiskGuard.pace(unsentBytes: 20_000_000, limitBytes: 10_000_000_000, freeBytes: free, paused: paused, ownVolume: true)
+        }
+        XCTAssertEqual(pace(19_000_000_000, paused: false), .keep)
+        XCTAssertEqual(pace(16_000_000_000, paused: false), .keep)
+        XCTAssertEqual(pace(15_999_999_999, paused: false), .pause)
+        XCTAssertEqual(pace(19_999_999_999, paused: true), .keep)
+        XCTAssertEqual(pace(20_000_000_000, paused: true), .resume)
+    }
+
     /// 2026-12-31 04:51: another program's swap took free space from 44.8 to 8.4 GB in 25 s and gave it
     /// back in 20 s more. The app stopped a backup at 84 %, which then had hours of checking to repeat.
     func testAShortDipInFreeSpaceDoesNotStopTheBackup() {

@@ -407,13 +407,14 @@ struct DriveDetail: View {
     /// Why no backup runs right now, when the app will start one by itself.
     static func waitingLine(paused: Bool, retryAt: Date?, damaged: Bool = false, uploads: UploadStatus? = nil,
                             resumeBytes: Int64 = 0, freeBytes: Int64? = nil,
-                            waitsForConnection: Bool = false, now: Date = Date()) -> String? {
+                            waitsForConnection: Bool = false, ownVolume: Bool = false, now: Date = Date()) -> String? {
         if damaged {
             return "Time Machine checked this backup, found it damaged and will not add to it. It needs a new backup."
         }
-        if paused, let free = freeBytes, free < DiskGuard.resumeFreeBytes {
+        let enough = DiskGuard.resumeAt(ownVolume: ownVolume)
+        if paused, let free = freeBytes, free < enough {
             let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
-            return "Paused while this Mac is low on space: \(size(free)) is free. The backup goes on by itself once \(size(DiskGuard.resumeFreeBytes)) is free."
+            return "Paused while this Mac is low on space: \(size(free)) is free. The backup goes on by itself once \(size(enough)) is free."
         }
         if paused {
             return pausedLine(unsentBytes: uploads?.unsentBytes, resumeBytes: resumeBytes, bytesPerSecond: uploads?.bytesPerSecond)
@@ -434,7 +435,8 @@ struct DriveDetail: View {
                                           resumeBytes: Int64(Double(model.cacheFits[drive.id]?.limitBytes ?? Int64(drive.cacheLimitGB) * 1_000_000_000)
                                                              * DiskGuard.resumeFraction),
                                           freeBytes: model.freeBytes,
-                                          waitsForConnection: model.slowConnection.contains(drive.id)) {
+                                          waitsForConnection: model.slowConnection.contains(drive.id),
+                                          ownVolume: model.cacheOnVolume) {
             return waiting
         }
         if drive.backup == nil {
