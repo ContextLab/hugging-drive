@@ -638,7 +638,7 @@ final class AppFlowTests: XCTestCase {
         XCTAssertNil(late)
         let stored = Self.work.appendingPathComponent("store/movebucket/waits.bin").path
         XCTAssertTrue(FileManager.default.fileExists(atPath: stored))
-        let full = await model.waitToMoveCache(seconds: 0) { 20_000_000_000 }
+        let full = await model.waitToMoveCache(seconds: 0) { 9_000_000_000 }
         XCTAssertTrue(full?.contains("free on this Mac") == true, full ?? "nothing in the way")
     }
 
@@ -647,9 +647,11 @@ final class AppFlowTests: XCTestCase {
         let gb: Int64 = 1_000_000_000
         let problem = { (running: Bool, pending: Int, free: Int64) in
             AppModel.cacheMoveProblem(backupRunning: running, pending: pending, cachedBytes: 40 * gb, freeBytes: free) }
-        XCTAssertNil(problem(false, 0, 65 * gb))
+        XCTAssertNil(problem(false, 0, 50 * gb))
         XCTAssertTrue(problem(true, 0, 500 * gb)?.contains("backup is running") == true)
         XCTAssertTrue(problem(false, 1, 500 * gb)?.contains("not been uploaded") == true)
-        XCTAssertTrue(problem(false, 0, 64 * gb)?.contains("65 GB") == true)
+        XCTAssertTrue(problem(false, 0, 49 * gb)?.contains("50 GB") == true)
+        // 2027-01-01: 13 GB cached and 27 GB free, where the cache shrinks no further by itself.
+        XCTAssertNil(AppModel.cacheMoveProblem(backupRunning: false, pending: 0, cachedBytes: 13_400_000_000, freeBytes: 27 * gb))
     }
 }
