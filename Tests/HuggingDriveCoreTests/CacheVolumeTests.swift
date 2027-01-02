@@ -152,6 +152,8 @@ final class CacheVolumeTests: XCTestCase {
         first.stop()
 
         let old = paths.homeCache(for: drive)
+        let handles = "serve-nfs-handle-cache-disk"
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.appendingPathComponent(handles).path))
         // A cache file with a hole, as rclone leaves when only part of a file was read.
         let holed = old.appendingPathComponent("vfs/holed.bin")
         let handle = open(holed.path, O_RDWR | O_CREAT, 0o600)
@@ -163,6 +165,7 @@ final class CacheVolumeTests: XCTestCase {
         let new = paths.cache(for: drive)
         XCTAssertTrue(new.path.hasPrefix(CacheVolume.mountPoint(root: paths.root).path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: new.appendingPathComponent(handles).path), "handles of a mount that is gone")
         XCTAssertLessThan(DiskGuard.bytesOnDisk(in: new), 50_000_000, "the hole was filled")
         try FileManager.default.removeItem(at: new.appendingPathComponent("vfs/holed.bin"))
 

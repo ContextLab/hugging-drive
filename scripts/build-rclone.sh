@@ -79,6 +79,9 @@
 # 17: a cache file of which only a part is there took its whole length on APFS: 10.0 GB where rclone
 #     counted 6.8 GB (2027-01-02). The cleaner gives back the space of the missing parts of files
 #     that are closed and have nothing to upload.
+# 18: the NFS server's handles were one 4 KB file per path, written again at every lookup: 883,045
+#     files, 3.6 GB (2027-01-02). They are now links, which take no blocks, written once. An older
+#     rclone cannot read them: delete serve-nfs-handle-cache-disk before going back to one.
 #
 # Needs Go (brew install go) and git. The result is kept in .build/rclone/ and rebuilt only
 # when the release or a patch changes.

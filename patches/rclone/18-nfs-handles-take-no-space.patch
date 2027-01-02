@@ -1,0 +1,142 @@
+An NFS handle takes no disk space and is written once.
+
+The server keeps one file for every path it has shown, 4 KB each, and wrote it again every time the
+path was looked up. On 2027-01-02 there were 883,045 of them, 3.6 GB, and 413,183 were written again
+in one hour without a backup running. The path is now the target of a symlink, which APFS keeps in
+the directory entry's own record, and it is written only if it is not there yet. Files of older
+versions are read as before and replaced when their path is looked up. An older rclone cannot read
+the links: to go back to one, delete the cache's serve-nfs-handle-cache-disk folder first.
+
+diff --git a/cmd/serve/nfs/cache.go b/cmd/serve/nfs/cache.go
+index a9fae06..b057be6 100644
+--- a/cmd/serve/nfs/cache.go
++++ b/cmd/serve/nfs/cache.go
+@@ -234,8 +234,27 @@ func (dh *diskHandler) ToHandle(f billy.Filesystem, splitPath []string) (fh []by
+ }
+ 
+ // Write the fullPath into cachePath returning the possibly updated fh
++//
++// It is kept as the target of a symlink, which takes no disk blocks where a
++// file takes at least one. What a symlink can't hold is kept as a file.
+ func (dh *diskHandler) diskCacheWrite(fh []byte, cachePath string, fullPath string) ([]byte, error) {
+-	return fh, os.WriteFile(cachePath, []byte(fullPath), 0600)
++	target, err := os.Readlink(cachePath)
++	if err == nil && target == fullPath {
++		return fh, nil
++	}
++	// Replace in one step so that the handle is never missing. Callers hold dh.mu,
++	// and a leftover from a crash is replaced.
++	tmpPath := cachePath + ".new"
++	_ = os.Remove(tmpPath)
++	if os.Symlink(fullPath, tmpPath) != nil {
++		if old, err := os.ReadFile(cachePath); err == nil && target == "" && string(old) == fullPath {
++			return fh, nil
++		}
++		if err = os.WriteFile(tmpPath, []byte(fullPath), 0600); err != nil {
++			return fh, err
++		}
++	}
++	return fh, os.Rename(tmpPath, cachePath)
+ }
+ 
+ var (
+@@ -281,6 +300,9 @@ func (dh *diskHandler) FromHandle(fh []byte) (f billy.Filesystem, splitPath []st
+ 
+ // Read the contents of (fh, cachePath)
+ func (dh *diskHandler) diskCacheRead(fh []byte, cachePath string) ([]byte, error) {
++	if target, err := os.Readlink(cachePath); err == nil {
++		return []byte(target), nil
++	}
+ 	return os.ReadFile(cachePath)
+ }
+ 
+diff --git a/cmd/serve/nfs/cache_links_test.go b/cmd/serve/nfs/cache_links_test.go
+new file mode 100644
+index 0000000..ce94a9b
+--- /dev/null
++++ b/cmd/serve/nfs/cache_links_test.go
+@@ -0,0 +1,84 @@
++//go:build unix
++
++package nfs
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"syscall"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func newTestDiskHandler(t *testing.T) *diskHandler {
++	dh := &diskHandler{cacheDir: t.TempDir()}
++	dh.write, dh.read, dh.remove, dh.suffix = dh.diskCacheWrite, dh.diskCacheRead, dh.diskCacheRemove, dh.diskCacheSuffix
++	return dh
++}
++
++// A handle is one small link, written once however often its path is asked for.
++func TestDiskCacheHandleIsALink(t *testing.T) {
++	dh := newTestDiskHandler(t)
++	split := []string{"TimeMachine.sparsebundle", "bands", "._1a2b"}
++	fh := dh.ToHandle(nil, split)
++	cachePath := dh.handleToPath(fh)
++	first, err := os.Lstat(cachePath)
++	require.NoError(t, err)
++	assert.NotZero(t, first.Mode()&os.ModeSymlink, "the handle is a file")
++	assert.LessOrEqual(t, first.Sys().(*syscall.Stat_t).Blocks, int64(0))
++
++	assert.Equal(t, fh, dh.ToHandle(nil, split))
++	again, err := os.Lstat(cachePath)
++	require.NoError(t, err)
++	assert.Equal(t, first.Sys().(*syscall.Stat_t).Ino, again.Sys().(*syscall.Stat_t).Ino)
++	assert.Equal(t, first.ModTime(), again.ModTime(), "the handle was written again")
++
++	_, got, err := dh.FromHandle(fh)
++	require.NoError(t, err)
++	assert.Equal(t, split, got)
++}
++
++// Handles written as files are still good, and become links when their path is asked for.
++func TestDiskCacheOldHandleFile(t *testing.T) {
++	dh := newTestDiskHandler(t)
++	fh := hashPath("dir/file")
++	cachePath := dh.handleToPath(fh)
++	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0700))
++	require.NoError(t, os.WriteFile(cachePath, []byte("dir/file"), 0600))
++
++	_, got, err := dh.FromHandle(fh)
++	require.NoError(t, err)
++	assert.Equal(t, []string{"dir", "file"}, got)
++
++	assert.Equal(t, fh, dh.ToHandle(nil, []string{"dir", "file"}))
++	fi, err := os.Lstat(cachePath)
++	require.NoError(t, err)
++	assert.NotZero(t, fi.Mode()&os.ModeSymlink, "the handle is still a file")
++	_, got, err = dh.FromHandle(fh)
++	require.NoError(t, err)
++	assert.Equal(t, []string{"dir", "file"}, got)
++	entries, err := os.ReadDir(filepath.Dir(cachePath))
++	require.NoError(t, err)
++	assert.Len(t, entries, 1)
++}
++
++// What a link cannot hold, the root's empty path and very long paths, stays a file.
++func TestDiskCacheHandleNoLinkHolds(t *testing.T) {
++	dh := newTestDiskHandler(t)
++	long := strings.Split(strings.TrimSuffix(strings.Repeat("a long folder name/", 300), "/"), "/")
++	for _, split := range [][]string{{""}, long} {
++		fh := dh.ToHandle(nil, split)
++		for range 2 {
++			assert.Equal(t, fh, dh.ToHandle(nil, split))
++			_, got, err := dh.FromHandle(fh)
++			require.NoError(t, err)
++			assert.Equal(t, split, got)
++		}
++		require.NoError(t, dh.InvalidateHandle(nil, fh))
++		_, _, err := dh.FromHandle(fh)
++		assert.Equal(t, errStaleHandle, err)
++	}
++}

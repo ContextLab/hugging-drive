@@ -195,6 +195,10 @@ public struct CacheVolume: Codable, Equatable {
         return all
     }
 
+    /// What a mounted drive's NFS handles stand for, one entry for every path it has shown. A drive
+    /// starts a new mount, which asks for new ones, so these (883,045 on 2027-01-02) stay behind.
+    private static let handles = "serve-nfs-handle-cache-disk"
+
     /// Copy one drive's cache to the volume, holes and all: rclone's files are sparse, and a copy
     /// that filled the holes could be far larger. The drive must be stopped and everything
     /// uploaded. The old copy stays; see `finish`.
@@ -206,12 +210,16 @@ public struct CacheVolume: Codable, Equatable {
         let part = new.appendingPathExtension("part")
         for left in [part, new] where manager.fileExists(atPath: left.path) { try manager.removeItem(at: left) }
         let sparse = copyfile_flags_t(1 << 27)                    // COPYFILE_DATA_SPARSE
-        guard copyfile(old.path, part.path, nil, copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE) | sparse) == 0 else {
-            let reason = String(cString: strerror(errno))
-            try? manager.removeItem(at: part)
-            throw DriveError.command("The cache could not be copied to its volume: \(reason).")
+        try manager.createDirectory(at: part, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        for name in try manager.contentsOfDirectory(atPath: old.path) where name != handles {
+            guard copyfile(old.appendingPathComponent(name).path, part.appendingPathComponent(name).path, nil,
+                           copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE) | sparse) == 0 else {
+                let reason = String(cString: strerror(errno))
+                try? manager.removeItem(at: part)
+                throw DriveError.command("The cache could not be copied to its volume: \(reason).")
+            }
         }
-        let copied = lengths(in: part), wanted = lengths(in: old)
+        let copied = lengths(in: part), wanted = lengths(in: old).filter { !$0.key.hasPrefix(handles + "/") }
         guard copied == wanted else {
             try? manager.removeItem(at: part)
             let wrong = Set(wanted.keys).union(copied.keys).filter { wanted[$0] != copied[$0] }.sorted()
