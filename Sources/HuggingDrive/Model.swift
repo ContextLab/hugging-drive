@@ -240,14 +240,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// What stays free while both copies of the cache are there. Less than a backup needs: none runs
+    /// for those minutes and the drives are away. With 25 GB the move could wait forever, as the
+    /// cache shrinks only until 25 GB are free and its copy needs room beside that.
+    private static let moveMarginBytes: Int64 = 10_000_000_000
+
     /// Why the caches cannot move to a volume of their own right now; nil when they can. The
     /// drives are taken down for it, so not during a backup or with anything left to upload, and
     /// both copies must fit for a while.
     static func cacheMoveProblem(backupRunning: Bool, pending: Int, cachedBytes: Int64, freeBytes: Int64) -> String? {
         if backupRunning { return "A Time Machine backup is running. Move the cache when it has ended." }
         if pending > 0 { return "Some files have not been uploaded yet. Move the cache once they are." }
-        if freeBytes < cachedBytes + DiskGuard.resumeFreeBytes {
-            let need = ByteCountFormatter.string(fromByteCount: cachedBytes + DiskGuard.resumeFreeBytes, countStyle: .file)
+        if freeBytes < cachedBytes + moveMarginBytes {
+            let need = ByteCountFormatter.string(fromByteCount: cachedBytes + moveMarginBytes, countStyle: .file)
             return "Moving the cache needs \(need) free on this Mac for a few minutes."
         }
         return nil
