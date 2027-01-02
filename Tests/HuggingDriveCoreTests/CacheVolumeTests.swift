@@ -184,6 +184,37 @@ final class CacheVolumeTests: XCTestCase {
         third.stop()
     }
 
+    /// The move deletes the old cache by these records, so they must never show fewer files than
+    /// rclone itself has to upload, whether a file is new, changed again, or still open.
+    func testRecordsShowEveryFileStillToUpload() throws {
+        let drive = drive(), engine = try DriveEngine(drive: drive, credentials: Self.credentials, paths: paths, keychain: keychain)
+        engine.writeBackSeconds = 8
+        engine.start()
+        wait("the drive") { engine.state == .mounted }
+        defer { engine.stop() }
+        let cache = paths.cache(for: drive), folder = engine.mountPoint.appendingPathComponent("deep/er", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for round in 0..<2 {
+            for number in 0..<20 { try Data(repeating: UInt8(round + 1), count: 200_000).write(to: folder.appendingPathComponent("f\(number)", isDirectory: false)) }
+            let handle = try FileHandle(forUpdating: folder.appendingPathComponent("f0", isDirectory: false))
+            handle.write(Data("open".utf8))
+            var most = 0
+            let deadline = Date().addingTimeInterval(60)
+            while Date() < deadline {
+                // rclone first: what is sent between the two questions only lowers the second number.
+                let waiting = try XCTUnwrap(engine.uploadStatus()?.pending), records = CacheVolume.unsentFiles(in: cache)
+                let after = try XCTUnwrap(engine.uploadStatus()?.pending)
+                most = max(most, waiting)
+                XCTAssertGreaterThanOrEqual(records, min(waiting, after), "round \(round): rclone has \(waiting), then \(after) to upload")
+                if most > 0, after == 0 { break }
+                usleep(50_000)
+            }
+            XCTAssertGreaterThan(most, 10)
+            try handle.close()
+            wait("the rest to be uploaded") { engine.uploadStatus()?.pending == 0 && CacheVolume.unsentFiles(in: cache) == 0 }
+        }
+    }
+
     func testCacheWithFilesNotUploadedStaysWhereItIs() throws {
         let drive = drive(), old = paths.homeCache(for: drive)
         let records = old.appendingPathComponent("vfsMeta/bucket")
@@ -192,6 +223,11 @@ final class CacheVolumeTests: XCTestCase {
         try Data(#"{"Size":1,"Dirty":true}"#.utf8).write(to: records.appendingPathComponent("waiting"))
         try Data("not a record".utf8).write(to: records.appendingPathComponent("unreadable"))
         XCTAssertEqual(CacheVolume.unsentFiles(in: old), 2)
+        // Names that FileManager's listings leave out without a word.
+        try Data(#"{"Size":1,"Dirty":true}"#.utf8).write(to: records.appendingPathComponent("._sent"))
+        XCTAssertEqual(CacheVolume.unsentFiles(in: old), 3)
+        XCTAssertEqual(CacheVolume.lengths(in: old).count, 4)
+        XCTAssertNotNil(CacheVolume.lengths(in: old)["vfsMeta/bucket/._sent"])
         let volume = try make(in: try attach())
         XCTAssertThrowsError(try volume.take([drive], paths: paths))
         XCTAssertFalse(CacheVolume.inUse(root: paths.root))

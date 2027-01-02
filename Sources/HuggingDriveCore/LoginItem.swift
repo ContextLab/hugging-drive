@@ -172,13 +172,8 @@ public enum DiskGuard {
 
     /// What the files under `folder` take on disk; 0 when it does not exist.
     public static func bytesOnDisk(in folder: URL) -> Int64 {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey]
-        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
         var total: Int64 = 0
-        for case let file as URL in walk {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-            total += Int64(values.totalFileAllocatedSize ?? 0)
-        }
+        FileWalk.files(in: folder) { total += Int64($1.st_blocks) * 512 }
         return total
     }
 

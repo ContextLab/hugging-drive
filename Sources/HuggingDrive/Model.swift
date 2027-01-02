@@ -33,6 +33,7 @@ final class AppModel: ObservableObject {
     @Published var quitting = false                       // the drives are being closed for good
     @Published var cacheOnVolume = false                  // the caches are on a volume of their own
     @Published var movingCache = false                    // from the click until the drives are back
+    private var emptyingCache = false
     private var lastMoveTry: Date?
     private var moveTries = 0                             // of `finishCacheMove`, since the app opened
     @Published var cacheNote: String?
@@ -264,6 +265,7 @@ final class AppModel: ObservableObject {
     /// or nil.
     func waitToMoveCache(seconds: TimeInterval, freeBytes: @escaping @Sendable () -> Int64) async -> String? {
         let deadline = Date().addingTimeInterval(seconds)
+        defer { emptyingCache = false }                   // the next refit gives the cache its limit back
         while true {
             let look = await Task.detached { (TimeMachine.progress().running, freeBytes()) }.value
             // A drive that has not told yet what it has to upload counts as having something.
@@ -271,6 +273,13 @@ final class AppModel: ObservableObject {
             let cached = uploads.values.reduce(Int64(0)) { $0 + $1.cacheBytes }
             guard let problem = Self.cacheMoveProblem(backupRunning: look.0, pending: pending, cachedBytes: cached, freeBytes: look.1) else { return nil }
             if Date() >= deadline { return problem }
+            // Only room is missing, and all is uploaded: have rclone empty the cache, which never
+            // drops a file still to upload. Then hardly anything has to be there twice.
+            if !look.0, pending == 0, !emptyingCache {
+                emptyingCache = true
+                PaceLog.write(to: paceLog, "the cache is emptied for its move: free \(look.1 / 1_000_000_000) GB, cached \(cached / 1_000_000_000) GB")
+                for engine in engines.values { Task.detached { engine.setCacheLimit(bytes: 1_000_000) } }
+            }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
     }
@@ -466,7 +475,7 @@ final class AppModel: ObservableObject {
             // Each minute the cache limit is fitted again to the space free now (see refitCache).
             // Sooner while space is short: the cache can give some back.
             let short = (freeBytes ?? .max) < DiskGuard.cacheReserveBytes - 5_000_000_000
-            let refit = Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= (short ? 15 : 60)
+            let refit = !emptyingCache && Date().timeIntervalSince(lastRefit[drive.id] ?? .distantPast) >= (short ? 15 : 60)
             if refit { lastRefit[drive.id] = Date() }
             let backupRunning = timeMachine.running
             Task.detached {
