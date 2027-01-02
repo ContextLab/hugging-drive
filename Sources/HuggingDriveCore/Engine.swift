@@ -186,9 +186,8 @@ public final class DriveEngine {
     /// Files waiting in a drive's cache (rclone keeps one record per file).
     static func savedFileCount(in cache: URL) -> Int {
         let records = cache.appendingPathComponent("vfsMeta")
-        guard let walk = FileManager.default.enumerator(at: records, includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
         var count = 0
-        for case let file as URL in walk where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { count += 1 }
+        FileWalk.files(in: records) { _, _ in count += 1 }
         return count
     }
 

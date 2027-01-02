@@ -420,7 +420,11 @@ final class AppFlowTests: XCTestCase {
         // Unmount: the backup disk is ejected and uploads finish first.
         try DiskImage.detach(volume)
         model.backupVolumes[drive.id] = nil
-        await wait("uploads", seconds: 120) { model.uploads[drive.id]?.pending == 0 }
+        // By rclone's own records, written with the data: the count in the window is up to some seconds
+        // old, and on a busy Mac it still said 0 from before the disk was written (2027-01-02).
+        let cache = model.store.paths.cache(for: drive)
+        print("after ejecting: the window says \(model.uploads[drive.id]?.pending ?? -1) waiting, the records \(CacheVolume.unsentFiles(in: cache))")
+        await wait("uploads", seconds: 120) { CacheVolume.unsentFiles(in: cache) == 0 && model.uploads[drive.id]?.pending == 0 }
         model.remove(withBackup)                                           // forget it on this Mac
         await wait("unmounted") { !DriveEngine.isMountPoint(model.mountPoint(drive).path) }
         XCTAssertNil(model.store.credentials(for: withBackup))
@@ -671,6 +675,13 @@ final class AppFlowTests: XCTestCase {
         XCTAssertNil(late)
         let stored = Self.work.appendingPathComponent("store/movebucket/waits.bin").path
         XCTAssertTrue(FileManager.default.fileExists(atPath: stored))
+        // Room for the margin but not for the 5 MB cached as well: uploaded files leave the cache,
+        // so a nearly full disk does not hold up the move (2027-01-02: 13 GB cached, 13 GB free).
+        let tight = await model.waitToMoveCache(seconds: 150) { 10_002_000_000 }
+        XCTAssertNil(tight)
+        XCTAssertLessThan(model.uploads[drive.id]?.cacheBytes ?? .max, 2_000_001)
+        let again = try await Task.detached { try Data(contentsOf: file) }.value
+        XCTAssertEqual(again, Data(count: 5_000_000), "it is still on the drive")
         let full = await model.waitToMoveCache(seconds: 0) { 9_000_000_000 }
         XCTAssertTrue(full?.contains("free on this Mac") == true, full ?? "nothing in the way")
     }

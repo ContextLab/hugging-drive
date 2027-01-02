@@ -176,26 +176,22 @@ public struct CacheVolume: Codable, Equatable {
     /// record that cannot be read counts: it may be one.
     static func unsentFiles(in cache: URL) -> Int {
         struct Record: Decodable { let Dirty: Bool }
-        guard let walk = FileManager.default.enumerator(at: cache.appendingPathComponent("vfsMeta"),
-                                                        includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
+        let records = cache.appendingPathComponent("vfsMeta", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: records.path) else { return 0 }
         var count = 0
-        for case let file as URL in walk where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-            let record = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+        let complete = FileWalk.files(in: records) { name, _ in
+            let record = (try? Data(contentsOf: records.appendingPathComponent(name, isDirectory: false)))
+                .flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
             if record?.Dirty ?? true { count += 1 }
         }
+        if !complete { count += 1 }                       // a folder that cannot be read may hold one
         return count
     }
 
     /// Every regular file under `folder`, by path from there, with its length.
     static func lengths(in folder: URL) -> [String: Int] {
-        // Asked by path, so the names come relative to `folder`: as URLs they begin with /var or
-        // /private/var, not the same way for the two folders compared.
-        guard let walk = FileManager.default.enumerator(atPath: folder.path) else { return [:] }
         var all: [String: Int] = [:]
-        for case let name as String in walk {
-            guard let attributes = walk.fileAttributes, attributes[.type] as? FileAttributeType == .typeRegular else { continue }
-            all[name] = (attributes[.size] as? NSNumber)?.intValue ?? 0
-        }
+        FileWalk.files(in: folder) { all[$0] = Int($1.st_size) }
         return all
     }
 
