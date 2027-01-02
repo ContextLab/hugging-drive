@@ -207,6 +207,17 @@ public final class DriveEngine {
             unsentBytes: unsent)
     }
 
+    /// Wait until everything written to the running drive is in the bucket, by rclone's queue and by
+    /// its records: a file just written is in the records first. False after `seconds`.
+    public func waitUntilUploaded(seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            if uploadStatus()?.pending == 0, CacheVolume.unsentFiles(in: paths.cache(for: drive)) == 0 { return true }
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
     /// The running cache's size limit, in bytes; with `bytes`, sets it first, and rclone empties
     /// uploaded files, oldest first, until the cache fits (rclone patch 04). nil if rclone does
     /// not answer.

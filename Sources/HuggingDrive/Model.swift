@@ -314,23 +314,11 @@ final class AppModel: ObservableObject {
             return
         }
         let running = drives.filter { engines[$0.id] != nil }
-        let parts = running.map { drive in
-            (engine: engines.removeValue(forKey: drive.id), volume: backupVolumes.removeValue(forKey: drive.id),
-             share: shares.removeValue(forKey: drive.id))
-        }
+        let parts = takeOpen()
         for drive in running { states[drive.id] = .stopped; uploads[drive.id] = nil }
         cacheNote = await Task.detached { () -> String? in
             do {
-                for part in parts {
-                    if let share = part.share {
-                        guard Self.letGo(share, log: log) else {
-                            throw DriveError.command("Time Machine is still using the backup disk. Try again in a few minutes.")
-                        }
-                        share.stop()
-                    }
-                    if let volume = part.volume { try DiskImage.detach(volume) }
-                    part.engine?.stop()
-                }
+                try Self.closeForMove(parts, log: log)
                 guard let container = CacheVolume.container(of: paths.root) else { throw DriveError.command("This Mac's disk could not be identified.") }
                 try CacheVolume.make(container: container, root: paths.root, keychain: keychain, reserveBytes: nil)
                     .take(all, paths: paths)
@@ -343,6 +331,24 @@ final class AppModel: ObservableObject {
         cacheOnVolume = CacheVolume.inUse(root: paths.root)
         PaceLog.write(to: log, cacheNote.map { "the cache has not moved: \($0)" } ?? "the cache is on its own volume")
         if !quitting { for drive in running { mount(drive) } }
+    }
+
+    /// Close the drives with nothing left to upload. Closing a backup disk writes to the drive once
+    /// more (the encrypted disk's own books), so the drive stays until that is in the bucket too.
+    nonisolated static func closeForMove(_ parts: [Open], log: URL) throws {
+        for part in parts {
+            if let share = part.share {
+                guard letGo(share, log: log) else {
+                    throw DriveError.command("Time Machine is still using the backup disk. Try again in a few minutes.")
+                }
+                share.stop()
+            }
+            if let volume = part.volume { try DiskImage.detach(volume) }
+            guard part.engine?.waitUntilUploaded(seconds: 600) ?? true else {
+                throw DriveError.command("Some files have not been uploaded yet. Move the cache once they are.")
+            }
+            part.engine?.stop()
+        }
     }
 
     /// Go on with a move that was cut short, by a restart or by uploads that took too long.
@@ -367,10 +373,10 @@ final class AppModel: ObservableObject {
         return TimeMachine.letGo(port: share.port, share: share.account) { PaceLog.write(to: log, $0) }
     }
 
-    private typealias Open = (share: ShareServer?, volume: URL?, engine: DriveEngine?)
+    typealias Open = (share: ShareServer?, volume: URL?, engine: DriveEngine?)
 
     /// What is open of each drive, taken out of the model so that nothing else goes on with it.
-    private func takeOpen() -> [Open] {
+    func takeOpen() -> [Open] {
         drives.map { (shares.removeValue(forKey: $0.id), backupVolumes.removeValue(forKey: $0.id), engines.removeValue(forKey: $0.id)) }
     }
 

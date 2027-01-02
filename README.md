@@ -177,7 +177,7 @@ Time Machine backups:
 ```bash
 ./install.sh              # build this checkout and install it
 scripts/build-app.sh      # build only; the app is left in dist/
-swift test                # 114 integration tests (one needs a person and is skipped by default)
+swift test                # 115 integration tests (one needs a person and is skipped by default)
 scripts/build-rclone.sh   # build the patched rclone (also run by build-app.sh)
 scripts/demo.sh           # run the app with sample drives on a local test server
 scripts/slow-connection-test.py "$(scripts/build-rclone.sh)"   # a read must get its data in time while uploads fill a very slow connection

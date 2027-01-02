@@ -16,7 +16,7 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "movebucket", "quitbucket", "removebucket1", "removebucket2", "removebucket3"] {
+        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "movebucket", "closingbucket", "quitbucket", "removebucket1", "removebucket2", "removebucket3"] {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
@@ -684,6 +684,30 @@ final class AppFlowTests: XCTestCase {
         XCTAssertEqual(again, Data(count: 5_000_000), "it is still on the drive")
         let full = await model.waitToMoveCache(seconds: 0) { 9_000_000_000 }
         XCTAssertTrue(full?.contains("free on this Mac") == true, full ?? "nothing in the way")
+    }
+
+    /// Closing the backup disk writes to the drive once more. On 2027-01-02 the drive was stopped 3 s
+    /// later, 5 files had not been uploaded, and the cache could not move.
+    func testClosingForTheCacheMoveLeavesNothingToUpload() async throws {
+        let model = model("closing")
+        let problem = await model.addDrive(bucketText: "tester/closingbucket", accessKey: "appkey",
+                                           secretKey: "appsecret12345", cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(problem)
+        let drive = try XCTUnwrap(model.drives.first)
+        await wait("mount") { model.state(drive) == .mounted }
+        let volume = try await model.prepareBackupDisk(drive, sizeGB: 1, recoveryKey: Keychain.generateRecoveryKey()).get()
+        try Data("in the backup".utf8).write(to: volume.appendingPathComponent("kept.txt"))
+        sync()
+        let blocked = await model.waitToMoveCache(seconds: 120) { 500_000_000_000 }
+        XCTAssertNil(blocked)
+        try Data("just before the disk closes".utf8).write(to: volume.appendingPathComponent("last.txt"))
+
+        let parts = model.takeOpen(), cache = model.store.paths.homeCache(for: drive)
+        let log = Self.work.appendingPathComponent("closing.log")
+        try await Task.detached { try AppModel.closeForMove(parts, log: log) }.value
+        XCTAssertFalse(DriveEngine.isMountPoint(model.mountPoint(drive).path))
+        XCTAssertGreaterThan(CacheVolume.lengths(in: cache).count, 0)
+        XCTAssertEqual(CacheVolume.unsentFiles(in: cache), 0)
     }
 
     @MainActor
