@@ -16,7 +16,7 @@ final class AppFlowTests: XCTestCase {
     static var server = Process()
 
     override class func setUp() {
-        for bucket in ["appbucket", "labbucket", "killbucket", "removebucket1", "removebucket2", "removebucket3"] {
+        for bucket in ["appbucket", "labbucket", "killbucket", "stillbucket", "removebucket1", "removebucket2", "removebucket3"] {
             try! FileManager.default.createDirectory(at: work.appendingPathComponent("store/\(bucket)"),
                                                      withIntermediateDirectories: true)
         }
@@ -523,6 +523,41 @@ final class AppFlowTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: share.folder.path))
             XCTAssertTrue(ShareServer.accepts(port: share.port))
         }
+    }
+
+    /// A drive that does not answer must not stop the app itself: it has to pause backups when space
+    /// runs out, and it looks at the drive every 3 s. On 2027-01-01 from 18:30 it stood still for 9
+    /// minutes, its main thread asking the drive whether the backup image's path is a folder.
+    /// Here rclone stands still for 40 s, and the main thread must go on all the while.
+    func testTheAppGoesOnWhileADriveDoesNotAnswer() async throws {
+        let model = model("still")
+        let problem = await model.addDrive(bucketText: "tester/stillbucket", accessKey: "appkey",
+                                           secretKey: "appsecret12345", cacheLimitGB: 1, mountAtLogin: false)
+        XCTAssertNil(problem)
+        let drive = try XCTUnwrap(model.drives.first)
+        await wait("mount") { model.state(drive) == .mounted }
+        let found = Shell.run("/usr/bin/pgrep", ["-f", "nfsmount HD:stillbucket \(model.mountPoint(drive).path)"])
+        let rclone = try XCTUnwrap(Int32(found.output.trimmingCharacters(in: .whitespacesAndNewlines)))
+
+        XCTAssertEqual(kill(rclone, SIGSTOP), 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 40) { kill(rclone, SIGCONT) }
+        defer { kill(rclone, SIGCONT) }
+        let path = model.mountPoint(drive).path + "/asked-while-still"
+        let asked = Date()
+        let answer = Task.detached { () -> TimeInterval in
+            _ = access(path, F_OK)
+            return Date().timeIntervalSince(asked)
+        }
+        var last = Date(), longest: TimeInterval = 0
+        while Date().timeIntervalSince(asked) < 38 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            longest = max(longest, Date().timeIntervalSince(last))
+            last = Date()
+        }
+        let waited = await answer.value
+        print("the drive answered after \(waited) s; the main thread stood still for at most \(longest) s")
+        XCTAssertGreaterThan(waited, 30, "the drive answered, so this proves nothing")
+        XCTAssertLessThan(longest, 3, "the app stood still with the drive")
     }
 
     /// Several Macs back up to one bucket, each to its own folder. A drive that would overlap one
